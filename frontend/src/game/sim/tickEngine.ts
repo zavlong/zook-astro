@@ -18,7 +18,16 @@ import { advanceBlendedOrbitalCoord, DAYS_PER_MONTH } from '../../sim/propulsion
 import { generateAiOrders } from './aiPlanner';
 import { advanceMonthlyDemographics } from './colonyDemographics';
 import { canBuildDeadStarHarvester } from './propulsionFuel';
-import { createZeroStockpile, invalidatePlanetLogisticsCache, recomputeEmpireResourcesFromLocalStockpiles } from './localLogistics';
+import {
+  canAffordAtTile,
+  createZeroStockpile,
+  getAvailableResourcesForBodyOrbital,
+  invalidatePlanetLogisticsCache,
+  recomputeEmpireResourcesFromLocalStockpiles,
+  spendResourcesAtBodyOrbital,
+  spendResourcesAtTile,
+  syncExternalFactionResourceDeltaToHomeworld,
+} from './localLogistics';
 import { advanceDailySimCityConstruction } from './simCityEngine';
 import { advanceTradeRoutesTick } from './tradeRoutes';
 import { computeShipPassengerCapacity } from './designerCatalog';
@@ -419,8 +428,9 @@ function resolveGroundDistrictOrders(
     }
 
     if (!order.paidCost) {
-      if (!canAfford(faction.resources, def.cost)) continue;
-      spendResources(faction.resources, def.cost);
+      syncExternalFactionResourceDeltaToHomeworld(state, faction.id);
+      if (!canAffordAtTile(state, body, targetCell, faction.id, def.cost)) continue;
+      spendResourcesAtTile(state, body, targetCell, faction.id, def.cost);
     }
     targetCell.construction = {
       item: order.district,
@@ -462,8 +472,10 @@ function resolveAerostatAndOrbitalOrders(
     }
     const def = AEROSTAT_MODULES[order.module];
     if (!order.paidCost) {
-      if (!canAfford(faction.resources, def.cost)) continue;
-      spendResources(faction.resources, def.cost);
+      syncExternalFactionResourceDeltaToHomeworld(state, faction.id);
+      const orbAvail = getAvailableResourcesForBodyOrbital(state, body, faction.id);
+      if (!canAfford(orbAvail, def.cost)) continue;
+      spendResourcesAtBodyOrbital(state, body, faction.id, def.cost);
     }
     slot.ownerFactionId = faction.id;
     slot.roleIcon = order.roleIcon;
@@ -494,7 +506,11 @@ function resolveAerostatAndOrbitalOrders(
       if (order.paidCost) refundResources(faction.resources, order.paidCost);
       continue;
     }
-    if (!order.paidCost && !canAfford(faction.resources, def.cost)) continue;
+    if (!order.paidCost) {
+      syncExternalFactionResourceDeltaToHomeworld(state, faction.id);
+      const orbAvail = getAvailableResourcesForBodyOrbital(state, body, faction.id);
+      if (!canAfford(orbAvail, def.cost)) continue;
+    }
 
     let slot = body.orbitalZone.slots[order.slotIndex];
     if (!slot || slot.ownerFactionId || slot.construction) {
@@ -509,7 +525,7 @@ function resolveAerostatAndOrbitalOrders(
       body.orbitalZone.slots.map((s) => s.ownerFactionId).filter(Boolean)
     );
     if (!order.paidCost) {
-      spendResources(faction.resources, def.cost);
+      spendResourcesAtBodyOrbital(state, body, faction.id, def.cost);
     }
     slot.ownerFactionId = faction.id;
     slot.roleIcon = order.roleIcon;
@@ -662,8 +678,10 @@ function resolveShipAndFtlOrders(
         continue;
       }
       if (!order.paidCost) {
-        if (!canAfford(faction.resources, cost)) continue;
-        spendResources(faction.resources, cost);
+        syncExternalFactionResourceDeltaToHomeworld(state, faction.id);
+        const orbAvail = getAvailableResourcesForBodyOrbital(state, body, faction.id);
+        if (!canAfford(orbAvail, cost)) continue;
+        spendResourcesAtBodyOrbital(state, body, faction.id, cost);
       }
       const totalDays = Math.max(1, Math.round(def.buildMonths * DAYS_PER_MONTH));
       state.shipQueue.push({
@@ -720,8 +738,10 @@ function resolveShipAndFtlOrders(
         continue;
       }
       if (!order.paidCost) {
-        if (!canAfford(faction.resources, def.cost)) continue;
-        spendResources(faction.resources, def.cost);
+        syncExternalFactionResourceDeltaToHomeworld(state, faction.id);
+        const orbAvail = getAvailableResourcesForBodyOrbital(state, body, faction.id);
+        if (!canAfford(orbAvail, def.cost)) continue;
+        spendResourcesAtBodyOrbital(state, body, faction.id, def.cost);
       }
       faction.ftlProject = {
         bodyId: body.id,

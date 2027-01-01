@@ -29,7 +29,10 @@ import {
   computeResearchFlowBreakdown,
   computeResourceFlowBreakdown,
 } from '../sim/economyTick';
-import { computeResourceStockpileByDepot } from '../sim/localLogistics';
+import {
+  computeBodyLocalStockpile,
+  computeResourceStockpileByDepot,
+} from '../sim/localLogistics';
 import { formatSimDateWithDay } from '../sim/tickEngine';
 import type { GameResourceKey, GameState, TickMode } from '../sim/types';
 import {
@@ -49,6 +52,7 @@ export interface GameTopBarProps {
   state: GameState;
   centerView: CenterView;
   surfaceMode: 'globe' | 'map';
+  selectedBodyId: string;
   selectedBodyName: string;
   isPlaying: boolean;
   speed: 1 | 2 | 4;
@@ -72,6 +76,8 @@ export function GameTopBar({
   state,
   centerView,
   surfaceMode,
+  selectedBodyId,
+  selectedBodyName,
   isPlaying,
   speed,
   progressBarRef,
@@ -90,20 +96,38 @@ export function GameTopBar({
   const player = state.factions.find((f) => f.isPlayer)!;
   const dep = state.homeworldDepletion;
 
+  const [resourceScope, setResourceScope] = useState<'local' | 'all'>('local');
   const [hoveredStat, setHoveredStat] = useState<ActiveTopBarStat | null>(null);
   const [pinnedStat, setPinnedStat] = useState<ActiveTopBarStat | null>(null);
   const popoverRef = useRef<HTMLDivElement | null>(null);
   const barRef = useRef<HTMLDivElement | null>(null);
 
+  const scopeBodyId = resourceScope === 'local' ? selectedBodyId : undefined;
+  const isLocalHomeworld = selectedBodyId === state.homeworldId;
+  const localStockpile = useMemo(
+    () => (resourceScope === 'local' ? computeBodyLocalStockpile(state, player.id, selectedBodyId) : null),
+    [state, player.id, selectedBodyId, resourceScope]
+  );
+
   const activeStat = pinnedStat ?? hoveredStat;
   const resourceBreakdowns = useMemo(
-    () => (activeStat?.kind === 'resource' ? computeResourceFlowBreakdown(state, player.id) : null),
-    [state, player.id, activeStat?.kind]
+    () => computeResourceFlowBreakdown(state, player.id, scopeBodyId),
+    [state, player.id, scopeBodyId]
   );
   const researchBreakdowns = useMemo(
-    () => (activeStat?.kind === 'research' ? computeResearchFlowBreakdown(state, player.id) : null),
-    [state, player.id, activeStat?.kind]
+    () => (activeStat?.kind === 'research' ? computeResearchFlowBreakdown(state, player.id, scopeBodyId) : null),
+    [state, player.id, scopeBodyId, activeStat?.kind]
   );
+  const displayStockFor = (key: GameResourceKey): number => {
+    if (resourceScope === 'all' || !localStockpile) return player.resources[key];
+    // Electronic treasury credits are empire-wide; all physical goods are strictly local!
+    if (key === 'money' || key === 'population') return player.resources[key];
+    return localStockpile[key];
+  };
+  const displayDeltaFor = (key: GameResourceKey): number => {
+    if (resourceScope === 'local') return resourceBreakdowns[key]?.net ?? 0;
+    return player.netFlow[key];
+  };
   const depotBreakdown = useMemo(
     () =>
       activeStat?.kind === 'resource'
@@ -111,6 +135,10 @@ export function GameTopBar({
         : undefined,
     [state, player.id, activeStat?.kind, activeStat?.key]
   );
+  const scopeLabel =
+    resourceScope === 'local'
+      ? `${selectedBodyName} Local Depot · No global pool`
+      : 'All Depots Sum · No global pool — colonies require direct supply';
 
   useEffect(() => {
     if (!pinnedStat) return;
@@ -373,14 +401,35 @@ export function GameTopBar({
         </div>
       </div>
 
-      {/* Slim icon-only resource bar (Civic | T1 | T2 | T3 | Research) */}
+      {/* Slim icon-only resource bar (Scope | Civic | T1 | T2 | T3 | Research) */}
       <div
         ref={barRef}
-        className="pointer-events-auto self-center mt-1.5 zk-glass flex items-center gap-px px-1.5 py-0.5 rounded-full border border-rim/80 bg-[rgb(6_10_18/0.76)] backdrop-blur-md shadow-zk-1 overflow-x-auto max-w-[calc(100vw-16px)]"
+        className="pointer-events-auto self-center mt-1.5 zk-glass flex items-center gap-px px-1 py-0.5 rounded-full border border-rim/80 bg-[rgb(6_10_18/0.76)] backdrop-blur-md shadow-zk-1 overflow-x-auto max-w-[calc(100vw-12px)]"
       >
+        <button
+          type="button"
+          data-resource-scope-pill
+          onClick={() => setResourceScope((s) => (s === 'local' ? 'all' : 'local'))}
+          title={
+            resourceScope === 'local'
+              ? `Showing ${selectedBodyName} local depot only (no global pool). Click to view sum of all depots.`
+              : 'Showing read-only sum across all depots (colonies must be directly supplied). Click to view active body only.'
+          }
+          className={cx(
+            'inline-flex items-center gap-1 px-1.5 h-5 mr-0.5 rounded-full border shrink-0 font-mono text-[8px] uppercase tracking-[0.04em] cursor-pointer transition-colors whitespace-nowrap',
+            resourceScope === 'local'
+              ? isLocalHomeworld
+                ? 'border-signal/55 bg-signal/15 text-signal hover:bg-signal/25'
+                : 'border-warn/65 bg-warn/18 text-warn hover:bg-warn/28'
+              : 'border-rim bg-fill-2 text-ink-2 hover:text-ink'
+          )}
+        >
+          {resourceScope === 'local' ? selectedBodyName.toUpperCase() : 'ALL'}
+        </button>
+        <div className="w-px h-3.5 bg-line mx-0.5 shrink-0" aria-hidden />
         {[civic, t1, t2, t3].map((group, gi) => (
           <div key={gi} className="flex items-center gap-px shrink-0">
-            {gi > 0 && <div className="w-px h-3.5 bg-line mx-1 shrink-0" aria-hidden />}
+            {gi > 0 && <div className="w-px h-3.5 bg-line mx-0.5 shrink-0" aria-hidden />}
             {group.map((r) => {
               const isPinned = pinnedStat?.kind === 'resource' && pinnedStat.key === r.key;
               const isActive = activeStat?.kind === 'resource' && activeStat.key === r.key;
@@ -388,8 +437,8 @@ export function GameTopBar({
                 <ResourceStatPill
                   key={r.key}
                   resource={r.key}
-                  amount={player.resources[r.key]}
-                  delta={player.netFlow[r.key]}
+                  amount={displayStockFor(r.key)}
+                  delta={displayDeltaFor(r.key)}
                   reservePct={reservePctFor(r.key)}
                   active={isActive}
                   suppressNativeTitle
@@ -413,7 +462,7 @@ export function GameTopBar({
             })}
           </div>
         ))}
-        <div className="w-px h-3.5 bg-line mx-1 shrink-0" aria-hidden />
+        <div className="w-px h-3.5 bg-line mx-0.5 shrink-0" aria-hidden />
         <div
           className="inline-flex items-center gap-px shrink-0"
           aria-label="Research output per month"
@@ -443,15 +492,15 @@ export function GameTopBar({
                   );
                 }}
                 className={cx(
-                  'inline-flex items-center gap-0.5 px-1 h-6 rounded-[4px] border shrink-0',
-                  'font-mono text-[9.5px] transition-colors cursor-pointer select-none',
+                  'inline-flex items-center gap-[2px] px-[3px] h-6 rounded-[4px] border shrink-0',
+                  'font-mono text-[9px] transition-colors cursor-pointer select-none',
                   isActive
                     ? 'border-accent/65 bg-fill-3'
                     : 'border-transparent hover:border-rim hover:bg-fill-2'
                 )}
                 style={{ color: RESEARCH_FIELD_COLOR[field] }}
               >
-                <ResearchIcon field={field} size={11} />
+                <ResearchIcon field={field} size={10.5} />
                 <span className="zk-num leading-none">
                   +{player.researchPerMonth[field].toFixed(0)}
                 </span>
@@ -473,12 +522,21 @@ export function GameTopBar({
                 : researchBreakdowns![activeStat.key]
             }
             stockpile={
-              activeStat.kind === 'resource' ? player.resources[activeStat.key] : undefined
+              activeStat.kind === 'resource' ? displayStockFor(activeStat.key) : undefined
             }
             reservePct={
               activeStat.kind === 'resource' ? reservePctFor(activeStat.key) : undefined
             }
             depots={depotBreakdown}
+            scopeLabel={scopeLabel}
+            isZeroLocal={
+              activeStat.kind === 'resource' &&
+              resourceScope === 'local' &&
+              !isLocalHomeworld &&
+              activeStat.key !== 'money' &&
+              activeStat.key !== 'population' &&
+              displayStockFor(activeStat.key) <= 0.01
+            }
             popoverRef={popoverRef}
             onClose={() => setPinnedStat(null)}
           />

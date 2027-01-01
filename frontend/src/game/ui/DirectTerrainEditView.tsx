@@ -23,6 +23,7 @@ import {
 import { compressSurfaceRadiusM } from '../../core/rendering/webgpu/planetGen/terrainFloatingOrigin';
 import type { RealisticPlanetBody } from '../../core/data/starSystemData';
 import { canAfford } from '../sim/economyTick';
+import { getAvailableResourcesForTile } from '../sim/localLogistics';
 import { computeCivicCoreVisualProfile } from '../sim/colonyProgression';
 import { computeTileOverview } from '../sim/tileOverview';
 import {
@@ -332,9 +333,13 @@ export function DirectTerrainEditView({
   const terraformRadiusM = Math.round(Math.max(250, 480 * brushMult));
   const terraformRadiusRad = terraformRadiusM / liveResolvedR;
   const terraformCost = computeTerraformCost(terraformRadiusRad, liveResolvedR);
-  const canAffordTerraform = canAfford(player.resources, terraformCost);
+  const localAvailResources = useMemo(
+    () => getAvailableResourcesForTile(state, body, cell, player.id),
+    [state, body, cell, player.id]
+  );
+  const canAffordTerraform = canAfford(localAvailResources, terraformCost);
   const activeCost = computeSurfacePinCost(selectedPinKind, activeAreaKm2);
-  const canAffordActive = canAfford(player.resources, activeCost);
+  const canAffordActive = canAfford(localAvailResources, activeCost);
   const flattenPads = useMemo(() => {
     const out: Array<{
       dir: [number, number, number];
@@ -1321,7 +1326,7 @@ export function DirectTerrainEditView({
                         : 'Level (R-click pick)'}{' '}
                   · {terraformRadiusM}m
                 </div>
-                <ResourceCostStrip cost={terraformCost} resources={player.resources} iconSize={9.5} />
+                <ResourceCostStrip cost={terraformCost} resources={localAvailResources} iconSize={9.5} />
                 <div className="text-[8px] text-ink-3">
                   {terraformMode === 'level'
                     ? 'R-click: pick elevation · L-click/drag: level · Shift+Scroll=Size'
@@ -1448,7 +1453,7 @@ export function DirectTerrainEditView({
                     )}
                   </div>
                 )}
-                <ResourceCostStrip cost={activeCost} resources={player.resources} iconSize={9.5} />
+                <ResourceCostStrip cost={activeCost} resources={localAvailResources} iconSize={9.5} />
                 <div className="text-[8px] text-ink-3">
                   {isBiomePaintTool
                     ? 'Drag to paint · Shift+Scroll=Size · Shift=Blueprint'
@@ -1726,7 +1731,7 @@ export function DirectTerrainEditView({
                   </div>
                   <ResourceCostStrip
                     cost={activeTooltipStats.civicUpgrade.cost}
-                    resources={player.resources}
+                    resources={localAvailResources}
                     iconSize={9}
                   />
                   {inspectedBuilding && onUpgradeCivicCore && (
@@ -1860,7 +1865,7 @@ export function DirectTerrainEditView({
           terraformMode={terraformMode}
           terraformLevelM={terraformLevelM}
           terraformCost={terraformCost}
-          playerResources={player.resources}
+          playerResources={localAvailResources}
           sitingSummary={`Output ×${cityOverview.outputMultiplier.toFixed(2)} · Flat ${cityOverview.buildableLandPct}% · ${cityOverview.settlementStyle}`}
           isCoastalOrOcean={isCoastalOrOcean}
           isHomeworld={body.isHomeworld}

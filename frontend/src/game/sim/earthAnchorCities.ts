@@ -37,6 +37,9 @@ const RAW_CITIES: readonly RawAnchor[] = [
   { name: 'Houston', regionLabel: 'North America', lat: 29.76, lon: -95.37, biome: 'Humid Subtropical Plain', climateTempK: 294, isCoastal: true, bonusResource: 'gas', bonusMultiplier: 1.45 },
   { name: 'Atlanta', regionLabel: 'North America', lat: 33.75, lon: -84.39, biome: 'Subtropical Piedmont', climateTempK: 290, isCoastal: false, bonusResource: 'organics', bonusMultiplier: 1.25 },
   { name: 'Denver', regionLabel: 'North America', lat: 39.74, lon: -104.99, biome: 'High Plains & Rockies', climateTempK: 283, isCoastal: false, bonusResource: 'metals', bonusMultiplier: 1.35 },
+  { name: 'San Francisco', regionLabel: 'North America', lat: 37.77, lon: -122.42, biome: 'Mediterranean Coast', climateTempK: 288, isCoastal: true, bonusResource: 'silicates', bonusMultiplier: 1.25 },
+  { name: 'Minneapolis', regionLabel: 'North America', lat: 44.98, lon: -93.27, biome: 'Temperate Plains', climateTempK: 280, isCoastal: false, bonusResource: 'water', bonusMultiplier: 1.3 },
+  { name: 'Miami', regionLabel: 'North America', lat: 25.76, lon: -80.19, biome: 'Subtropical Coast', climateTempK: 298, isCoastal: true, bonusResource: 'water', bonusMultiplier: 1.25 },
 
   // South America (10)
   { name: 'São Paulo', regionLabel: 'South America', lat: -23.55, lon: -46.63, biome: 'Subtropical Highland', climateTempK: 293, isCoastal: true, bonusResource: 'metals', bonusMultiplier: 1.35 },

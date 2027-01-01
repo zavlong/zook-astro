@@ -24,6 +24,8 @@ export interface TopBarBreakdownPopoverProps {
   stockpile?: number;
   reservePct?: number;
   depots?: DepotStockpileRow[];
+  scopeLabel?: string;
+  isZeroLocal?: boolean;
   popoverRef: React.RefObject<HTMLDivElement | null>;
   onClose: () => void;
 }
@@ -39,6 +41,8 @@ export function TopBarBreakdownPopover({
   stockpile,
   reservePct,
   depots,
+  scopeLabel,
+  isZeroLocal,
   popoverRef,
   onClose,
 }: TopBarBreakdownPopoverProps) {
@@ -93,6 +97,16 @@ export function TopBarBreakdownPopover({
       </div>
 
       <div className="max-h-[260px] overflow-y-auto px-2.5 py-2 flex flex-col gap-2 font-mono">
+        {isResource && scopeLabel && (
+          <div className="rounded-xs border border-signal/35 bg-signal/10 px-1.5 py-1 text-[8.5px] text-signal leading-tight">
+            {scopeLabel}
+          </div>
+        )}
+        {isZeroLocal && (
+          <div className="rounded-xs border border-warn/45 bg-warn/12 px-1.5 py-1 text-[8.5px] text-warn leading-tight">
+            Unsupplied depot (0 local stock) — colonies must be directly supplied by freighter or local extraction.
+          </div>
+        )}
         <div className="flex flex-col gap-0.5">
           <div className="flex items-center justify-between text-[9px] uppercase tracking-[0.05em] text-ok border-b border-line/60 pb-0.5">
             <span>Income</span>

@@ -1539,6 +1539,7 @@ export function GameApp() {
             state={state}
             centerView={centerView}
             surfaceMode={surfaceMode}
+            selectedBodyId={selectedBody.id}
             selectedBodyName={selectedBody.name}
             isPlaying={isPlaying}
             speed={speed}

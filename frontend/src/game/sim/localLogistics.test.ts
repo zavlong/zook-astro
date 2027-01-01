@@ -7,6 +7,7 @@ import { createInitialGameState } from './initialState';
 import {
   buildMacroRoadLink,
   canAffordAtTile,
+  computeBodyLocalStockpile,
   computeResourceStockpileByDepot,
   createZeroStockpile,
   getBodyVirtualShuttleLink,
@@ -17,6 +18,12 @@ import {
   SPACEPORT_TIER_SPECS,
   syncVirtualOrbitalShuttleTransfers,
 } from './localLogistics';
+import { replaceDistrictWithRefund } from './orderEscrow';
+import {
+  applySimCityTerraformWithEscrow,
+  placeSimCityRoadWithEscrow,
+  placeSimCityUtilityWithEscrow,
+} from './simCityEngine';
 import {
   advanceTradeRoutesTick,
   createTradeRoute,
@@ -456,5 +463,31 @@ describe('Local Stockpiles, Road Distribution, T1 Landing Pad & Automated Trade 
     );
     expect(amWithStation.usesOrbitalShuttleHub).toBe(true);
     expect(amWithStation.landingWarning).toContain('Route via Orbital Station');
+  });
+
+  it('blocks unsupplied off-world colonies from drawing on Earth stockpiles for SimCity roads, utilities, terraform, or replace', () => {
+    const state = createInitialGameState({ seed: 2028, tickMode: 'wego' });
+    const player = state.factions.find((f) => f.isPlayer)!;
+    const mars = state.bodies.find((b) => b.name === 'Mars')!;
+    const marsCell = mars.voronoiCells.find((c) => !c.isOcean)!;
+    marsCell.ownerFactionId = player.id;
+    marsCell.district = 'landing_pad';
+    marsCell.localStockpile = createZeroStockpile();
+    const R = 338_950;
+    const d0 = marsCell.localDir ?? marsCell.dir;
+    const d1: [number, number, number] = [d0[0] + 0.002, d0[1], d0[2] + 0.001];
+
+    // Mars physical local stockpile is strictly 0 even though Earth is stocked!
+    const marsStock = computeBodyLocalStockpile(state, player.id, mars.id);
+    expect(marsStock.alloys).toBe(0);
+    expect(marsStock.silicates).toBe(0);
+    expect(marsStock.energy).toBe(0);
+
+    // Every SimCity escrow & replace action rejects on the unsupplied Mars tile
+    expect(applySimCityTerraformWithEscrow(state, player.id, mars.id, marsCell.id, d0, 480 / R, R).ok).toBe(false);
+    expect(placeSimCityRoadWithEscrow(state, player.id, mars.id, marsCell.id, [d0, d1], { roadType: 'arterial', widthM: 12, resolvedRadiusM: R }).ok).toBe(false);
+    expect(placeSimCityUtilityWithEscrow(state, player.id, mars.id, marsCell.id, [d0, d1], { kind: 'power_line', resolvedRadiusM: R }).ok).toBe(false);
+    const replaced = replaceDistrictWithRefund(state, player.id, mars.id, marsCell.id, 'spaceport');
+    expect(replaced.pendingOrders.length).toBe(state.pendingOrders.length);
   });
 });

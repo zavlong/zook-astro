@@ -1279,3 +1279,31 @@ export function syncVirtualOrbitalShuttleTransfers(
   }
   return round2(totalMoved);
 }
+
+/**
+ * Exact physical stockpile sitting on a single planetary body (`bodyId`),
+ * summing all owned Voronoi tiles' `localStockpile` plus `orbitalStockpiles[factionId]`.
+ * Zero global-pool bleed: unsupplied off-world colonies strictly report `0`.
+ */
+export function computeBodyLocalStockpile(
+  state: GameState,
+  factionId: string,
+  bodyId: string
+): ResourceMap {
+  const sum = createZeroStockpile();
+  const body = state.bodies.find((b) => b.id === bodyId);
+  if (!body) return sum;
+  for (const c of body.voronoiCells) {
+    if (c.ownerFactionId !== factionId || !c.localStockpile) continue;
+    for (const k of RESOURCE_KEYS) {
+      sum[k] = round2(sum[k] + (c.localStockpile[k] ?? 0));
+    }
+  }
+  const orb = body.orbitalStockpiles?.[factionId];
+  if (orb) {
+    for (const k of RESOURCE_KEYS) {
+      sum[k] = round2(sum[k] + (orb[k] ?? 0));
+    }
+  }
+  return sum;
+}

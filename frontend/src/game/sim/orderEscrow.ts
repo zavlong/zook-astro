@@ -376,6 +376,22 @@ export function cancelOrderWithRefund(state: GameState, orderId: string): GameSt
       return out;
     }
   }
+  if (
+    target.kind === 'build_aerostat' ||
+    target.kind === 'build_orbital' ||
+    target.kind === 'build_ship' ||
+    target.kind === 'start_ftl_vessel'
+  ) {
+    const rb = out.bodies.find((b) => b.id === target.bodyId);
+    if (rb) {
+      rb.orbitalStockpiles = rb.orbitalStockpiles ?? {};
+      const orb = rb.orbitalStockpiles[target.factionId] ?? createZeroStockpile();
+      refundResources(orb, paidCost);
+      rb.orbitalStockpiles[target.factionId] = orb;
+      recomputeEmpireResourcesFromLocalStockpiles(out);
+      return out;
+    }
+  }
   const f = out.factions.find((fc) => fc.id === target.factionId);
   if (f) {
     refundResources(f.resources, paidCost);
@@ -484,8 +500,9 @@ export function replaceDistrictWithRefund(
   }
 
   const afterDestroy = destroyDistrictWithRefund(state, factionId, bodyId, cellId);
-  const afterFaction = afterDestroy.factions.find((f) => f.id === factionId);
-  if (!afterFaction || !canAfford(afterFaction.resources, nextDef.cost)) {
+  const afterBody = afterDestroy.bodies.find((b) => b.id === bodyId);
+  const afterCell = afterBody?.voronoiCells.find((c) => c.id === cellId);
+  if (!afterBody || !afterCell || !canAffordAtTile(afterDestroy, afterBody, afterCell, factionId, nextDef.cost)) {
     return state;
   }
 

@@ -338,16 +338,16 @@ export function runMonthlyEconomy(state: GameState): void {
     if (homePrimary) {
       if (!homePrimary.cell.localStockpile) homePrimary.cell.localStockpile = createZeroStockpile();
       homePrimary.cell.localStockpile.population = round2(homePrimary.cell.localStockpile.population + 1.5);
-      homePrimary.cell.localStockpile.money = round2(homePrimary.cell.localStockpile.money + 6.0);
+      homePrimary.cell.localStockpile.money = round2(homePrimary.cell.localStockpile.money + 3.0);
     } else if (homeBody) {
       homeBody.orbitalStockpiles = homeBody.orbitalStockpiles ?? {};
       const orb = homeBody.orbitalStockpiles[faction.id] ?? createZeroStockpile();
       orb.population = round2(orb.population + 1.5);
-      orb.money = round2(orb.money + 6.0);
+      orb.money = round2(orb.money + 3.0);
       homeBody.orbitalStockpiles[faction.id] = orb;
     }
     flow.population += 1.5;
-    flow.money += 6.0;
+    flow.money += 3.0;
 
     const addResearch = (r: Partial<ResearchMap>, mult = 1.0) => {
       if (r.physics) researchFlow.physics += r.physics * mult * physicsTechMult;
@@ -779,10 +779,13 @@ function finalizeBuckets(map: Map<string, FlowBucket>): { items: ResourceFlowLin
  * Pure read-only per-type monthly income & expense breakdown matching
  * `runMonthlyEconomy` identically, grouped strictly by tile/module type
  * (never individual city or tile names). Never mutates `state`.
+ * When `scopeBodyId` is provided, only that body's local depots/tiles/stations/
+ * docked fleets are included (plus National Baseline on the homeworld).
  */
 export function computeResourceFlowBreakdown(
   state: GameState,
-  factionId: string
+  factionId: string,
+  scopeBodyId?: string
 ): Record<GameResourceKey, ResourceFlowBreakdown> {
   const result = {} as Record<GameResourceKey, ResourceFlowBreakdown>;
   const inMaps = {} as Record<GameResourceKey, Map<string, FlowBucket>>;
@@ -799,6 +802,7 @@ export function computeResourceFlowBreakdown(
   const homeBody = state.bodies.find((b) => b.id === state.homeworldId);
   const homeTier = homeBody?.orbitalTier ?? 'home';
   const flow = emptyResourceMap();
+  const includeHomeBaseline = !scopeBodyId || scopeBodyId === state.homeworldId;
 
   const traits = faction.traits ?? [];
   const alloyMult = faction.unlockedTechs.includes('advanced_alloys') ? 1.2 : 1.0;
@@ -849,13 +853,14 @@ export function computeResourceFlowBreakdown(
     source: string,
     inputs: Partial<ResourceMap>,
     outputs: Partial<ResourceMap>,
-    body: WorldBody
+    body: WorldBody,
+    localPool: ResourceMap
   ) => {
     let fulfill = 1.0;
     for (const [kRaw, needed] of Object.entries(inputs)) {
       const k = kRaw as GameResourceKey;
       if (!needed || needed <= 0) continue;
-      const available = Math.max(0, faction.resources[k] + Math.max(0, flow[k]));
+      const available = Math.max(0, (localPool[k] ?? 0) + Math.max(0, flow[k]));
       if (available < needed) {
         fulfill = Math.min(fulfill, available / needed);
       }
@@ -875,9 +880,25 @@ export function computeResourceFlowBreakdown(
     }
   };
 
-  // Baseline national civic trickle
-  pushIncome('population', 'baseline', 'National Baseline', 1.5, false);
-  pushIncome('money', 'baseline', 'National Baseline', 6.0, false);
+  const pinLabelForKind = (kind: string): string => {
+    switch (kind) {
+      case 'fission_plant': return 'Nuclear Fission Plant';
+      case 'fusion_plant': return 'Fusion Power Plant';
+      case 'oxygen_plant': return 'Oxygen Generator';
+      case 'floating_farm': return 'Floating Farm';
+      case 'floating_residence': return 'Floating Residence';
+      case 'floating_factory': return 'Floating Factory';
+      case 'oil_rig': return 'Offshore Oil Rig';
+      case 'tidal_platform': return 'Tidal Platform';
+      default: return kind.replace(/_/g, ' ');
+    }
+  };
+
+  // Baseline national civic trickle (homeworld only)
+  if (includeHomeBaseline) {
+    pushIncome('population', 'baseline', 'National Baseline', 1.5, false);
+    pushIncome('money', 'baseline', 'National Baseline', 3.0, false);
+  }
 
   const bodyHasPropellantDepot = new Set<string>();
   for (const b of state.bodies) {
@@ -887,11 +908,16 @@ export function computeResourceFlowBreakdown(
   }
 
   for (const body of state.bodies) {
+    if (scopeBodyId && body.id !== scopeBodyId) continue;
     let factionFootprintOnBody = false;
     let emptyClaimCount = 0;
+    const bodyNet = getOrBuildPlanetLogisticsNetwork(body, faction.id, state);
 
     for (const cell of body.voronoiCells) {
       if (cell.ownerFactionId !== faction.id) continue;
+      const comp = bodyNet.cellToComp.get(cell.id);
+      const localPool = comp ? comp.totalStockpile : (cell.localStockpile ?? createZeroStockpile());
+
       if (!body.isHomeworld && cell.population && cell.population > 0) {
         const popUpkeep = computeColonyPopUpkeep(cell, body, cell.population);
         for (const [kRaw, v] of Object.entries(popUpkeep)) {
@@ -901,12 +927,7 @@ export function computeResourceFlowBreakdown(
           }
         }
       }
-      if (!cell.district) {
-        emptyClaimCount++;
-        continue;
-      }
-      factionFootprintOnBody = true;
-      const def = DISTRICTS[cell.district];
+
       const bonusMult = (res: GameResourceKey) => {
         let m = 1.0;
         if (cell.bonusResource === res) m *= cell.bonusMultiplier;
@@ -925,27 +946,144 @@ export function computeResourceFlowBreakdown(
         m *= computeOffworldInvestmentBonus(body, res);
         return m;
       };
-      const upgMult = getDistrictUpgradeMultiplier(cell.districtUpgradeLevel);
-      const scaledOutputs: Partial<ResourceMap> = {};
-      for (const [kRaw, v] of Object.entries(def.outputs)) {
-        const k = kRaw as GameResourceKey;
-        if (typeof v === 'number') scaledOutputs[k] = v * bonusMult(k) * upgMult;
+
+      const hasPins = Boolean(cell.surfacePins && cell.surfacePins.length > 0);
+      if (!cell.district && !hasPins) {
+        emptyClaimCount++;
+        continue;
       }
-      recordConversion(
-        `district:${cell.district}`,
-        def.label,
-        def.inputs,
-        scaledOutputs,
-        body
-      );
-      if (!body.isHomeworld && cell.district === 'spaceport') {
-        pushIncome(
-          'money',
-          'spaceport_export',
-          'Spaceport Export Dividend',
-          computeOffworldSpaceportExportDividend(body, 1),
-          true
+      factionFootprintOnBody = true;
+
+      if (cell.district) {
+        const def = DISTRICTS[cell.district];
+        const upgMult = getDistrictUpgradeMultiplier(cell.districtUpgradeLevel);
+        const scaledOutputs: Partial<ResourceMap> = {};
+        for (const [kRaw, v] of Object.entries(def.outputs)) {
+          const k = kRaw as GameResourceKey;
+          if (typeof v === 'number') scaledOutputs[k] = v * bonusMult(k) * upgMult;
+        }
+        recordConversion(
+          `district:${cell.district}`,
+          def.label,
+          def.inputs,
+          scaledOutputs,
+          body,
+          localPool
         );
+        if (!body.isHomeworld && cell.district === 'spaceport') {
+          pushIncome(
+            'money',
+            'spaceport_export',
+            'Spaceport Export Dividend',
+            computeOffworldSpaceportExportDividend(body, 1),
+            true
+          );
+        }
+      }
+
+      if (hasPins && cell.surfacePins) {
+        const rollup = computeTileAreaDistrictRollup(
+          cell,
+          body,
+          buildPregeneratedCityPins(body, cell, state.seed)
+        );
+        if (rollup.residentialAreaKm2 > 0) {
+          const resScale = rollup.residentialAreaKm2 / 4.0;
+          pushIncome('population', 'zone:res', 'Residential Zone', 0.35 * resScale, true);
+          pushIncome('money', 'zone:res', 'Residential Zone', 1.4 * resScale * moneyTraitMult, true);
+        }
+        if (rollup.industrialAreaKm2 > 0 || rollup.industrialUpkeepAreaKm2 > 0) {
+          const indOutScale = rollup.industrialAreaKm2 / 4.0;
+          const indInScale = Math.max(rollup.industrialUpkeepAreaKm2, rollup.industrialAreaKm2) / 4.0;
+          const indOut: Partial<ResourceMap> =
+            indOutScale > 0
+              ? {
+                  alloys: 2.2 * bonusMult('alloys') * indOutScale,
+                  polymers: 1.8 * bonusMult('polymers') * indOutScale,
+                  money: 3.0 * bonusMult('money') * indOutScale,
+                }
+              : {};
+          const indIn: Partial<ResourceMap> = {
+            metals: 2.0 * indInScale,
+            organics: 1.0 * indInScale,
+            energy: 1.5 * indInScale,
+          };
+          recordConversion('zone:ind', 'Industrial Zone', indIn, indOut, body, localPool);
+        }
+        for (const entry of Object.values(rollup.byDistrict)) {
+          if (!entry || (entry.areaFactor <= 0 && entry.upkeepFactor <= 0)) continue;
+          const dDef = DISTRICTS[entry.district];
+          const dOut: Partial<ResourceMap> = {};
+          if (entry.areaFactor > 0) {
+            for (const [kRaw, v] of Object.entries(dDef.outputs)) {
+              const k = kRaw as GameResourceKey;
+              if (typeof v === 'number') dOut[k] = v * bonusMult(k) * entry.areaFactor;
+            }
+          }
+          const inMult = Math.max(entry.upkeepFactor, entry.areaFactor);
+          const dIn: Partial<ResourceMap> = {};
+          for (const [kRaw, v] of Object.entries(dDef.inputs)) {
+            const k = kRaw as GameResourceKey;
+            if (typeof v === 'number') dIn[k] = v * inMult;
+          }
+          recordConversion(`zone:${entry.district}`, `${dDef.label} (Zone)`, dIn, dOut, body, localPool);
+        }
+        const hubDistrictKeys = new Set([
+          ...Object.keys(rollup.completedHubsByDistrict),
+          ...Object.keys(rollup.upkeepHubsByDistrict),
+        ]);
+        for (const dKey of hubDistrictKeys) {
+          const outCnt = rollup.completedHubsByDistrict[dKey as keyof typeof DISTRICTS] ?? 0;
+          const inCnt = Math.max(rollup.upkeepHubsByDistrict[dKey as keyof typeof DISTRICTS] ?? 0, outCnt);
+          if (outCnt <= 0 && inCnt <= 0) continue;
+          const dDef = DISTRICTS[dKey as keyof typeof DISTRICTS];
+          const dOut: Partial<ResourceMap> = {};
+          if (outCnt > 0) {
+            for (const [kRaw, v] of Object.entries(dDef.outputs)) {
+              const k = kRaw as GameResourceKey;
+              if (typeof v === 'number') dOut[k] = v * bonusMult(k) * outCnt;
+            }
+          }
+          const dIn: Partial<ResourceMap> = {};
+          for (const [kRaw, v] of Object.entries(dDef.inputs)) {
+            const k = kRaw as GameResourceKey;
+            if (typeof v === 'number') dIn[k] = v * inCnt;
+          }
+          recordConversion(`pin_dist:${dKey}`, dDef.label, dIn, dOut, body, localPool);
+        }
+        const standaloneKeys = new Set([
+          ...Object.keys(rollup.completedStandaloneByKind),
+          ...Object.keys(rollup.upkeepStandaloneByKind),
+        ]);
+        for (const kRaw of standaloneKeys) {
+          const outCnt = rollup.completedStandaloneByKind[kRaw as keyof typeof POWER_PLANT_BUILDING_SPECS] ?? 0;
+          const inCnt = Math.max(rollup.upkeepStandaloneByKind[kRaw as keyof typeof POWER_PLANT_BUILDING_SPECS] ?? 0, outCnt);
+          if (outCnt <= 0 && inCnt <= 0) continue;
+          const spec = POWER_PLANT_BUILDING_SPECS[kRaw as keyof typeof POWER_PLANT_BUILDING_SPECS];
+          if (!spec) continue;
+          const pOut: Partial<ResourceMap> = {};
+          if (outCnt > 0) {
+            for (const [ok, v] of Object.entries(spec.outputs)) {
+              const k = ok as GameResourceKey;
+              if (typeof v === 'number') pOut[k] = v * bonusMult(k) * outCnt;
+            }
+          }
+          const pIn: Partial<ResourceMap> = {};
+          for (const [ik, v] of Object.entries(spec.inputs)) {
+            const k = ik as GameResourceKey;
+            if (typeof v === 'number') pIn[k] = v * inCnt;
+          }
+          recordConversion(`pin:${kRaw}`, pinLabelForKind(kRaw), pIn, pOut, body, localPool);
+        }
+        if (!cell.bootstrapMonthsRemaining || cell.bootstrapMonthsRemaining <= 0) {
+          const estR = Math.max(120_000, (body.radiusEarth || 1) * 637_100);
+          for (const dp of cell.surfacePins) {
+            if (dp.kind !== 'dome_core' || dp.isDraft || (dp.constructionDaysRemaining ?? 0) > 0) continue;
+            const dm = computeDomeMetrics(dp, cell, body, state, estR);
+            pushExpense('energy', 'dome_upkeep', 'Pressurized Dome Upkeep', dm.energyUpkeepPerMo, true);
+            pushExpense('oxygen', 'dome_upkeep', 'Pressurized Dome Upkeep', dm.oxygenUpkeepPerMo, true);
+          }
+        }
       }
     }
 
@@ -968,6 +1106,13 @@ export function computeResourceFlowBreakdown(
       );
     }
 
+    const portComp = bodyNet.components
+      .filter((cp) => cp.spaceportTier > 0)
+      .sort((a, b) => b.spaceportTier - a.spaceportTier)[0];
+    const orbPool = hasOrbitalStation(body, faction.id)
+      ? (body.orbitalStockpiles?.[faction.id] ?? createZeroStockpile())
+      : (portComp ? portComp.totalStockpile : (body.orbitalStockpiles?.[faction.id] ?? createZeroStockpile()));
+
     for (const slot of body.aerostatSlots) {
       if (slot.ownerFactionId !== faction.id || !slot.module) continue;
       factionFootprintOnBody = true;
@@ -979,13 +1124,7 @@ export function computeResourceFlowBreakdown(
           scaledOutputs[k] = v * (k === 'nobleGases' ? nobleMult : 1.0);
         }
       }
-      recordConversion(
-        `aerostat:${slot.module}`,
-        def.label,
-        def.inputs,
-        scaledOutputs,
-        body
-      );
+      recordConversion(`aerostat:${slot.module}`, def.label, def.inputs, scaledOutputs, body, orbPool);
     }
 
     const controlShare = body.orbitalZone.controlShares[faction.id] ?? 0;
@@ -1002,13 +1141,7 @@ export function computeResourceFlowBreakdown(
           scaledOutputs[k] = v * shareMult * (k === 'nobleGases' ? nobleMult : 1.0);
         }
       }
-      recordConversion(
-        `orbital:${slot.module}`,
-        def.label,
-        def.inputs,
-        scaledOutputs,
-        body
-      );
+      recordConversion(`orbital:${slot.module}`, def.label, def.inputs, scaledOutputs, body, orbPool);
     }
 
     if (factionFootprintOnBody && !body.isHomeworld) {
@@ -1024,6 +1157,9 @@ export function computeResourceFlowBreakdown(
   // Active Fleet Fuel & Propellant Upkeep (100% in transit, 35% standby docked)
   for (const fl of state.fleets) {
     if (fl.factionId !== faction.id || fl.hull <= 0) continue;
+    if (scopeBodyId && fl.bodyId !== scopeBodyId && !(scopeBodyId === state.homeworldId && !fl.bodyId)) {
+      continue;
+    }
     const design = fl.designId
       ? state.shipDesigns.find((d) => d.id === fl.designId)
       : undefined;
@@ -1060,7 +1196,8 @@ export function computeResourceFlowBreakdown(
  */
 export function computeResearchFlowBreakdown(
   state: GameState,
-  factionId: string
+  factionId: string,
+  scopeBodyId?: string
 ): Record<ResearchField, ResourceFlowBreakdown> {
   const result = {} as Record<ResearchField, ResourceFlowBreakdown>;
   const inMaps = {} as Record<ResearchField, Map<string, FlowBucket>>;
@@ -1093,15 +1230,33 @@ export function computeResearchFlowBreakdown(
   };
 
   for (const body of state.bodies) {
+    if (scopeBodyId && body.id !== scopeBodyId) continue;
     for (const cell of body.voronoiCells) {
-      if (cell.ownerFactionId !== faction.id || !cell.district) continue;
-      const def = DISTRICTS[cell.district];
-      addResearch(
-        `district:${cell.district}`,
-        def.label,
-        def.research,
-        (body.isHomeworld ? researchMult : 1.0) * computeOffworldResearchBonus(body)
-      );
+      if (cell.ownerFactionId !== faction.id) continue;
+      if (cell.district) {
+        const def = DISTRICTS[cell.district];
+        addResearch(
+          `district:${cell.district}`,
+          def.label,
+          def.research,
+          (body.isHomeworld ? researchMult : 1.0) *
+            computeOffworldResearchBonus(body) *
+            getDistrictUpgradeMultiplier(cell.districtUpgradeLevel)
+        );
+      }
+      if (cell.surfacePins && cell.surfacePins.length > 0) {
+        const rollup = computeTileAreaDistrictRollup(
+          cell,
+          body,
+          buildPregeneratedCityPins(body, cell, state.seed)
+        );
+        for (const [kRaw, outCnt] of Object.entries(rollup.completedStandaloneByKind)) {
+          if (!outCnt || outCnt <= 0) continue;
+          const spec = POWER_PLANT_BUILDING_SPECS[kRaw as keyof typeof POWER_PLANT_BUILDING_SPECS];
+          if (!spec) continue;
+          addResearch(`pin:${kRaw}`, kRaw.replace(/_/g, ' '), spec.research, (body.isHomeworld ? researchMult : 1.0) * outCnt);
+        }
+      }
     }
 
     for (const slot of body.aerostatSlots) {
@@ -1121,10 +1276,12 @@ export function computeResearchFlowBreakdown(
   }
 
   for (const field of RESEARCH_FIELDS) {
-    let rawSum = 0;
-    for (const entry of inMaps[field].values()) rawSum += entry.amount;
-    if (rawSum < 1.5 - 1e-6) {
-      addToBucket(inMaps[field], 'baseline', 'National Baseline', 1.5 - rawSum, false);
+    if (!scopeBodyId || scopeBodyId === state.homeworldId) {
+      let rawSum = 0;
+      for (const entry of inMaps[field].values()) rawSum += entry.amount;
+      if (rawSum < 1.5 - 1e-6) {
+        addToBucket(inMaps[field], 'baseline', 'National Baseline', 1.5 - rawSum, false);
+      }
     }
     const inc = finalizeBuckets(inMaps[field]);
     result[field] = {

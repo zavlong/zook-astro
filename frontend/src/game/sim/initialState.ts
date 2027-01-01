@@ -155,6 +155,36 @@ export function createInitialGameState(options: CreateGameOptions = {}): GameSta
     // Saturate all remaining non-ocean Earth tiles as built-up sovereign nations (Sphere targets)
     seedEarthSovereignTiles(home, seed);
 
+    // Seed USA's starting nuclear station (Diablo Nuclear Station) on Los Angeles
+    // so Earth's local starting energy/actinide balance is realistic & self-contained.
+    const laCell = home.voronoiCells.find(
+      (c) => !c.isOcean && c.ownerFactionId === 'usa' && c.name.toLowerCase() === 'los angeles'
+    );
+    if (laCell) {
+      const laDir = laCell.localDir ?? laCell.dir;
+      laCell.surfacePins = [
+        ...(laCell.surfacePins ?? []),
+        {
+          id: 'init-fission-la',
+          cellId: laCell.id,
+          factionId: 'usa',
+          kind: 'fission_plant',
+          label: 'Diablo Nuclear Station',
+          localDir: [laDir[0], laDir[1], laDir[2]],
+          lat: laCell.lat,
+          lon: laCell.lon,
+          radiusRad: 360 / 637_100,
+          isManual: false,
+          locked: false,
+          deltaMW: 22,
+          deltaPopCap: 0,
+          deltaUpkeep: 3.0,
+          constructionDaysTotal: 0,
+          constructionDaysRemaining: 0,
+        },
+      ];
+    }
+
     // Immediate visible orbital infrastructure split in Earth LEO (ISS-era USA + RUS)
     if (home.orbitalZone.slots[0]) {
       home.orbitalZone.slots[0].ownerFactionId = 'usa';

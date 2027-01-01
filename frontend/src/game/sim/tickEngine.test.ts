@@ -17,6 +17,7 @@ import {
 import { advanceDummyPlanetCoord } from '../../sim/propulsion';
 import { canBuildShipAtBody, canFleetMoveToBody, evaluateBodyAccess } from './habitabilityRules';
 import { createInitialGameState } from './initialState';
+import { createZeroStockpile } from './localLogistics';
 import { advanceMonth, applyMoveFleetOrder } from './tickEngine';
 import { computeTileOverview, formatGasFormula } from './tileOverview';
 import {
@@ -394,7 +395,14 @@ describe('Zook Astro: Early Space Age — Headless Simulation Engine', () => {
     expect(euPost.resources.population).toBeCloseTo(euPopPre + euPost.netFlow.population, 2);
     expect(euPost.resources.money).toBeCloseTo(euMoneyPre + euPost.netFlow.money, 2);
 
-    // 4. Owner (USA) CAN build on the claimed tile
+    // 4. Owner (USA) CAN build on the claimed Mars tile once local supplies are delivered
+    const marsTarget = getBodyByName(state, 'Mars').voronoiCells.find((c) => c.id === targetCell.id)!;
+    marsTarget.localStockpile = {
+      ...(marsTarget.localStockpile ?? createZeroStockpile()),
+      alloys: 40,
+      silicates: 40,
+      energy: 20,
+    };
     state.pendingOrders.push({
       id: 'usa-build',
       kind: 'build_district',
@@ -711,17 +719,19 @@ describe('Zook Astro: Early Space Age — Headless Simulation Engine', () => {
     expect(ftlState.victory.path).toBe('ftl_vessel');
   });
 
-  it('uses exact 84 Earth anchor cities (Denver, Dakar, Dar es Salaam), polar cap <= 2, full landmass barriers, and zero syllable-soup names', () => {
+  it('uses exact 87 Earth anchor cities (Denver, Dakar, Dar es Salaam, San Francisco, Minneapolis, Miami), polar cap <= 2, full landmass barriers, and zero syllable-soup names', () => {
     const state = createInitialGameState();
     const earth = getBodyByName(state, 'Earth');
-    expect(EARTH_ANCHOR_CITIES.length).toBe(84);
-    expect(earth.voronoiCells.length).toBe(110); // 84 cities + 2 polar + 24 ocean
+    expect(EARTH_ANCHOR_CITIES.length).toBe(87);
+    expect(earth.voronoiCells.length).toBe(113); // 87 cities + 2 polar + 24 ocean
 
-    // Verify new anchors & replacement
+    // Verify new anchors
     expect(earth.voronoiCells.some((c) => c.name === 'Denver')).toBe(true);
     expect(earth.voronoiCells.some((c) => c.name === 'Dakar')).toBe(true);
     expect(earth.voronoiCells.some((c) => c.name === 'Dar es Salaam')).toBe(true);
-    expect(earth.voronoiCells.some((c) => c.name === 'San Francisco')).toBe(false);
+    expect(earth.voronoiCells.some((c) => c.name === 'San Francisco')).toBe(true);
+    expect(earth.voronoiCells.some((c) => c.name === 'Minneapolis')).toBe(true);
+    expect(earth.voronoiCells.some((c) => c.name === 'Miami')).toBe(true);
 
     // Verify no syllable-soup names on Earth
     expect(earth.voronoiCells.some((c) => /Zenlan|Solnaor|Verel|Galarra/i.test(c.name))).toBe(false);

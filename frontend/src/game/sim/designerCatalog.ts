@@ -53,8 +53,11 @@ export const EMPIRE_PRESETS: readonly EmpirePresetDef[] = [
       { name: 'Houston', district: 'spaceport' },
       { name: 'New York', district: 'urban_research' },
       { name: 'Chicago', district: 'alloys' },
-      { name: 'Los Angeles', district: 'energy' },
+      { name: 'Los Angeles', district: 'data_center' },
       { name: 'Atlanta', district: 'extraction' },
+      { name: 'San Francisco', district: 'electronics' },
+      { name: 'Minneapolis', district: 'agriculture' },
+      { name: 'Miami', district: 'polymers' },
     ],
   },
   {

@@ -34,7 +34,11 @@ import { Button } from '../../components/ui/Button';
 import { formatPopDeltaTooltip } from '../sim/colonyDemographics';
 import { DISTRICTS } from '../sim/catalog';
 import { canAfford } from '../sim/economyTick';
-import { getOrBuildPlanetLogisticsNetwork, SPACEPORT_TIER_SPECS } from '../sim/localLogistics';
+import {
+  getAvailableResourcesForTile,
+  getOrBuildPlanetLogisticsNetwork,
+  SPACEPORT_TIER_SPECS,
+} from '../sim/localLogistics';
 import { dirToLatLonDeg } from '../sim/planetFieldSampler';
 import {
   computeDraftBlueprintTotalCost,
@@ -865,13 +869,17 @@ export function SimCityBlueprintBar({
   onClear: () => void;
 }) {
   const player = state.factions.find((f) => f.isPlayer)!;
+  const hostBody = state.bodies.find((b) => b.voronoiCells.some((c) => c.id === cell.id));
+  const localAvail = hostBody
+    ? getAvailableResourcesForTile(state, hostBody, cell, player.id)
+    : player.resources;
   const totalCost = computeDraftBlueprintTotalCost(cell, resolvedRadiusM);
   const hasDraft =
     Boolean(cell.surfacePins?.some((p) => p.isDraft)) ||
     Boolean(cell.surfaceRoads?.some((r) => r.isDraft)) ||
     Boolean(cell.surfaceUtilities?.some((u) => u.isDraft));
   if (!hasDraft) return null;
-  const afford = canAfford(player.resources, totalCost);
+  const afford = canAfford(localAvail, totalCost);
 
   return (
     <div
@@ -879,7 +887,7 @@ export function SimCityBlueprintBar({
       className="fixed bottom-24 left-1/2 -translate-x-1/2 z-[56] zk-glass flex items-center gap-2.5 px-3 py-1.5 rounded-full border border-signal/60 bg-[rgb(6_16_28/0.92)] backdrop-blur-md shadow-zk-2 font-mono text-[9.5px]"
     >
       <span className="text-signal font-semibold uppercase tracking-wide">Draft Blueprints</span>
-      <ResourceCostStrip cost={totalCost} resources={player.resources} iconSize={10} />
+      <ResourceCostStrip cost={totalCost} resources={localAvail} iconSize={10} />
       <Button
         size="xs"
         variant={afford ? 'accent' : 'secondary'}

@@ -47,6 +47,7 @@ import { getHullBadge } from '../sim/designerCatalog';
 import { canAfford } from '../sim/economyTick';
 import {
   canAffordAtTile,
+  getAvailableResourcesForBodyOrbital,
   getAvailableResourcesForTile,
   getOrBuildPlanetLogisticsNetwork,
   hasOrbitalStation,
@@ -956,7 +957,7 @@ export function SelectionCard({
                       {DISTRICT_LIST.filter((d) => d.id !== cell.district && (!body.isHomeworld || isEarthSpaceInfraDistrict(d.id))).map((def) => {
                         const blockReason = isDistrictBlocked(def);
                         const techOk = !blockReason;
-                        const refunded = { ...player.resources };
+                        const refunded = { ...getAvailableResourcesForTile(state, body, cell, player.id) };
                         for (const [rk, rv] of Object.entries(DISTRICTS[cell.district!].cost)) {
                           if (typeof rv === 'number' && rv > 0) {
                             refunded[rk as keyof typeof refunded] += rv;
@@ -1310,7 +1311,8 @@ export function SelectionCard({
                 <div className="pt-2 border-t border-line flex flex-col gap-1">
                   <div className="zk-label">Launch Pad</div>
                   {SHIP_CLASS_LIST.filter((s) => s.canEnterAtmosphere).map((ship) => {
-                    const afford = canAfford(player.resources, ship.cost);
+                    const orbAvail = getAvailableResourcesForBodyOrbital(state, body, player.id);
+                    const afford = canAfford(orbAvail, ship.cost);
                     return (
                       <div
                         key={ship.id}
@@ -1321,7 +1323,7 @@ export function SelectionCard({
                             <span className="text-[11px] font-medium text-ink">{ship.label}</span>
                             <Badge tone="ok" variant="soft">ATMO</Badge>
                           </div>
-                          <ResourceCostStrip cost={ship.cost} resources={player.resources} iconSize={10} />
+                          <ResourceCostStrip cost={ship.cost} resources={orbAvail} iconSize={10} />
                         </div>
                         <Button
                           size="xs"
@@ -1343,7 +1345,8 @@ export function SelectionCard({
 
                   {/* Saved custom ship designs (surface-locked grayed out with TWR reason) */}
                   {state.shipDesigns.map((d) => {
-                    const afford = canAfford(player.resources, d.cost);
+                    const orbAvail = getAvailableResourcesForBodyOrbital(state, body, player.id);
+                    const afford = canAfford(orbAvail, d.cost);
                     const buildMonths = SHIP_CLASSES[d.hullId].buildMonths;
                     const rawG = d.kinematics?.rawInitialAccelG ?? 0;
                     const safeG = getDesignSurfaceSafeAccelG(d, rawG);
@@ -1371,7 +1374,7 @@ export function SelectionCard({
                                 {surfaceOk ? d.badge : 'ORBITAL'}
                               </Badge>
                             </div>
-                            <ResourceCostStrip cost={d.cost} resources={player.resources} iconSize={10} />
+                            <ResourceCostStrip cost={d.cost} resources={orbAvail} iconSize={10} />
                           </div>
                           <Button
                             size="xs"
@@ -1440,7 +1443,8 @@ export function SelectionCard({
                 <div className="flex flex-col gap-1">
                   {ORBITAL_MODULE_LIST.map((mod) => {
                     const techOk = !mod.requiresTech || player.unlockedTechs.includes(mod.requiresTech);
-                    const afford = canAfford(player.resources, mod.cost);
+                    const orbAvail = getAvailableResourcesForBodyOrbital(state, body, player.id);
+                    const afford = canAfford(orbAvail, mod.cost);
                     return (
                       <div
                         key={mod.id}
@@ -1451,7 +1455,7 @@ export function SelectionCard({
                             <StationRoleIcon role={mod.id} size={12} className="text-accent" />
                             <span className="text-[11px] font-medium text-ink truncate">{mod.label}</span>
                           </div>
-                          <ResourceCostStrip cost={mod.cost} resources={player.resources} iconSize={10} />
+                          <ResourceCostStrip cost={mod.cost} resources={orbAvail} iconSize={10} />
                           <ResourceFlowStrip inputs={mod.inputs} outputs={mod.outputs} research={mod.research} iconSize={10} />
                         </div>
                         <Button
@@ -1481,7 +1485,8 @@ export function SelectionCard({
                         .filter((d) => d.chassis === 'orbital')
                         .map((d) => {
                           const modKey = d.mappedModule as typeof ORBITAL_MODULE_LIST[number]['id'];
-                          const afford = canAfford(player.resources, d.cost);
+                          const orbAvail = getAvailableResourcesForBodyOrbital(state, body, player.id);
+                          const afford = canAfford(orbAvail, d.cost);
                           return (
                             <div
                               key={d.id}
@@ -1492,7 +1497,7 @@ export function SelectionCard({
                                   <StationRoleIcon role={d.roleIcon} size={12} className="text-signal" />
                                   <span className="text-[11px] font-medium text-ink truncate">{d.name}</span>
                                 </div>
-                                <ResourceCostStrip cost={d.cost} resources={player.resources} iconSize={10} />
+                                <ResourceCostStrip cost={d.cost} resources={orbAvail} iconSize={10} />
                               </div>
                               <Button
                                 size="xs"
@@ -1534,7 +1539,8 @@ export function SelectionCard({
                       <span className="zk-label">Zero-G Shipyard</span>
                       {SHIP_CLASS_LIST.filter((s) => !s.canEnterAtmosphere && !s.isFtl).map((ship) => {
                         const gate = canBuildShipAtBody(ship.id, body, player.id);
-                        const afford = canAfford(player.resources, ship.cost);
+                        const orbAvail = getAvailableResourcesForBodyOrbital(state, body, player.id);
+                        const afford = canAfford(orbAvail, ship.cost);
                         return (
                           <div
                             key={ship.id}
@@ -1545,7 +1551,7 @@ export function SelectionCard({
                                 <span className="text-[11px] font-medium text-ink">{ship.label}</span>
                                 <Badge tone="signal" variant="soft">{getHullBadge(ship.id)}</Badge>
                               </div>
-                              <ResourceCostStrip cost={ship.cost} resources={player.resources} iconSize={10} />
+                              <ResourceCostStrip cost={ship.cost} resources={orbAvail} iconSize={10} />
                             </div>
                             <Button
                               size="xs"
@@ -1569,7 +1575,8 @@ export function SelectionCard({
                         .filter((d) => !d.canEnterAtmosphere && !d.isFtl)
                         .map((d) => {
                           const gate = canBuildShipAtBody(d.hullId, body, player.id);
-                          const afford = canAfford(player.resources, d.cost);
+                          const orbAvail = getAvailableResourcesForBodyOrbital(state, body, player.id);
+                          const afford = canAfford(orbAvail, d.cost);
                           const buildMonths = SHIP_CLASSES[d.hullId].buildMonths;
                           return (
                             <div
@@ -1581,7 +1588,7 @@ export function SelectionCard({
                                   <span className="text-[11px] font-medium text-ink truncate">{d.name}</span>
                                   <Badge tone="signal" variant="soft">{d.badge}</Badge>
                                 </div>
-                                <ResourceCostStrip cost={d.cost} resources={player.resources} iconSize={10} />
+                                <ResourceCostStrip cost={d.cost} resources={orbAvail} iconSize={10} />
                               </div>
                               <Button
                                 size="xs"
@@ -1612,17 +1619,17 @@ export function SelectionCard({
                             <span className="text-[11px] font-medium text-ink">{SHIP_CLASSES.ftl_vessel.label}</span>
                             <Badge tone="accent" variant="soft">FTL ONLY</Badge>
                           </div>
-                          <ResourceCostStrip cost={SHIP_CLASSES.ftl_vessel.cost} resources={player.resources} iconSize={10} />
+                          <ResourceCostStrip cost={SHIP_CLASSES.ftl_vessel.cost} resources={getAvailableResourcesForBodyOrbital(state, body, player.id)} iconSize={10} />
                         </div>
                         <Button
                           size="xs"
                           variant={
-                            !player.ftlProject && canAfford(player.resources, SHIP_CLASSES.ftl_vessel.cost)
+                            !player.ftlProject && canAfford(getAvailableResourcesForBodyOrbital(state, body, player.id), SHIP_CLASSES.ftl_vessel.cost)
                               ? 'accent'
                               : 'secondary'
                           }
                           disabled={
-                            Boolean(player.ftlProject) || !canAfford(player.resources, SHIP_CLASSES.ftl_vessel.cost)
+                            Boolean(player.ftlProject) || !canAfford(getAvailableResourcesForBodyOrbital(state, body, player.id), SHIP_CLASSES.ftl_vessel.cost)
                           }
                           onClick={() =>
                             onQueueOrder({
@@ -1654,7 +1661,8 @@ export function SelectionCard({
               {isOpen ? (
                 <>
                   {AEROSTAT_MODULE_LIST.map((mod) => {
-                    const afford = canAfford(player.resources, mod.cost);
+                    const orbAvail = getAvailableResourcesForBodyOrbital(state, body, player.id);
+                    const afford = canAfford(orbAvail, mod.cost);
                     return (
                       <div
                         key={mod.id}
@@ -1665,7 +1673,7 @@ export function SelectionCard({
                             <StationRoleIcon role={mod.id} size={12} className="text-signal" />
                             <span className="text-[11px] font-medium text-ink truncate">{mod.label}</span>
                           </div>
-                          <ResourceCostStrip cost={mod.cost} resources={player.resources} iconSize={10} />
+                          <ResourceCostStrip cost={mod.cost} resources={orbAvail} iconSize={10} />
                           <ResourceFlowStrip inputs={mod.inputs} outputs={mod.outputs} research={mod.research} iconSize={10} />
                         </div>
                         <Button
@@ -1691,7 +1699,8 @@ export function SelectionCard({
                       <span className="zk-label">Custom Templates</span>
                       {customAeroDesigns.map((d) => {
                         const modKey = d.mappedModule as typeof AEROSTAT_MODULE_LIST[number]['id'];
-                        const afford = canAfford(player.resources, d.cost);
+                        const orbAvail = getAvailableResourcesForBodyOrbital(state, body, player.id);
+                        const afford = canAfford(orbAvail, d.cost);
                         return (
                           <div
                             key={d.id}
@@ -1702,7 +1711,7 @@ export function SelectionCard({
                                 <StationRoleIcon role={d.roleIcon} size={12} className="text-signal" />
                                 <span className="text-[11px] font-medium text-ink truncate">{d.name}</span>
                               </div>
-                              <ResourceCostStrip cost={d.cost} resources={player.resources} iconSize={10} />
+                              <ResourceCostStrip cost={d.cost} resources={orbAvail} iconSize={10} />
                             </div>
                             <Button
                               size="xs"

@@ -36,6 +36,7 @@ import {
   isFleetInTransit,
 } from '../sim/fleetTransit';
 import { canBuildShipAtBody } from '../sim/habitabilityRules';
+import { getAvailableResourcesForBodyOrbital } from '../sim/localLogistics';
 import {
   evaluateFleetUpgrade,
   formatShipTier,
@@ -443,7 +444,8 @@ export function ShipyardPanel({
                 const gate = canBuildShipAtBody(d.hullId, activeYardBody, player.id, d);
                 const def = SHIP_CLASSES[d.hullId];
                 const techOk = !def.requiresTech || player.unlockedTechs.includes(def.requiresTech);
-                const afford = canAfford(player.resources, d.cost);
+                const orbAvail = getAvailableResourcesForBodyOrbital(state, activeYardBody, player.id);
+                const afford = canAfford(orbAvail, d.cost);
                 const ok = gate.allowed && techOk && afford;
                 const isTwrLock = !gate.allowed && Boolean(gate.reason?.includes('TWR') || gate.reason?.includes('Orbital-only'));
                 return (
@@ -465,7 +467,7 @@ export function ShipyardPanel({
                             {isTwrLock ? 'ORBITAL' : d.badge}
                           </Badge>
                         </div>
-                        <ResourceCostStrip cost={d.cost} resources={player.resources} iconSize={10} />
+                        <ResourceCostStrip cost={d.cost} resources={orbAvail} iconSize={10} />
                       </div>
                       <Button
                         size="xs"
@@ -511,7 +513,8 @@ export function ShipyardPanel({
               {SHIP_CLASS_LIST.map((ship) => {
                 const gate = canBuildShipAtBody(ship.id, activeYardBody, player.id);
                 const techOk = !ship.requiresTech || player.unlockedTechs.includes(ship.requiresTech);
-                const afford = canAfford(player.resources, ship.cost);
+                const orbAvail = getAvailableResourcesForBodyOrbital(state, activeYardBody, player.id);
+                const afford = canAfford(orbAvail, ship.cost);
                 const ok = gate.allowed && techOk && afford;
                 return (
                   <div
@@ -528,7 +531,7 @@ export function ShipyardPanel({
                           {getHullBadge(ship.id)}
                         </Badge>
                       </div>
-                      <ResourceCostStrip cost={ship.cost} resources={player.resources} iconSize={10} />
+                      <ResourceCostStrip cost={ship.cost} resources={orbAvail} iconSize={10} />
                       <div className="flex items-center gap-2 font-mono text-[9px] text-ink-3">
                         <span className="inline-flex items-center gap-0.5"><Heart className="size-2.5 text-ok" />{ship.maxHull}</span>
                         <span className="inline-flex items-center gap-0.5"><Swords className="size-2.5 text-danger" />{ship.attack}</span>

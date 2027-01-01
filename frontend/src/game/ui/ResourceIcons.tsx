@@ -538,20 +538,20 @@ export function ResourceStatPill({
       onMouseLeave={onMouseLeave}
       onClick={onClick}
       className={cx(
-        'group relative flex items-center gap-0.5 px-1 h-6 rounded-[4px] border shrink-0',
+        'group relative flex items-center gap-[2px] px-[3px] h-6 rounded-[4px] border shrink-0',
         'transition-colors cursor-pointer select-none',
         active
           ? 'border-accent/65 bg-fill-3'
           : 'border-transparent hover:border-rim hover:bg-fill-2'
       )}
     >
-      <ResourceIcon resource={resource} size={12.5} />
-      <span className="zk-num text-[10px] font-medium text-ink leading-none">
+      <ResourceIcon resource={resource} size={11.5} />
+      <span className="zk-num text-[9.5px] font-medium text-ink leading-none">
         {Math.floor(amount)}
       </span>
       <span
         className={cx(
-          'zk-num text-[9px] leading-none',
+          'zk-num text-[8.5px] leading-none',
           delta > 0.05 ? 'text-ok' : delta < -0.05 ? 'text-danger' : 'text-ink-3'
         )}
       >

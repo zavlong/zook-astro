@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { getResourceCargoMassT } from './catalog';
+import { DISTRICTS, getResourceCargoMassT, RESEARCH_FIELDS } from './catalog';
 import { getPinJobRequirement } from './colonyProgression';
 import { computeShipDesignStats } from './designerCatalog';
-import { runMonthlyEconomy } from './economyTick';
+import { computeResourceFlowBreakdown, runMonthlyEconomy } from './economyTick';
 import {
   evaluateEarthDistrictUpgrade,
   isEarthSpaceInfraDistrict,
@@ -191,5 +191,55 @@ describe('Phase 1: De-Emphasizing Earth (Saturation Cap, Upgrades, Sovereign Nat
     expect(elecEv.cargoCapacityUnits).toBeGreaterThan(bulkWaterEv.cargoCapacityUnits * 5); // ~6.7× more units!
     expect(bulkWaterEv.netNegativeFuelWarning).toBe(true);
     expect(elecEv.netNegativeFuelWarning).toBe(false);
+  });
+
+  it('balances USA Year-2000 Earth starting flows with universal per-building money upkeep', () => {
+    const state = createInitialGameState({ seed: 2028, tickMode: 'wego' });
+    const player = state.factions.find((f) => f.isPlayer)!;
+    const earth = state.bodies.find((b) => b.isHomeworld)!;
+    const bd = computeResourceFlowBreakdown(state, player.id, earth.id);
+
+    // Every grounded district charges money upkeep
+    for (const def of Object.values(DISTRICTS)) {
+      expect(def.inputs.money, `${def.id} missing money upkeep`).toBeGreaterThan(0);
+    }
+
+    // Neutral energy, food, organics, gas (very low gross), and money
+    expect(bd.energy.net).toBeGreaterThanOrEqual(-0.8);
+    expect(bd.energy.net).toBeLessThanOrEqual(1.8);
+    expect(bd.food.net).toBeGreaterThanOrEqual(-0.8);
+    expect(bd.food.net).toBeLessThanOrEqual(1.8);
+    expect(bd.organics.net).toBeGreaterThanOrEqual(-0.8);
+    expect(bd.organics.net).toBeLessThanOrEqual(1.2);
+    expect(bd.gas.totalIncome).toBeLessThanOrEqual(1.5);
+    expect(bd.gas.net).toBeGreaterThanOrEqual(-0.8);
+    expect(bd.gas.net).toBeLessThanOrEqual(1.2);
+    expect(bd.money.net).toBeGreaterThanOrEqual(-0.8);
+    expect(bd.money.net).toBeLessThanOrEqual(2.5);
+    expect(bd.money.expenses.length).toBeGreaterThanOrEqual(6);
+
+    // Small positive polymers, alloys, electronics
+    expect(bd.polymers.net).toBeGreaterThan(0.5);
+    expect(bd.polymers.net).toBeLessThan(4.0);
+    expect(bd.alloys.net).toBeGreaterThan(0.5);
+    expect(bd.alloys.net).toBeLessThan(4.0);
+    expect(bd.electronics.net).toBeGreaterThan(0.5);
+    expect(bd.electronics.net).toBeLessThan(4.0);
+
+    // Small negative actinides & lanthanides (nuclear station + electronics fab)
+    expect(bd.actinides.net).toBeLessThan(0);
+    expect(bd.lanthanides.net).toBeLessThan(0);
+
+    // Decent positive silicates, metals, and research
+    expect(bd.silicates.net).toBeGreaterThan(2.0);
+    expect(bd.metals.net).toBeGreaterThan(2.0);
+    for (const f of RESEARCH_FIELDS) {
+      expect(player.researchPerMonth[f]).toBeGreaterThanOrEqual(4.0);
+    }
+
+    // Heavy positive ice (water), nitrogen (ammonia), and oxygen
+    expect(bd.water.net).toBeGreaterThan(5.0);
+    expect(bd.ammonia.net).toBeGreaterThan(5.0);
+    expect(bd.oxygen.net).toBeGreaterThan(6.0);
   });
 });
