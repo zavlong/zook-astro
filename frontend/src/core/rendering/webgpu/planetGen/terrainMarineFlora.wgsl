@@ -286,8 +286,14 @@ fn evalMarineVS(in: MarineVSIn, iid: u32, isLod1: bool) -> MarineVSOut {
     return out;
   }
   let marineMaxR = min(MARINE_SCATTER_RADIUS_M, MARINE_SCATTER_RADIUS_M * max(0.55, lodScaleM));
-  let distFade = 1.0 - smoothstep(marineMaxR * 0.80, marineMaxR, length(baseRel.xz));
-  if (distFade <= 0.005) {
+  let dE = p.x - u.landLow.w; let dN = p.z - u.landHigh.w;
+  let dScatter = length(vec2<f32>(dE, dN)); let rimAng = atan2(dN, dE);
+  let rimWarp = 0.88 + 0.08 * sin(rimAng * 3.0 + 0.7) * cos(rimAng * 2.0 - 1.1) + 0.05 * sin(rimAng * 5.0 + 2.3);
+  let effR = marineMaxR * rimWarp;
+  let instSeed = inst.yawTintBioVar.y;
+  let dStart = effR * (0.40 + instSeed * 0.34); let dEnd = min(marineMaxR, dStart + effR * 0.24);
+  let distFade = (1.0 - smoothstep(dStart, dEnd, dScatter)) * (1.0 - smoothstep(450.0 + instSeed * 250.0, 1300.0 + instSeed * 350.0, max(0.0, u.cameraMeta.x)));
+  if (distFade <= 0.01) {
     out.pos = vec4<f32>(2.0, 2.0, -1.0, 1.0);
     return out;
   }

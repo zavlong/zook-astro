@@ -480,8 +480,16 @@ fn evalShrubVertex(in: ShrubVSIn, instanceIdx: u32, lodTier: u32) -> ShrubVSOut 
     return out;
   }
 
-  let fade = 1.0 - smoothstep(shrubMaxR * 0.73, shrubMaxR, camDist);
-  if (fade <= 0.005) {
+  var sHashU = ((bitcast<u32>(i32(floor(inst.posAndHeight.x))) * 73856093u) ^ (bitcast<u32>(i32(floor(inst.posAndHeight.z))) * 19349663u) ^ u.planet.planetSeed);
+  sHashU = ((sHashU >> 16u) ^ sHashU) * 0x45d9f3bu; sHashU = ((sHashU >> 16u) ^ sHashU) * 0x45d9f3bu;
+  let instSeed = f32(((sHashU >> 16u) ^ sHashU) & 0x00ffffffu) / 16777216.0;
+  let dE = inst.posAndHeight.x - u.landLow.w; let dN = inst.posAndHeight.z - u.landHigh.w;
+  let dScatter = length(vec2<f32>(dE, dN)); let rimAng = atan2(dN, dE);
+  let rimWarp = 0.88 + 0.08 * sin(rimAng * 3.0 + 0.7) * cos(rimAng * 2.0 - 1.1) + 0.05 * sin(rimAng * 5.0 + 2.3);
+  let effR = shrubMaxR * rimWarp;
+  let dStart = effR * (0.38 + instSeed * 0.34); let dEnd = min(shrubMaxR, dStart + effR * 0.26);
+  let fade = (1.0 - smoothstep(dStart, dEnd, dScatter)) * (1.0 - smoothstep(350.0 + instSeed * 200.0, 950.0 + instSeed * 250.0, max(0.0, u.cameraMeta.x)));
+  if (fade <= 0.01) {
     out.pos = vec4<f32>(2.0, 2.0, -1.0, 1.0);
     out.relPos = baseRel;
     out.normalLocal = vec3<f32>(0.0, 1.0, 0.0);

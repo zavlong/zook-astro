@@ -476,11 +476,25 @@ fn evalTreeVertex(in: TreeVSIn, instanceIdx: u32, lodTier: u32) -> TreeVSOut {
     return out;
   }
 
-  // Smooth circular rim fade around expanded camera-centered scatter footprint
-  let horizFromCam = length(baseRel.xz);
-  let rimFade = 1.0 - smootherstep(1220.0, TREE_SCATTER_RADIUS_M, horizFromCam);
-  let distFade = (1.0 - smoothstep(2400.0 * lodScale, 3600.0 * lodScale, camDist)) * rimFade;
-  if (distFade <= 0.005) {
+  // Scatter-centered, noise-warped organic dissolve (matches `terrainCanopySurfels.wgsl` exactly;
+  // in splat mode trunks dissolve slightly ahead of crowns so bare sticks never poke through fading canopies).
+  var treeHashU = ((bitcast<u32>(i32(floor(inst.posAndHeight.x))) * 73856093u) ^ (bitcast<u32>(i32(floor(inst.posAndHeight.z))) * 19349663u) ^ u.planet.planetSeed);
+  treeHashU = ((treeHashU >> 16u) ^ treeHashU) * 0x45d9f3bu;
+  treeHashU = ((treeHashU >> 16u) ^ treeHashU) * 0x45d9f3bu;
+  let instSeed = f32(((treeHashU >> 16u) ^ treeHashU) & 0x00ffffffu) / 16777216.0;
+  let dE = inst.posAndHeight.x - u.landLow.w;
+  let dN = inst.posAndHeight.z - u.landHigh.w;
+  let dScatter = length(vec2<f32>(dE, dN));
+  let rimAng = atan2(dN, dE);
+  let rimWarp = 0.88 + 0.08 * sin(rimAng * 3.0 + 0.7) * cos(rimAng * 2.0 - 1.1) + 0.05 * sin(rimAng * 5.0 + 2.3);
+  let effR = TREE_SCATTER_RADIUS_M * rimWarp;
+  let dStart = effR * (0.38 + instSeed * 0.34);
+  let dEnd = min(TREE_SCATTER_RADIUS_M, dStart + effR * 0.26);
+  let dEndTrunk = select(dEnd, dStart + (dEnd - dStart) * 0.72, splatCanopyActive);
+  let rimFade = 1.0 - smoothstep(dStart, dEndTrunk, dScatter);
+  let altFade = 1.0 - smoothstep(1800.0 + instSeed * 900.0, 4200.0 + instSeed * 1200.0, max(0.0, u.cameraMeta.x));
+  let distFade = rimFade * altFade * (1.0 - smoothstep(2200.0 * lodScale, 3600.0 * lodScale, camDist));
+  if (distFade <= 0.01) {
     out.pos = vec4<f32>(2.0, 2.0, -1.0, 1.0);
     out.relPos = baseRel;
     out.normalLocal = vec3<f32>(0.0, 1.0, 0.0);

@@ -287,7 +287,16 @@ fn cs_emit_shrub_splats(@builtin(global_invocation_id) gid: vec3<u32>) {
   let camDist = length(baseRel);
   let lodScale = max(0.35, se.env.w);
   let maxDist = min(220.0, 220.0 * max(0.55, lodScale));
-  if (camDist >= maxDist) { return; }
+  let sSeed = shHash1((bitcast<u32>(i32(floor(inst.posAndHeight.x))) * 73856093u) ^ (bitcast<u32>(i32(floor(inst.posAndHeight.z))) * 19349663u) ^ u.planet.planetSeed);
+  let dE = inst.posAndHeight.x - u.landLow.w; let dN = inst.posAndHeight.z - u.landHigh.w;
+  let dScatter = length(vec2<f32>(dE, dN)); let rimAng = atan2(dN, dE);
+  let rimWarp = 0.88 + 0.08 * sin(rimAng * 3.0 + 0.7) * cos(rimAng * 2.0 - 1.1) + 0.05 * sin(rimAng * 5.0 + 2.3);
+  let effR = maxDist * rimWarp;
+  let dStart = effR * (0.38 + sSeed * 0.34); let dEnd = min(maxDist, dStart + effR * 0.26);
+  let rimDissolve = 1.0 - smoothstep(dStart, dEnd, dScatter);
+  let altDissolve = 1.0 - smoothstep(350.0 + sSeed * 200.0, 950.0 + sSeed * 250.0, max(0.0, u.cameraMeta.x));
+  let shrubFade = rimDissolve * altDissolve;
+  if (camDist >= maxDist || shrubFade <= 0.01) { return; }
 
   if (camDist > 14.0) {
     let clip = u.viewProj * vec4<f32>(baseRel + vec3<f32>(0.0, shrubH * 0.45, 0.0), 1.0);
@@ -350,7 +359,7 @@ fn cs_emit_shrub_splats(@builtin(global_invocation_id) gid: vec3<u32>) {
   let fogDensity = smoothstep(0.005, 0.12, pressureBar) * clamp(atmo * 0.92 + clamp(log2(1.0 + pressureBar) * 0.22, 0.0, 0.55), 0.0, 0.98);
   let expFogT = clamp((1.0 - exp(-camDist * (2.5 / max(u.extra.x, 1200.0)))) * fogDensity, 0.0, 0.96);
   let atmoFogColor = mix(vec3<f32>(0.016, 0.026, 0.058), u.skyHorizon.rgb * 1.12, dayFactor) * (0.30 + 0.70 * dayFactor);
-  let farFade = 1.0 - smoothstep(maxDist * 0.72, maxDist, camDist);
+  let farFade = shrubFade * shrubFade;
   let transShift = mix(vec3<f32>(1.18, 1.46, 0.44), vec3<f32>(1.28, 1.32, 1.38), alienFac);
 
   let aaFloor = camDist * max(max(se.windMeta.y, 0.0005) * 0.22, 0.00016);

@@ -1610,6 +1610,8 @@ export const TerrainViewportCanvas = React.forwardRef<
         writeHex4(tf, 80, p.palette.atmoHex);
         writeHex4(tf, 84, p.palette.starColorHex);
         writeHex4(tf, 88, p.skyHorizonHex);
+        tf[67] = Number.isFinite(s.lastPropScatterE) ? s.lastPropScatterE : s.frame.camOffsetEastM;
+        tf[71] = Number.isFinite(s.lastPropScatterN) ? s.lastPropScatterN : s.frame.camOffsetNorthM;
         tf[75] = gfx.windStrength;
         tf[91] = p.cloudCoverage;
         tf[59] = s.gustTimes[0];

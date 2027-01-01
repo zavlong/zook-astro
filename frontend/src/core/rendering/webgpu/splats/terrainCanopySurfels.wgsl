@@ -153,13 +153,23 @@ fn tcEmitTreeCanopy(treeIdx: u32, arch: u32, sliceIdx: u32, isLod0Pass: bool) {
   let nearPassEnd = 90.0 * lodScale;
   if ((isLod0Pass && camDist >= nearPassEnd) || (!isLod0Pass && camDist < nearPassEnd)) { return; }
 
-  // Exact same horizon/rim fade as `terrainTrees.wgsl` so canopies track trunks cleanly to 1,510 m.
-  let horizFromCam = length(baseRel.xz);
-  let rimFade = 1.0 - smootherstep(1220.0, TC_SCATTER_RADIUS_M, horizFromCam);
-  let distFade = (1.0 - smoothstep(2400.0 * lodScale, 3600.0 * lodScale, camDist)) * rimFade;
-  if (distFade <= 0.005) { return; }
+  // Scatter-centered, noise-warped organic dissolve (identical seed & rim math as `terrainTrees.wgsl`).
+  let instSeed = tcHash1((bitcast<u32>(i32(floor(inst.posAndHeight.x))) * 73856093u) ^ (bitcast<u32>(i32(floor(inst.posAndHeight.z))) * 19349663u) ^ u.planet.planetSeed);
+  let dE = inst.posAndHeight.x - u.landLow.w; let dN = inst.posAndHeight.z - u.landHigh.w;
+  let dScatter = length(vec2<f32>(dE, dN));
+  let rimAng = atan2(dN, dE);
+  let rimWarp = 0.88 + 0.08 * sin(rimAng * 3.0 + 0.7) * cos(rimAng * 2.0 - 1.1) + 0.05 * sin(rimAng * 5.0 + 2.3);
+  let effR = TC_SCATTER_RADIUS_M * rimWarp;
+  let dStart = effR * (0.38 + instSeed * 0.34);
+  let dEnd = min(TC_SCATTER_RADIUS_M, dStart + effR * 0.26);
+  let rimDissolve = 1.0 - smoothstep(dStart, dEnd, dScatter);
+  let altDissolve = 1.0 - smoothstep(1800.0 + instSeed * 900.0, 4200.0 + instSeed * 1200.0, max(0.0, u.cameraMeta.x));
+  let distFade = rimDissolve * altDissolve * (1.0 - smoothstep(2200.0 * lodScale, 3600.0 * lodScale, camDist));
+  if (distFade <= 0.01) { return; }
 
-  let treeH = inst.posAndHeight.w * distFade;
+  // True opacity dissolve: keep physical crown size full so distant trees never shrink into hard dots.
+  let heightSoft = mix(0.86, 1.0, distFade);
+  let treeH = inst.posAndHeight.w * heightSoft;
   let treeW = treeH * inst.scaleYawTintAlive.x;
 
   // Conservative crown-sphere frustum cull so off-screen/behind-camera trees never burn budget.
@@ -191,7 +201,7 @@ fn tcEmitTreeCanopy(treeIdx: u32, arch: u32, sliceIdx: u32, isLod0Pass: bool) {
   let dNorm = max(1.0, camDist / (18.0 * lodScale));
   let rawCount = f32(heroMax) * pow(budgetScale, 0.22) / pow(dNorm, 1.75);
   let splatCount = clamp(u32(rawCount + 0.5), farMin, heroMax);
-  let lodScaleBoost = clamp(0.96 * pow(16384.0 / max(f32(splatCount), 1.0), 0.39), 0.92, 14.5);
+  let lodScaleBoost = clamp(0.96 * pow(16384.0 / max(f32(splatCount), 1.0), 0.39), 0.92, 10.5);
   let leafShape = mix(0.62, 0.10, smoothstep(22.0 * lodScale, 260.0 * lodScale, camDist));
   let farVol = smoothstep(80.0 * lodScale, 320.0 * lodScale, camDist);
 
@@ -241,7 +251,7 @@ fn tcEmitTreeCanopy(treeIdx: u32, arch: u32, sliceIdx: u32, isLod0Pass: bool) {
   let fogDensity = smoothstep(0.005, 0.12, pressureBar) * clamp(atmo * 0.92 + clamp(log2(1.0 + pressureBar) * 0.22, 0.0, 0.55), 0.0, 0.98);
   let expFogT = clamp((1.0 - exp(-camDist * (2.5 / max(u.extra.x, 1200.0)))) * fogDensity, 0.0, 0.96);
   let atmoFogColor = mix(vec3<f32>(0.016, 0.026, 0.058), u.skyHorizon.rgb * 1.12, dayFactor) * (0.30 + 0.70 * dayFactor);
-  let distAlphaFade = smoothstep(0.005, 0.25, distFade);
+  let distAlphaFade = distFade * distFade;
   let applySway = camDist < 360.0 * lodScale;
   let applyFlutter = camDist < 180.0 * lodScale;
   let sunSlope = vec2<f32>(u.sunDir.x, -u.sunDir.z) * se.shadowOriginSpan.w;

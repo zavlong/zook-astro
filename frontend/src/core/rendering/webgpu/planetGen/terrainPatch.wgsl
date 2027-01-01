@@ -308,8 +308,9 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
     heatBioW;
   let borealCol = u.flora.rgb * vec3<f32>(0.62, 0.80, 0.88);
   let tropCol = u.flora.rgb * vec3<f32>(0.76, 1.12, 0.78);
+  let tempForestCol = u.flora.rgb * vec3<f32>(0.88, 1.06, 0.64);
   let forestCol = mix(
-    mix(borealCol, u.flora.rgb, smootherstep(10.0, 18.0, dT)),
+    mix(borealCol, tempForestCol, smootherstep(10.0, 18.0, dT)),
     tropCol,
     smootherstep(22.0, 30.0, dT)
   );

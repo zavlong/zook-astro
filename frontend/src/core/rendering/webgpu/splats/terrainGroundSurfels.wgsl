@@ -117,7 +117,8 @@ fn cs_emit_terrain_surface_splats(@builtin(global_invocation_id) gid: vec3<u32>)
   let vCell = (f32(gid.y) + 0.5 + (h.y - 0.5) * 0.86) / f32(sub);
   var ringEdgeAlpha = 1.0;
   if (ringIdx == 5u) {
-    ringEdgeAlpha = 1.0 - smoothstep(0.72, 0.98, max(abs(uCell - 32.0), abs(vCell - 32.0)) / 32.0);
+    let radN = length(vec2<f32>(uCell - 32.0, vCell - 32.0)) / 30.0;
+    ringEdgeAlpha = 1.0 - smoothstep(0.48, 0.96, radN + (h.z - 0.5) * 0.16);
     if (ringEdgeAlpha < 0.02) { return; }
   }
   let eastM = (uCell - 32.0) * cellSize + rMeta.originCellSkirt.x; let northM = (vCell - 32.0) * cellSize + rMeta.originCellSkirt.y;
@@ -156,7 +157,7 @@ fn cs_emit_terrain_surface_splats(@builtin(global_invocation_id) gid: vec3<u32>)
   let inWetZone = hasSea && isMolten < 0.5 && trueGroundM >= -0.05 && trueGroundM < 1.15;
   let wetShore = select(0.0, (1.0 - smoothstep(0.08, 1.15, trueGroundM)) * (1.0 - seaIceM), inWetZone);
 
-  let forestCol = mix(mix(u.flora.rgb * vec3<f32>(0.54, 0.74, 0.78), u.flora.rgb * 0.88, smootherstep(10.0, 18.0, dT)), u.flora.rgb * vec3<f32>(0.68, 1.04, 0.68), smootherstep(22.0, 30.0, dT));
+  let forestCol = mix(mix(u.flora.rgb * vec3<f32>(0.62, 0.80, 0.88), u.flora.rgb * vec3<f32>(0.88, 1.06, 0.64), smootherstep(10.0, 18.0, dT)), u.flora.rgb * vec3<f32>(0.76, 1.12, 0.78), smootherstep(22.0, 30.0, dT));
   let grassCol = mix(u.landLow.rgb * vec3<f32>(0.96, 0.94, 0.64), u.flora.rgb * vec3<f32>(1.04, 1.02, 0.62), 0.58);
   let sandCol = mix(u.landLow.rgb * 1.18, vec3<f32>(0.78, 0.72, 0.58), 0.45);
 
@@ -175,6 +176,10 @@ fn cs_emit_terrain_surface_splats(@builtin(global_invocation_id) gid: vec3<u32>)
   if (submerged) { col = mix(sandCol * 0.72, u.oceanDeep.rgb * 0.65, clamp(-trueGroundM / 60.0, 0.0, 1.0)); }
 
   let lp = u.east.xyz * eastM + u.north.xyz * northM + u.anchorDir.xyz * s4.w;
+  if (ringIdx >= 3u && forestMask > 0.2 && landSnow < 0.5) {
+    let vCan = evalPlanetCellVoronoi3D(splitPlanetCell(u.anchorCell.xyz, u.anchorFrac.xyz, lp, 4u), seed + 22511u);
+    col = mix(col, col * mix(vec3<f32>(0.76, 1.08, 0.62), vec3<f32>(1.38, 1.08, 0.46), smoothstep(0.46, 0.92, vCan.y) * 0.72) * mix(0.52, 1.12, smoothstep(0.0, 0.24, vCan.w) * (1.0 - smoothstep(0.18, 0.62, vCan.x) * 0.45)), forestMask * smoothstep(80.0, 440.0, camDist) * 0.76);
+  }
   let macroTone = noise3DPlanetCell(splitPlanetCell(u.anchorCell.xyz, u.anchorFrac.xyz, lp, 3u), seed + 6911u) - 0.5;
   let mesoTone = noise3DPlanetCell(splitPlanetCell(u.anchorCell.xyz, u.anchorFrac.xyz, lp, 1u), seed + 7001u) - 0.5;
   let fineGrain = noise3DPlanetCell(splitPlanetCell(u.anchorCell.xyz, u.anchorFrac.xyz, lp, 0u), seed + 7103u) - 0.5;

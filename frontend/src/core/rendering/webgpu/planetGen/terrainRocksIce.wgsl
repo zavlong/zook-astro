@@ -581,8 +581,14 @@ fn evalRockVertex(in: PropVSIn, instanceIdx: u32, isLod1: bool) -> RockVSOut {
   }
 
   let rockMaxR = min(ROCK_SCATTER_RADIUS_M, ROCK_SCATTER_RADIUS_M * max(0.55, lodScaleR));
-  let distFade = 1.0 - smoothstep(rockMaxR * 0.82, rockMaxR, length(baseRel.xz));
-  if (distFade <= 0.005) {
+  let dE = inst.posAndScale.x - u.landLow.w; let dN = inst.posAndScale.z - u.landHigh.w;
+  let dScatter = length(vec2<f32>(dE, dN)); let rimAng = atan2(dN, dE);
+  let rimWarp = 0.88 + 0.08 * sin(rimAng * 3.0 + 0.7) * cos(rimAng * 2.0 - 1.1) + 0.05 * sin(rimAng * 5.0 + 2.3);
+  let effR = rockMaxR * rimWarp;
+  let prom = clamp(inst.yawTintCapVar.y * 0.55 + clamp((inst.posAndScale.w - 0.6) / 4.5, 0.0, 1.0) * 0.45, 0.0, 1.0);
+  let dStart = effR * (0.40 + prom * 0.34); let dEnd = min(rockMaxR, dStart + effR * 0.24);
+  let distFade = (1.0 - smoothstep(dStart, dEnd, dScatter)) * (1.0 - smoothstep(450.0 + prom * 250.0, 1200.0 + prom * 350.0, max(0.0, u.cameraMeta.x)));
+  if (distFade <= 0.01) {
     out.pos = vec4<f32>(2.0, 2.0, -1.0, 1.0);
     return out;
   }
@@ -718,8 +724,14 @@ fn evalIcebergVertex(in: PropVSIn, instanceIdx: u32, isLod1: bool) -> IceVSOut {
   }
 
   let iceMaxR = min(ICE_SCATTER_RADIUS_M, ICE_SCATTER_RADIUS_M * max(0.55, lodScaleI));
-  let distFade = 1.0 - smoothstep(iceMaxR * 0.82, iceMaxR, length(baseRel.xz));
-  if (distFade <= 0.005) {
+  let dE = inst.posAndHeight.x - u.landLow.w; let dN = inst.posAndHeight.z - u.landHigh.w;
+  let dScatter = length(vec2<f32>(dE, dN)); let rimAng = atan2(dN, dE);
+  let rimWarp = 0.88 + 0.08 * sin(rimAng * 3.0 + 0.7) * cos(rimAng * 2.0 - 1.1) + 0.05 * sin(rimAng * 5.0 + 2.3);
+  let effR = iceMaxR * rimWarp;
+  let instSeed = fract(inst.scaleYawPhaseVar.z * 0.15915494);
+  let dStart = effR * (0.42 + instSeed * 0.32); let dEnd = min(iceMaxR, dStart + effR * 0.24);
+  let distFade = (1.0 - smoothstep(dStart, dEnd, dScatter)) * (1.0 - smoothstep(3000.0 + instSeed * 1200.0, 7000.0 + instSeed * 1500.0, max(0.0, u.cameraMeta.x)));
+  if (distFade <= 0.01) {
     out.pos = vec4<f32>(2.0, 2.0, -1.0, 1.0);
     return out;
   }

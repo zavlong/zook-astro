@@ -132,6 +132,17 @@ fn evalGroundMaterials(
       fMul = fMul * mix(vec3<f32>(1.0), leafSpeck, 0.68 * fadeSub);
       fGrad = fGrad + vec2<f32>((litter - 0.5) * 0.95, (noise3DPlanetCell(subSplitPlanetCell(c1, 4), seed + 22247u) - 0.5) * 0.75) * fadeSub;
     }
+    let aerialW = smoothstep(80.0, 440.0, dist) * (1.0 - smoothstep(14000.0, 48000.0, dist));
+    if (aerialW > 0.005) {
+      let vCan = evalPlanetCellVoronoi3D(c16, seed + 22511u);
+      let crownDome = 1.0 - smoothstep(0.08, 0.56, vCan.x);
+      let shadowGap = mix(0.46, 1.16, smoothstep(0.0, 0.24, vCan.w) * (0.45 + 0.55 * crownDome));
+      let crownHue = mix(vec3<f32>(0.76, 1.08, 0.62), vec3<f32>(1.38, 1.08, 0.46), smoothstep(0.46, 0.92, vCan.y) * 0.72);
+      fMul = mix(fMul, crownHue * shadowGap, aerialW * 0.82);
+      let vCanX = evalPlanetCellVoronoi3D(splitPlanetCell(aCell, aFrac, lp + eDir * 2.2, 4u), seed + 22511u).x;
+      let vCanZ = evalPlanetCellVoronoi3D(splitPlanetCell(aCell, aFrac, lp + nDir * 2.2, 4u), seed + 22511u).x;
+      fGrad = mix(fGrad, vec2<f32>(-(vCanX - vCan.x), (vCanZ - vCan.x)) * 1.45, aerialW * 0.75);
+    }
     accMul = accMul + fMul * wForest;
     accGrad = accGrad + fGrad * wForest;
     accRough = accRough + 0.88 * wForest;

@@ -714,8 +714,9 @@ fn evalCityVS(in: CityVSIn, iid: u32, isLod1: bool) -> CityVSOut {
     return out;
   }
 
-  let altFade = 1.0 - smoothstep(3400.0, 8800.0, max(0.0, u.cameraMeta.x));
-  if (altFade <= 0.005) {
+  let prom = clamp(inst.scaleYawSeedVar.z * 0.45 + clamp((inst.posAndHeight.w - 8.0) / 140.0, 0.0, 1.0) * 0.55, 0.0, 1.0);
+  let altFade = 1.0 - smoothstep(3000.0 + prom * 2200.0, 6600.0 + prom * 2200.0, max(0.0, u.cameraMeta.x));
+  if (altFade <= 0.01) {
     out.pos = vec4<f32>(2.0, 2.0, -1.0, 1.0);
     return out;
   }
@@ -725,13 +726,18 @@ fn evalCityVS(in: CityVSIn, iid: u32, isLod1: bool) -> CityVSOut {
   let lodScaleC = select(clamp(u.north.w, 0.35, 2.5), 1.0, u.north.w <= 0.001);
   let cityLodCut = 720.0 * lodScaleC;
   let cityMaxR = min(CITY_SCATTER_RADIUS_M, CITY_SCATTER_RADIUS_M * max(0.55, lodScaleC));
-  if ((!isLod1 && camDist >= cityLodCut) || (isLod1 && (camDist < cityLodCut || camDist >= cityMaxR))) {
+  if ((!isLod1 && camDist >= cityLodCut) || (isLod1 && (camDist < cityLodCut || camDist >= cityMaxR * 1.15))) {
     out.pos = vec4<f32>(2.0, 2.0, -1.0, 1.0);
     return out;
   }
 
-  let distFade = (1.0 - smoothstep(cityMaxR * 0.80, cityMaxR, camDist)) * altFade;
-  if (distFade <= 0.005) {
+  let dE = inst.posAndHeight.x - u.landLow.w; let dN = inst.posAndHeight.z - u.landHigh.w;
+  let dScatter = length(vec2<f32>(dE, dN)); let rimAng = atan2(dN, dE);
+  let rimWarp = 0.88 + 0.08 * sin(rimAng * 3.0 + 0.7) * cos(rimAng * 2.0 - 1.1) + 0.05 * sin(rimAng * 5.0 + 2.3);
+  let effR = cityMaxR * rimWarp;
+  let dStart = effR * (0.42 + prom * 0.32); let dEnd = min(cityMaxR, dStart + effR * 0.24);
+  let distFade = (1.0 - smoothstep(dStart, dEnd, dScatter)) * altFade;
+  if (distFade <= 0.01) {
     out.pos = vec4<f32>(2.0, 2.0, -1.0, 1.0);
     return out;
   }
