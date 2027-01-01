@@ -138,7 +138,7 @@ import {
   type CanvasHdrPostState,
   type SharedHdrPostResources,
 } from '../splats/terrainHdrPost';
-import { deriveMagnetosphericAurora } from '../splats/auroraPhysics';
+import { computeGroundAuroraLight, deriveMagnetosphericAurora } from '../splats/auroraPhysics';
 import { recordGpuFrame } from '../createWebGPURenderer';
 
 export interface TerrainViewportCanvasHandle {
@@ -973,7 +973,7 @@ export const TerrainViewportCanvas = React.forwardRef<
           usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST,
         });
         const terrainBuf = ctx.device.createBuffer({
-          size: 480,
+          size: 512,
           usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
         });
         const cityPointsBuf = ctx.device.createBuffer({
@@ -1052,7 +1052,7 @@ export const TerrainViewportCanvas = React.forwardRef<
         const skyStaging = new ArrayBuffer(416);
         const bakeStaging = new ArrayBuffer(192);
         const ringMetaStaging = new ArrayBuffer(CLIPMAP_RING_META_BYTE_LENGTH);
-        const terrainStaging = new ArrayBuffer(480);
+        const terrainStaging = new ArrayBuffer(512);
 
         const curGpu = {
           ctx,
@@ -1730,6 +1730,18 @@ export const TerrainViewportCanvas = React.forwardRef<
         tf[117] = techLevel;
         tf[118] = profile.mineDensity;
         tf[119] = profile.industrialCityBias;
+        const gAur = computeGroundAuroraLight(
+          aur,
+          s.frame.anchorDir,
+          sunLocal[1],
+          localSkyOpacity,
+          localPressureBar,
+          p.cloudCoverage,
+          s.timeSec,
+          p.params.planetSeed
+        );
+        tf[120] = gAur.lightRgb[0]; tf[121] = gAur.lightRgb[1]; tf[122] = gAur.lightRgb[2]; tf[123] = gAur.strength;
+        tf[124] = gAur.dirLocal[0]; tf[125] = gAur.dirLocal[1]; tf[126] = gAur.dirLocal[2]; tf[127] = gAur.rimTintWeight;
         g.ctx.device.queue.writeBuffer(g.terrainBuf, 0, g.terrainStaging);
 
         const firstCity =

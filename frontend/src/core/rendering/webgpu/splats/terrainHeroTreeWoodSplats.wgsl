@@ -15,6 +15,7 @@ struct TerrainUniforms {
   landLow: vec4<f32>, landHigh: vec4<f32>, flora: vec4<f32>, ice: vec4<f32>, atmo: vec4<f32>,
   starColor: vec4<f32>, skyHorizon: vec4<f32>, extra: vec4<f32>, anchorCell: vec4<i32>, anchorFrac: vec4<f32>,
   tileRelCam: vec4<f32>, colonyMeta: vec4<f32>, colonyColor: vec4<f32>, colonyStyle: vec4<f32>,
+  auroraLight: vec4<f32>, auroraDir: vec4<f32>,
 };
 struct TreeInstance { posAndHeight: vec4<f32>, scaleYawTintAlive: vec4<f32>, };
 struct SplatAttr { scaleAlpha: vec4<f32>, quatColor: vec4<u32>, };
@@ -204,7 +205,9 @@ fn cs_emit_hero_tree_wood_splats(@builtin(global_invocation_id) gid: vec3<u32>) 
   let pressureBar = max(0.0, u.cameraMeta.z);
   let fogDensity = smoothstep(0.005, 0.12, pressureBar) * clamp(atmo * 0.92 + clamp(log2(1.0 + pressureBar) * 0.22, 0.0, 0.55), 0.0, 0.98);
   let expFogT = clamp((1.0 - exp(-camDist * (2.5 / max(u.extra.x, 1200.0)))) * fogDensity, 0.0, 0.96);
-  let atmoFogColor = mix(vec3<f32>(0.016, 0.026, 0.058), u.skyHorizon.rgb * 1.12, dayFactor) * (0.30 + 0.70 * dayFactor);
+  let atmoFogColor = mix(vec3<f32>(0.016, 0.026, 0.058), u.skyHorizon.rgb * 1.12, dayFactor) * (0.30 + 0.70 * dayFactor) + u.auroraLight.rgb * (0.14 * (1.0 - dayFactor));
+  let aurDir = u.auroraDir.xyz;
+  let aurRimCol = mix(u.auroraLight.rgb, u.auroraLight.rgb * vec3<f32>(1.18, 0.88, 1.38), u.auroraDir.w);
   let sunSlope = vec2<f32>(u.sunDir.x, -u.sunDir.z) * se.shadowOriginSpan.w;
   let applySway = camDist < 360.0 * lodScale;
   // Exact `wind-maple/wind.js` adaptive bark `shapeAmount`: compact plates up close, soft blend far
@@ -244,7 +247,10 @@ fn cs_emit_hero_tree_wood_splats(@builtin(global_invocation_id) gid: vec3<u32>) 
     let alb = select(barkCol * barkVar, mossCol * (0.36 + shadeFac * 0.68) * (0.76 + hash01 * 0.48), isMoss);
     let gain = facing * (cShad * 1.35 + 0.18) - 0.52;
     let baseAmb = skyAmbient * (0.28 + 0.22 * max(0.0, barkN.y)) * (0.48 + 0.52 * cShad);
-    var lit = alb * (baseAmb + starTint * clamp(0.82 + gain, 0.14, 1.55) * sunVis);
+    let V = normalize(-(outPos + u.tileRelCam.xyz));
+    let aurTop = u.auroraLight.rgb * (0.30 + 0.70 * max(0.0, dot(barkN, aurDir))) * (0.28 + 0.72 * cShad);
+    let aurRim = aurRimCol * pow(1.0 - max(0.0, dot(barkN, V)), 3.0) * smoothstep(-0.12, 0.65, dot(barkN, aurDir)) * (0.30 + 0.70 * cShad) * 0.28;
+    var lit = alb * (baseAmb + aurTop + starTint * clamp(0.82 + gain, 0.14, 1.55) * sunVis) + aurRim;
     lit = clamp(mix(max(lit, vec3<f32>(0.0)), atmoFogColor, expFogT), vec3<f32>(0.0), vec3<f32>(16.0));
 
     let sc = uScale * scaleFac * select(0.95, 0.74, detailNear > 0.5);

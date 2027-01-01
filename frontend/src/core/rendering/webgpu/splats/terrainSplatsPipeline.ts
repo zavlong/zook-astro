@@ -227,7 +227,9 @@ export function dispatchGroundSplats(
   const pixelRad = args.fovRad / Math.max(1, args.viewport[1]);
 
   const [sunX, sunY, sunZ] = args.sunDir ?? ([0.45, 0.7, 0.45] as const);
-  const invSunY = 1.0 / Math.max(0.24, sunY);
+  const dayShadT = Math.max(0, Math.min(1, (sunY + 0.02) / 0.12));
+  const dayShadSmooth = dayShadT * dayShadT * (3 - 2 * dayShadT);
+  const invSunY = dayShadSmooth / Math.max(0.24, sunY);
   const texelM = CANOPY_SHADOW_SPAN_M / CANOPY_SHADOW_RES;
   const shOrigE = Math.round(args.camPos[0] / texelM) * texelM;
   const shOrigN = Math.round(-args.camPos[2] / texelM) * texelM;

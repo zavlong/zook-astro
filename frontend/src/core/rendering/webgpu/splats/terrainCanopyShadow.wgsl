@@ -137,7 +137,7 @@ fn cs_splat_tree_shadows(@builtin(global_invocation_id) gid: vec3<u32>) {
   if (arch >= SH_TREE_ARCH_COUNT || treeIdx >= SH_TREE_MAX_PER_ARCH) {
     return;
   }
-  if (shU.sunDirInfo.w < 0.5 || shU.sunDirInfo.y <= -0.02) {
+  if (shU.sunDirInfo.w < 0.5) {
     return;
   }
   let lod0 = min(propIndirectArgs[arch * 5u + 1u], SH_TREE_MAX_PER_ARCH);
@@ -173,42 +173,42 @@ fn cs_splat_tree_shadows(@builtin(global_invocation_id) gid: vec3<u32>) {
       let rTier = treeW * mix(0.38, 0.14, f32(ti) / 3.0);
       let jAng = yaw + f32(ti) * 1.9;
       let jOff = vec2<f32>(cos(jAng), sin(jAng)) * (rTier * 0.14);
-      shSplatDisc(treeEN + jOff, treeH * frac, rTier, 0.26);
+      shSplatDisc(treeEN + jOff, treeH * frac, rTier, 0.32);
     }
     return;
   }
 
   if (biome == 3u) {
     // Savanna acacia: broad flat high parasol with dappled radial lobes
-    shSplatDisc(treeEN, treeH * 0.84, treeW * 0.32, 0.22);
+    shSplatDisc(treeEN, treeH * 0.84, treeW * 0.32, 0.28);
     for (var li: u32 = 0u; li < 4u; li = li + 1u) {
       let a = yaw + (f32(li) / 4.0) * 6.2831853 + shHash1(seed + li * 17u) * 0.45;
       let reach = treeW * (0.28 + shHash1(seed + li * 31u) * 0.10);
       let lobeEN = treeEN + vec2<f32>(cos(a), -sin(a)) * reach;
-      shSplatDisc(lobeEN, treeH * (0.78 + f32(li % 2u) * 0.06), treeW * 0.26, 0.20);
+      shSplatDisc(lobeEN, treeH * (0.78 + f32(li % 2u) * 0.06), treeW * 0.26, 0.24);
     }
     return;
   }
 
   if (biome == 4u) {
     // Arid chaparral / desert scrub tree: lower multi-stem lobes
-    shSplatDisc(treeEN, treeH * 0.56, treeW * 0.28, 0.24);
+    shSplatDisc(treeEN, treeH * 0.56, treeW * 0.28, 0.30);
     for (var li: u32 = 0u; li < 3u; li = li + 1u) {
       let a = yaw + (f32(li) / 3.0) * 6.2831853;
       let lobeEN = treeEN + vec2<f32>(cos(a), -sin(a)) * (treeW * 0.20);
-      shSplatDisc(lobeEN, treeH * 0.44, treeW * 0.22, 0.20);
+      shSplatDisc(lobeEN, treeH * 0.44, treeW * 0.22, 0.25);
     }
     return;
   }
 
   // Biomes 1 & 2 (Temperate maple/oak & Tropical canopy): dome apex + 4 dappled outer lobes
-  shSplatDisc(treeEN, treeH * 0.80, treeW * 0.30, 0.28);
+  shSplatDisc(treeEN, treeH * 0.80, treeW * 0.30, 0.34);
   for (var li: u32 = 0u; li < 4u; li = li + 1u) {
     let a = yaw + (f32(li) / 4.0) * 6.2831853 + shHash1(seed + li * 23u) * 0.5;
     let reach = treeW * (0.22 + shHash1(seed + li * 47u) * 0.10);
     let lobeEN = treeEN + vec2<f32>(cos(a), -sin(a)) * reach;
     let lobeH = treeH * (0.58 + f32(li % 2u) * 0.14);
-    shSplatDisc(lobeEN, lobeH, treeW * 0.24, 0.24);
+    shSplatDisc(lobeEN, lobeH, treeW * 0.24, 0.30);
   }
 }
 
@@ -219,7 +219,7 @@ fn cs_splat_shrub_shadows(@builtin(global_invocation_id) gid: vec3<u32>) {
   if (varId >= SH_SHRUB_VAR_COUNT || shrubIdx >= SH_SHRUB_MAX_PER_VAR) {
     return;
   }
-  if (shU.sunDirInfo.w < 0.5 || shU.sunDirInfo.y <= -0.02) {
+  if (shU.sunDirInfo.w < 0.5) {
     return;
   }
   let lod0 = min(propIndirectArgs[varId * 5u + 1u], SH_SHRUB_MAX_PER_VAR);
@@ -240,7 +240,7 @@ fn cs_splat_shrub_shadows(@builtin(global_invocation_id) gid: vec3<u32>) {
 
   let shrubH = max(inst.posAndHeight.w, 0.35);
   let shrubW = max(shrubH * inst.scaleYawTintAlive.x, 0.45);
-  shSplatDisc(shrubEN, shrubH * 0.52, clamp(shrubW * 0.46, 0.45, 2.5), 0.24);
+  shSplatDisc(shrubEN, shrubH * 0.52, clamp(shrubW * 0.46, 0.45, 2.5), 0.30);
 }
 
 fn shReadBlurredLayer(cx: i32, cy: i32, layerOff: u32) -> f32 {

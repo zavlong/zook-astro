@@ -12,6 +12,7 @@ struct TerrainUniforms {
   landLow: vec4<f32>, landHigh: vec4<f32>, flora: vec4<f32>, ice: vec4<f32>, atmo: vec4<f32>,
   starColor: vec4<f32>, skyHorizon: vec4<f32>, extra: vec4<f32>, anchorCell: vec4<i32>, anchorFrac: vec4<f32>,
   tileRelCam: vec4<f32>, colonyMeta: vec4<f32>, colonyColor: vec4<f32>, colonyStyle: vec4<f32>,
+  auroraLight: vec4<f32>, auroraDir: vec4<f32>,
 };
 struct ShrubInstance { posAndHeight: vec4<f32>, scaleYawTintAlive: vec4<f32>, };
 struct SplatAttr { scaleAlpha: vec4<f32>, quatColor: vec4<u32>, };
@@ -359,7 +360,9 @@ fn cs_emit_shrub_splats(@builtin(global_invocation_id) gid: vec3<u32>) {
   let pressureBar = max(0.0, u.cameraMeta.z);
   let fogDensity = smoothstep(0.005, 0.12, pressureBar) * clamp(atmo * 0.92 + clamp(log2(1.0 + pressureBar) * 0.22, 0.0, 0.55), 0.0, 0.98);
   let expFogT = clamp((1.0 - exp(-camDist * (2.5 / max(u.extra.x, 1200.0)))) * fogDensity, 0.0, 0.96);
-  let atmoFogColor = mix(vec3<f32>(0.016, 0.026, 0.058), u.skyHorizon.rgb * 1.12, dayFactor) * (0.30 + 0.70 * dayFactor);
+  let atmoFogColor = mix(vec3<f32>(0.016, 0.026, 0.058), u.skyHorizon.rgb * 1.12, dayFactor) * (0.30 + 0.70 * dayFactor) + u.auroraLight.rgb * (0.14 * (1.0 - dayFactor));
+  let aurDir = u.auroraDir.xyz;
+  let aurRimCol = mix(u.auroraLight.rgb, u.auroraLight.rgb * vec3<f32>(1.18, 0.88, 1.38), u.auroraDir.w);
   let farFade = shrubFade * shrubFade;
   let transShift = mix(vec3<f32>(1.18, 1.46, 0.44), vec3<f32>(1.28, 1.32, 1.38), alienFac);
 
@@ -423,7 +426,9 @@ fn cs_emit_shrub_splats(@builtin(global_invocation_id) gid: vec3<u32>) {
       let ndlW = max(0.0, dot(outN, L)) * canopyShad;
       let wrapW = max(0.0, (dot(outN, L) + 0.30) / 1.30) * 0.20 * canopyShad;
       let coolW = skyAmbient * vec3<f32>(0.78, 0.88, 1.12) * (0.28 + 0.30 * smoothstep(-0.22, 0.85, outN.y)) * (0.50 + 0.50 * canopyShad);
-      lit = col * smp.radialAO * (coolW + starTint * (ndlW * 1.48 + wrapW) * sunVis);
+      let aurTopW = u.auroraLight.rgb * (0.30 + 0.70 * max(0.0, dot(outN, aurDir))) * (0.28 + 0.72 * canopyShad);
+      let aurRimW = aurRimCol * pow(1.0 - max(0.0, dot(outN, V)), 3.0) * smoothstep(-0.12, 0.65, dot(outN, aurDir)) * (0.30 + 0.70 * canopyShad) * 0.26;
+      lit = col * smp.radialAO * (coolW + aurTopW + starTint * (ndlW * 1.48 + wrapW) * sunVis) + aurRimW;
       lit = lit / (vec3<f32>(0.88) + lit * 0.35);
     } else {
       // Two-sided glossy + backlit translucent leaf shading (`wind-maple/sunlight.js`)
@@ -440,9 +445,11 @@ fn cs_emit_shrub_splats(@builtin(global_invocation_id) gid: vec3<u32>) {
       let skyTop = smoothstep(-0.18, 0.86, macroN.y);
       let wrap = max(0.0, (dot(macroN, L) + 0.38) / 1.38) * 0.26 * canopyShad;
       let coolSky = skyAmbient * vec3<f32>(0.76, 0.88, 1.14) * (0.28 + 0.40 * skyTop) * (0.46 + 0.54 * canopyShad);
-      lit = col * smp.radialAO * (coolSky + groundBounce * (1.0 - skyTop) * 0.80 + starTint * (frontLit * 1.54 + wrap) * sunVis)
+      let aurTopL = u.auroraLight.rgb * (0.28 + 0.72 * max(0.0, dot(macroN, aurDir))) * (0.25 + 0.75 * canopyShad);
+      let aurRimL = aurRimCol * pow(1.0 - abs(dot(nFront, V)), 2.8) * smoothstep(-0.15, 0.65, dot(macroN, aurDir)) * (0.25 + 0.75 * smp.radialAO) * (0.35 + 0.65 * canopyShad) * 0.30;
+      lit = col * smp.radialAO * (coolSky + groundBounce * (1.0 - skyTop) * 0.80 + aurTopL + starTint * (frontLit * 1.54 + wrap) * sunVis)
           + col * starTint * transShift * (through * 1.65)
-          + mix(skyAmbient, starTint, 0.68) * specGloss + emitGlow;
+          + mix(skyAmbient, starTint, 0.68) * specGloss + aurRimL + emitGlow;
     }
     lit = clamp(mix(max(lit, vec3<f32>(0.0)), atmoFogColor, expFogT), vec3<f32>(0.0), vec3<f32>(16.0));
 

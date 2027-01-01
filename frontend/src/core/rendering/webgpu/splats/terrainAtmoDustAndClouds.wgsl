@@ -13,6 +13,7 @@ struct TerrainUniforms {
   landLow: vec4<f32>, landHigh: vec4<f32>, flora: vec4<f32>, ice: vec4<f32>, atmo: vec4<f32>,
   starColor: vec4<f32>, skyHorizon: vec4<f32>, extra: vec4<f32>, anchorCell: vec4<i32>, anchorFrac: vec4<f32>,
   tileRelCam: vec4<f32>, colonyMeta: vec4<f32>, colonyColor: vec4<f32>, colonyStyle: vec4<f32>,
+  auroraLight: vec4<f32>, auroraDir: vec4<f32>,
 };
 
 struct ClipmapRingMeta {
@@ -269,8 +270,8 @@ fn cs_emit_atmo_dust_splats(@builtin(global_invocation_id) gid: vec3<u32>) {
   let wUp3 = normalize(cross(wSide3, wDir3));
   let wispQ = adQuatFromBasis(wDir3, wUp3, wSide3);
   let grow = age * 0.52 + 0.8;
-  var mistCol = mix(vec3<f32>(0.4275, 0.4575, 0.4275), vec3<f32>(0.90125, 0.88, 0.7655), sunlit) * starTint;
-  if (se.camMeta.x < 0.5) { mistCol = mix(u.landLow.rgb * 0.65, u.landLow.rgb * 1.15, sunlit) * starTint; }
+  var mistCol = mix(vec3<f32>(0.4275, 0.4575, 0.4275), vec3<f32>(0.90125, 0.88, 0.7655), sunlit) * starTint * mix(0.08, 1.0, dayFactor) + u.auroraLight.rgb * (1.15 * cShad);
+  if (se.camMeta.x < 0.5) { mistCol = mix(u.landLow.rgb * 0.65, u.landLow.rgb * 1.15, sunlit) * starTint * mix(0.08, 1.0, dayFactor) + u.auroraLight.rgb * (1.15 * cShad); }
   if (isMolten) { mistCol = mix(mistCol, vec3<f32>(2.35, 0.72, 0.20), 0.72); }
   if (wispAlpha >= 0.002) {
     adWriteSplat(baseSlot, wispPos, 0.0, vec3<f32>(0.34, 0.08, 0.078) * sizeMul * grow, wispAlpha, wispQ, mistCol, 0.0);
@@ -287,7 +288,7 @@ fn cs_emit_atmo_dust_splats(@builtin(global_invocation_id) gid: vec3<u32>) {
     let sQ = adQuatFromBasis(sDir3, normalize(cross(sSide3, sDir3)), sSide3);
     let fleck = (fl.blow * 0.68 + lifted * 0.54) * (abs(cos(tumble * 2.0)) * 0.88 + 0.12);
     let seedAlpha = clamp(fleck * fade * closeW * (sunlit * 0.55 + 0.45) * seaGate, 0.0, 0.92);
-    var seedCol = mix(vec3<f32>(0.47, 0.50, 0.45), vec3<f32>(0.95, 0.92, 0.764), sunlit) * starTint;
+    var seedCol = mix(vec3<f32>(0.47, 0.50, 0.45), vec3<f32>(0.95, 0.92, 0.764), sunlit) * starTint * mix(0.08, 1.0, dayFactor) + u.auroraLight.rgb * (0.95 * cShad);
     if (isMolten) { seedCol = vec3<f32>(3.1, 0.82, 0.18); }
     adWriteSplat(baseSlot + 1u, seedPos, 0.0, vec3<f32>(0.022, 0.007, 0.004) * sizeMul * grow, seedAlpha, sQ, seedCol, 0.0);
   }

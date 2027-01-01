@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   buildPresetMagneticField,
   computeAuroralOvalLatDeg,
+  computeGroundAuroraLight,
   deriveAuroraSpectrumFromGases,
   deriveMagnetosphericAurora,
 } from './auroraPhysics';
@@ -110,5 +111,30 @@ describe('auroraPhysics', () => {
     expect(out.intensity).toBeGreaterThan(0.8);
     expect(out.isGasWorld).toBe(true);
     expect((out.ovalLatRad * 180) / Math.PI).toBeCloseTo(81.5, 0);
+  });
+
+  it('computes ground aurora irradiance gated by dynamo, air, sun, hemisphere, and clouds', () => {
+    const aurField = buildPresetMagneticField('aurora', false);
+    const aur = deriveMagnetosphericAurora(
+      { pressureBar: 1.0, gases: { N2: 0.78, O2: 0.21 }, magneticField: aurField } as unknown as RealisticPlanetBody,
+      null, baseParams, terrPalette
+    );
+    const lat52 = (52 * Math.PI) / 180;
+    const northAnchor: [number, number, number] = [0, Math.sin(lat52), -Math.cos(lat52)];
+    const southAnchor: [number, number, number] = [0, -Math.sin(lat52), -Math.cos(lat52)];
+
+    expect(computeGroundAuroraLight({ ...aur, intensity: 0 }, northAnchor, -0.22, 0.8, 1.0, 0.2, 5, 77).strength).toBe(0);
+    expect(computeGroundAuroraLight(aur, northAnchor, -0.22, 0.0, 0.0, 0.2, 5, 77).strength).toBe(0);
+    expect(computeGroundAuroraLight(aur, northAnchor, 0.7, 0.8, 1.0, 0.2, 5, 77).strength).toBe(0);
+
+    const nClear = computeGroundAuroraLight(aur, northAnchor, -0.22, 0.8, 1.0, 0.1, 5, 77);
+    const nCloudy = computeGroundAuroraLight(aur, northAnchor, -0.22, 0.8, 1.0, 0.9, 5, 77);
+    const sClear = computeGroundAuroraLight(aur, southAnchor, -0.22, 0.8, 1.0, 0.1, 5, 77);
+    expect(nClear.strength).toBeGreaterThan(0.3);
+    expect(nClear.lightRgb[1]).toBeGreaterThan(nClear.lightRgb[0]);
+    expect(nClear.dirLocal[1]).toBeGreaterThan(0.4);
+    expect(nClear.dirLocal[2]).toBeLessThan(0);
+    expect(sClear.dirLocal[2]).toBeGreaterThan(0);
+    expect(nCloudy.strength).toBeLessThan(nClear.strength);
   });
 });

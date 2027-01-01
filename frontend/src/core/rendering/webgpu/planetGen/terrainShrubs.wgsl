@@ -38,6 +38,8 @@ struct TerrainUniforms {
   colonyMeta: vec4<f32>,
   colonyColor: vec4<f32>,
   colonyStyle: vec4<f32>,
+  auroraLight: vec4<f32>,
+  auroraDir: vec4<f32>,
 };
 
 struct ShrubInstance {
@@ -582,18 +584,22 @@ fn shadeShrub(in: ShrubVSOut, atlasSample: vec4<f32>) -> vec4<f32> {
   }
 
   let V = normalize(-in.relPos);
-  let sss = pow(max(0.0, dot(V, -L)), 3.0) * isLeaf * (0.28 + 0.55 * atlasSample.g) * dayFactor;
+  let sss = pow(max(0.0, dot(V, -L)), 3.0) * isLeaf * (0.28 + 0.55 * atlasSample.g) * sunVis;
   let sssTint = leafTint * starTint * vec3<f32>(1.30, 1.42, 0.68) * sss * 0.55;
 
   let baseCol = mix(barkCol, leafCol, isLeaf) * in.partAO.y * rootAO;
   let wrap = max(0.0, (dot(N, L) + 0.44) / 1.44) * isLeaf * 0.44;
-  var lit = baseCol * (skyAmbient * (0.38 + 0.30 * max(0.0, N.y)) + starTint * (ndl * 1.15 + wrap) * sunVis) + sssTint;
+  let aurDir = u.auroraDir.xyz;
+  let aurRimCol = mix(u.auroraLight.rgb, u.auroraLight.rgb * vec3<f32>(1.18, 0.88, 1.38), u.auroraDir.w);
+  let aurTop = u.auroraLight.rgb * (0.30 + 0.70 * max(0.0, dot(N, aurDir)));
+  let aurRim = aurRimCol * pow(1.0 - max(0.0, dot(N, V)), 3.0) * smoothstep(-0.12, 0.65, dot(N, aurDir)) * (0.26 * rootAO);
+  var lit = baseCol * (skyAmbient * (0.38 + 0.30 * max(0.0, N.y)) + aurTop + starTint * (ndl * 1.15 + wrap) * sunVis) + sssTint + aurRim;
   lit = lit / (vec3<f32>(0.88) + lit * 0.32);
 
   let pressureBar = max(0.0, u.cameraMeta.z);
   let fogDensity = smoothstep(0.005, 0.12, pressureBar) * clamp(atmo * 0.92 + clamp(log2(1.0 + pressureBar) * 0.22, 0.0, 0.55), 0.0, 0.98);
   let expFogT = clamp((1.0 - exp(-camDist * (2.6 / max(u.extra.x, 1200.0)))) * fogDensity, 0.0, 0.96);
-  let atmoFogColor = mix(vec3<f32>(0.02, 0.032, 0.064), u.skyHorizon.rgb, dayFactor) * (0.35 + 0.65 * dayFactor);
+  let atmoFogColor = mix(vec3<f32>(0.02, 0.032, 0.064), u.skyHorizon.rgb, dayFactor) * (0.35 + 0.65 * dayFactor) + u.auroraLight.rgb * (0.14 * (1.0 - dayFactor));
   lit = mix(lit, atmoFogColor, expFogT);
 
   return vec4<f32>(lit, 1.0);

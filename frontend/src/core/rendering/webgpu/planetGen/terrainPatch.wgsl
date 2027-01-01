@@ -55,6 +55,10 @@ struct TerrainUniforms {
   colonyColor: vec4<f32>,
   // 464..479 (.x = archStyleId [0..9], .y = techLevel [0..1], .z = mineDensity [0..1], .w = industrialCityBias [0..1])
   colonyStyle: vec4<f32>,
+  // 480..495 (.rgb = downward aurora irradiance, .w = normalized aurora strength)
+  auroraLight: vec4<f32>,
+  // 496..511 (.xyz = local poleward/overhead aurora direction, .w = rim tint blend weight)
+  auroraDir: vec4<f32>,
 };
 
 struct ClipmapRingMeta {
@@ -1033,6 +1037,7 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
 
   let ndl = max(0.0, dot(N, L));
   let dayFactor = smoothstep(-0.14, 0.28, L.y);
+  let sunVis = smoothstep(-0.06, 0.14, L.y);
   let atmo = clamp(u.cameraMeta.y, 0.0, 1.0);
   let pressureBar = max(0.0, u.cameraMeta.z);
   let skyAmbient = mix(vec3<f32>(0.09, 0.10, 0.14), mix(u.skyHorizon.rgb, u.atmo.rgb, 0.35), dayFactor * atmo);
@@ -1045,10 +1050,14 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
     matSpec = mix(matSpec, 0.16, cityGroundMask);
   }
   let specPow = mix(112.0, 12.0, matRough);
-  let specTerm = pow(max(0.0, dot(N, H)), specPow) * matSpec * dayFactor * isSatLayer;
-  let grazingSheen = pow(1.0 - max(0.0, dot(N, V)), 4.0) * (wGrass * 0.16 + wSnow * 0.14) * (1.0 - submergedMask) * dayFactor * isSatLayer;
+  let specTerm = pow(max(0.0, dot(N, H)), specPow) * matSpec * sunVis * isSatLayer;
+  let grazingSheen = pow(1.0 - max(0.0, dot(N, V)), 4.0) * (wGrass * 0.16 + wSnow * 0.14) * (1.0 - submergedMask) * sunVis * isSatLayer;
 
-  var lit = biomeCol * (skyAmbient * (0.28 + 0.32 * max(0.0, N.y)) + starTint * ndl * 1.24) + starTint * (specTerm + matSpark * dayFactor + grazingSheen) + cityNightGlow;
+  let aurDir = u.auroraDir.xyz;
+  let aurRimCol = mix(u.auroraLight.rgb, u.auroraLight.rgb * vec3<f32>(1.18, 0.88, 1.38), u.auroraDir.w);
+  let aurTop = u.auroraLight.rgb * (0.34 + 0.66 * max(0.0, dot(N, aurDir)));
+  let aurRim = aurRimCol * pow(1.0 - max(0.0, dot(N, V)), 3.2) * smoothstep(-0.12, 0.68, dot(N, aurDir)) * (0.18 + wSnow * 0.58 + wGrass * 0.24) * 0.30 * (1.0 - submergedMask);
+  var lit = biomeCol * (skyAmbient * (0.28 + 0.32 * max(0.0, N.y)) + aurTop + starTint * ndl * 1.24 * sunVis) + starTint * (specTerm + matSpark * sunVis + grazingSheen) + aurRim + cityNightGlow;
 
   // Subtle underwater sunlight caustics across shallow ocean floors
   let isUnderwater = hasOceanNow > 0.5 && u.cameraMeta.x < 0.0;
@@ -1091,7 +1100,7 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
     let fogSigma = (2.6 / max(u.extra.x, 1200.0)) * clamp(baroRatio, 0.18, 3.2);
     let expFogT = (1.0 - exp(-dist * fogSigma)) * fogDensity;
     let edgeFade = smoothstep(max(78000.0, u.extra.x * 1.05), max(128000.0, u.extra.x * 1.48), dist);
-    let atmoFogColor = mix(vec3<f32>(0.02, 0.032, 0.064), u.skyHorizon.rgb, dayFactor) * (0.35 + 0.65 * dayFactor);
+    let atmoFogColor = mix(vec3<f32>(0.02, 0.032, 0.064), u.skyHorizon.rgb, dayFactor) * (0.35 + 0.65 * dayFactor) + u.auroraLight.rgb * (0.14 * (1.0 - dayFactor));
     let horizonFallback = mix(vec3<f32>(0.012, 0.018, 0.036), atmoFogColor, clamp(atmo, 0.0, 1.0));
     lit = mix(lit, atmoFogColor, clamp(expFogT, 0.0, 0.96));
     lit = mix(lit, horizonFallback, edgeFade);

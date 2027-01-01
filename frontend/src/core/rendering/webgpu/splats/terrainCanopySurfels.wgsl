@@ -16,6 +16,7 @@ struct TerrainUniforms {
   landLow: vec4<f32>, landHigh: vec4<f32>, flora: vec4<f32>, ice: vec4<f32>, atmo: vec4<f32>,
   starColor: vec4<f32>, skyHorizon: vec4<f32>, extra: vec4<f32>, anchorCell: vec4<i32>, anchorFrac: vec4<f32>,
   tileRelCam: vec4<f32>, colonyMeta: vec4<f32>, colonyColor: vec4<f32>, colonyStyle: vec4<f32>,
+  auroraLight: vec4<f32>, auroraDir: vec4<f32>,
 };
 struct TreeInstance { posAndHeight: vec4<f32>, scaleYawTintAlive: vec4<f32>, };
 struct SplatAttr { scaleAlpha: vec4<f32>, quatColor: vec4<u32>, };
@@ -254,7 +255,9 @@ fn tcEmitTreeCanopy(treeIdx: u32, arch: u32, sliceIdx: u32, isLod0Pass: bool) {
   let pressureBar = max(0.0, u.cameraMeta.z);
   let fogDensity = smoothstep(0.005, 0.12, pressureBar) * clamp(atmo * 0.92 + clamp(log2(1.0 + pressureBar) * 0.22, 0.0, 0.55), 0.0, 0.98);
   let expFogT = clamp((1.0 - exp(-camDist * (2.5 / max(u.extra.x, 1200.0)))) * fogDensity, 0.0, 0.96);
-  let atmoFogColor = mix(vec3<f32>(0.016, 0.026, 0.058), u.skyHorizon.rgb * 1.12, dayFactor) * (0.30 + 0.70 * dayFactor);
+  let atmoFogColor = mix(vec3<f32>(0.016, 0.026, 0.058), u.skyHorizon.rgb * 1.12, dayFactor) * (0.30 + 0.70 * dayFactor) + u.auroraLight.rgb * (0.14 * (1.0 - dayFactor));
+  let aurDir = u.auroraDir.xyz;
+  let aurRimCol = mix(u.auroraLight.rgb, u.auroraLight.rgb * vec3<f32>(1.18, 0.88, 1.38), u.auroraDir.w);
   let distAlphaFade = distFade * distFade;
   let applySway = camDist < 360.0 * lodScale;
   let applyFlutter = camDist < 180.0 * lodScale;
@@ -345,7 +348,9 @@ fn tcEmitTreeCanopy(treeIdx: u32, arch: u32, sliceIdx: u32, isLod0Pass: bool) {
       let ndlW = max(0.0, dot(macroN, L)) * canopyShad;
       let wrapW = max(0.0, (dot(macroN, L) + 0.36) / 1.36) * 0.28 * canopyShad;
       let sunRim = pow(max(0.0, dot(toSplat, L)), 3.5) * sunVis * (0.28 + 0.72 * canopyShad) * 0.44;
-      lit = twigAlbedo * woodAO * (coolSky + starTint * (ndlW * 1.48 + wrapW) * sunVis) + twigAlbedo * starTint * sunRim;
+      let aurTopW = u.auroraLight.rgb * (0.30 + 0.70 * max(0.0, dot(macroN, aurDir))) * (0.28 + 0.72 * canopyShad);
+      let aurRimW = aurRimCol * pow(1.0 - max(0.0, dot(macroN, V)), 3.0) * smoothstep(-0.12, 0.65, dot(macroN, aurDir)) * (0.30 + 0.70 * canopyShad) * 0.28;
+      lit = twigAlbedo * woodAO * (coolSky + aurTopW + starTint * (ndlW * 1.48 + wrapW) * sunVis) + twigAlbedo * starTint * sunRim + aurRimW;
       lit = lit / (vec3<f32>(0.88) + lit * 0.35);
       shapeAmt = mix(0.28, 0.0, smoothstep(20.0 * lodScale, 90.0 * lodScale, camDist));
       alphaOut = (1.0 - thin * 0.50) * 0.94 * distAlphaFade;
@@ -376,9 +381,12 @@ fn tcEmitTreeCanopy(treeIdx: u32, arch: u32, sliceIdx: u32, isLod0Pass: bool) {
       let hSum = L + V; let H = hSum / max(length(hSum), 1e-4);
       let sp = abs(dot(leafN, H)); let sp2 = sp * sp; let sp4 = sp2 * sp2; let sp8 = sp4 * sp4;
       let sheen = (sp8 * sp4) * smoothstep(0.0, 0.35, side) * canopyShad * sunVis * select(0.16, 0.24, glossyTropical);
-      lit = leafTint * crownAO * (coolSky * 0.52 + groundBounce * (1.0 - skyTop) * 0.45 + starTint * diffuse * exposed * 0.82 * sunVis)
+      let aurTopL = u.auroraLight.rgb * (0.28 + 0.72 * max(0.0, dot(macroN, aurDir))) * (0.25 + 0.75 * canopyShad);
+      let aurRimL = aurRimCol * pow(1.0 - abs(dot(nFront, V)), 2.8) * smoothstep(-0.15, 0.65, dot(macroN, aurDir)) * (0.20 + 0.80 * radialDepth) * (0.35 + 0.65 * canopyShad) * 0.34;
+      let aurBackL = leafTint * u.auroraLight.rgb * pow(max(0.0, dot(toSplat, aurDir)), 3.0) * (0.30 + 0.70 * radialDepth) * (0.30 + 0.70 * canopyShad) * 0.55;
+      lit = leafTint * crownAO * (coolSky * 0.52 + groundBounce * (1.0 - skyTop) * 0.45 + aurTopL + starTint * diffuse * exposed * 0.82 * sunVis)
           + leafTint * starTint * transShift * (through * select(0.65, 0.92, richTrans))
-          + vec3<f32>(1.0, 0.95, 0.84) * starTint * sheen + duskGlow;
+          + vec3<f32>(1.0, 0.95, 0.84) * starTint * sheen + aurRimL + aurBackL + duskGlow;
       shapeAmt = leafShape;
       alphaOut = select(0.92, 0.95, isLod0Pass) * distAlphaFade * driftFade;
     }

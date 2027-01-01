@@ -38,6 +38,8 @@ struct TerrainUniforms {
   colonyMeta: vec4<f32>,
   colonyColor: vec4<f32>,
   colonyStyle: vec4<f32>,
+  auroraLight: vec4<f32>,
+  auroraDir: vec4<f32>,
 };
 
 struct RockInstance {
@@ -670,6 +672,7 @@ fn fs_rock(in: RockVSOut) -> @location(0) vec4<f32> {
   let albedo = mix(rockVar, capColor, capMask) * in.aux.y * groundAO;
 
   let L = normalize(u.sunDir.xyz);
+  let V = normalize(-in.relPos);
   let ndl = max(0.0, dot(N, L));
   let dayFactor = smoothstep(-0.14, 0.28, L.y);
   let sunVis = smoothstep(-0.06, 0.14, L.y);
@@ -677,7 +680,11 @@ fn fs_rock(in: RockVSOut) -> @location(0) vec4<f32> {
   let skyAmbient = mix(vec3<f32>(0.026, 0.036, 0.058), mix(u.skyHorizon.rgb, u.atmo.rgb, 0.32), dayFactor * atmo);
   let starTint = mix(vec3<f32>(1.0), u.starColor.rgb, 0.30);
 
-  var lit = albedo * (skyAmbient * (0.36 + 0.28 * max(0.0, N.y)) + starTint * ndl * 1.24 * sunVis);
+  let aurDir = u.auroraDir.xyz;
+  let aurRimCol = mix(u.auroraLight.rgb, u.auroraLight.rgb * vec3<f32>(1.18, 0.88, 1.38), u.auroraDir.w);
+  let aurTop = u.auroraLight.rgb * (0.32 + 0.68 * max(0.0, dot(N, aurDir)));
+  let aurRim = aurRimCol * pow(1.0 - max(0.0, dot(N, V)), 3.0) * smoothstep(-0.12, 0.65, dot(N, aurDir)) * (0.24 + capMask * 0.22) * groundAO;
+  var lit = albedo * (skyAmbient * (0.36 + 0.28 * max(0.0, N.y)) + aurTop + starTint * ndl * 1.24 * sunVis) + aurRim;
   lit = lit / (vec3<f32>(0.88) + lit * 0.30);
 
   let isUnderwater = u.flags.y > 0.5 && u.planet.seaLevel > 0.001 && u.cameraMeta.x < 0.0;
@@ -690,7 +697,7 @@ fn fs_rock(in: RockVSOut) -> @location(0) vec4<f32> {
     let pressureBar = max(0.0, u.cameraMeta.z);
     let fogDensity = smoothstep(0.005, 0.12, pressureBar) * clamp(atmo * 0.92 + clamp(log2(1.0 + pressureBar) * 0.22, 0.0, 0.55), 0.0, 0.98);
     let expFogT = clamp((1.0 - exp(-camDist * (2.6 / max(u.extra.x, 1200.0)))) * fogDensity, 0.0, 0.96);
-    let atmoFogColor = mix(vec3<f32>(0.02, 0.032, 0.064), u.skyHorizon.rgb, dayFactor) * (0.35 + 0.65 * dayFactor);
+    let atmoFogColor = mix(vec3<f32>(0.02, 0.032, 0.064), u.skyHorizon.rgb, dayFactor) * (0.35 + 0.65 * dayFactor) + u.auroraLight.rgb * (0.14 * (1.0 - dayFactor));
     lit = mix(lit, atmoFogColor, expFogT);
   }
 
@@ -824,10 +831,15 @@ fn fs_iceberg(in: IceVSOut) -> @location(0) vec4<f32> {
 
   let specPower = mix(34.0, 96.0, wetRim);
   let specGain = mix(0.36, 0.88, wetRim);
-  let spec = pow(max(0.0, dot(N, H)), specPower) * specGain * dayFactor;
+  let spec = pow(max(0.0, dot(N, H)), specPower) * specGain * sunVis;
   let wrap = max(0.0, (dot(N, L) + 0.52) / 1.52);
+  let aurDir = u.auroraDir.xyz;
+  let aurRimCol = mix(u.auroraLight.rgb, u.auroraLight.rgb * vec3<f32>(1.18, 0.88, 1.38), u.auroraDir.w);
+  let aurTop = u.auroraLight.rgb * (0.38 + 0.62 * max(0.0, dot(N, aurDir)));
+  let aurSpec = pow(max(0.0, dot(N, normalize(aurDir + V))), 24.0) * 0.45 * u.auroraLight.rgb;
+  let aurRim = aurRimCol * pow(1.0 - max(0.0, dot(N, V)), 3.0) * smoothstep(-0.12, 0.68, dot(N, aurDir)) * (0.28 + snowMask * 0.34);
 
-  var lit = baseCol * (skyAmbient * (0.56 + 0.34 * max(0.0, N.y)) + starTint * (ndl * 0.92 + wrap * 0.40) * sunVis) + sssGlow + starTint * spec;
+  var lit = baseCol * (skyAmbient * (0.56 + 0.34 * max(0.0, N.y)) + aurTop + starTint * (ndl * 0.92 + wrap * 0.40) * sunVis) + sssGlow + starTint * spec + aurSpec + aurRim;
   lit = lit / (vec3<f32>(0.88) + lit * 0.30);
 
   let isUnderwater = u.flags.y > 0.5 && u.planet.seaLevel > 0.001 && u.cameraMeta.x < 0.0;
@@ -840,7 +852,7 @@ fn fs_iceberg(in: IceVSOut) -> @location(0) vec4<f32> {
     let pressureBar = max(0.0, u.cameraMeta.z);
     let fogDensity = smoothstep(0.005, 0.12, pressureBar) * clamp(atmo * 0.92 + clamp(log2(1.0 + pressureBar) * 0.22, 0.0, 0.55), 0.0, 0.98);
     let expFogT = clamp((1.0 - exp(-camDist * (2.6 / max(u.extra.x, 1200.0)))) * fogDensity, 0.0, 0.96);
-    let atmoFogColor = mix(vec3<f32>(0.02, 0.032, 0.064), u.skyHorizon.rgb, dayFactor) * (0.35 + 0.65 * dayFactor);
+    let atmoFogColor = mix(vec3<f32>(0.02, 0.032, 0.064), u.skyHorizon.rgb, dayFactor) * (0.35 + 0.65 * dayFactor) + u.auroraLight.rgb * (0.14 * (1.0 - dayFactor));
     lit = mix(lit, atmoFogColor, expFogT);
   }
 

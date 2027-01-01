@@ -14,6 +14,7 @@ struct TerrainUniforms {
   landLow: vec4<f32>, landHigh: vec4<f32>, flora: vec4<f32>, ice: vec4<f32>, atmo: vec4<f32>,
   starColor: vec4<f32>, skyHorizon: vec4<f32>, extra: vec4<f32>, anchorCell: vec4<i32>, anchorFrac: vec4<f32>,
   tileRelCam: vec4<f32>, colonyMeta: vec4<f32>, colonyColor: vec4<f32>, colonyStyle: vec4<f32>,
+  auroraLight: vec4<f32>, auroraDir: vec4<f32>,
 };
 struct ClipmapRingMeta { originCellSkirt: vec4<f32>, innerBounds: vec4<f32>, morphMeta: vec4<u32>, flags: vec4<u32>, };
 
@@ -99,7 +100,10 @@ fn twSkylight(reflected: vec3<f32>, tSec: f32, wind2: vec2<f32>, dayFactor: f32,
   let cloudLit = mix(vec3<f32>(0.032, 0.046, 0.072), mix(u.skyHorizon.rgb * 0.72, vec3<f32>(0.271, 0.313, 0.34), 0.58), dayFactor * max(0.25, atmo));
   let horizCol = mix(vec3<f32>(0.022, 0.034, 0.064), mix(u.skyHorizon.rgb * 0.78, vec3<f32>(0.355, 0.416, 0.465), 0.52), dayFactor * max(0.25, atmo));
   let cover = smoothstep(-0.07, 0.51, reflected.y + body.b * 0.27);
-  return mix(horizCol, mix(cloudLit, cloudDark, shade), cover);
+  let aurAlign = max(0.0, dot(normalize(reflected), u.auroraDir.xyz));
+  let aurBand = smoothstep(0.02, 0.32, reflected.y) * (1.0 - smoothstep(0.55, 0.92, reflected.y));
+  let aurSky = u.auroraLight.rgb * (0.38 + 1.15 * pow(aurAlign, 2.2) * (0.35 + 0.65 * aurBand));
+  return mix(horizCol, mix(cloudLit, cloudDark, shade), cover) + aurSky;
 }
 
 @vertex
@@ -220,7 +224,7 @@ fn fs_water(in: WaterVSOut) -> @location(0) vec4<f32> {
   let fogDensity = smoothstep(0.005, 0.12, localFogP) * clamp(atmo * 0.92 + clamp(log2(1.0 + localFogP) * 0.22, 0.0, 0.55), 0.0, 0.98);
   let fogBlend = clamp((1.0 - exp(-dist * (2.6 / max(u.extra.x, 1200.0)) * clamp(baroRatio, 0.18, 3.2))) * fogDensity, 0.0, 0.96);
   let edgeFade = smoothstep(max(78000.0, u.extra.x * 1.05), max(128000.0, u.extra.x * 1.48), dist);
-  let atmoFogColor = mix(vec3<f32>(0.02, 0.032, 0.064), u.skyHorizon.rgb, dayFactor) * (0.35 + 0.65 * dayFactor);
+  let atmoFogColor = mix(vec3<f32>(0.02, 0.032, 0.064), u.skyHorizon.rgb, dayFactor) * (0.35 + 0.65 * dayFactor) + u.auroraLight.rgb * (0.14 * (1.0 - dayFactor));
   let horizonFallback = mix(vec3<f32>(0.012, 0.018, 0.036), atmoFogColor, clamp(atmo, 0.0, 1.0));
 
   // Buoyant floating-city megaplatforms, outer Spaceport decks & coastal OceanPort piers
@@ -416,6 +420,17 @@ fn fs_water(in: WaterVSOut) -> @location(0) vec4<f32> {
   let glint = exp(-(gLat * gLat + gEl * gEl));
   let daylight = opening * (glint * 0.96 + 0.34) * (smoothstep(-0.15, 0.075, reflected.y) * 0.68 + 0.32) * dayFactor * smoothstep(0.24, 0.82, cloudSun);
   waterLit = waterLit + starTint * vec3<f32>(1.0, 0.915, 0.78) * daylight * (1.0 - seaIceMask) * (1.0 - matMask * 0.85);
+  if (u.auroraLight.w > 0.002) {
+    let aurHorz = vec2<f32>(u.auroraDir.x, -u.auroraDir.z);
+    let aurHLen = length(aurHorz);
+    let aurWard = select(vec2<f32>(0.0, 1.0), aurHorz / max(aurHLen, 1e-4), aurHLen > 1e-4);
+    let aurFacing = max(0.0, dot(refEN, aurWard));
+    let aurLat = dot(refEN, vec2<f32>(aurWard.y, -aurWard.x));
+    let aurOpen = exp((aurFacing - 1.0) * 6.5);
+    let aurGlint = exp(-(aurLat * aurLat / 0.032 + pow((reflected.y - clamp(u.auroraDir.y * 0.55, 0.10, 0.48)) / 0.24, 2.0)));
+    let aurRimCol = mix(u.auroraLight.rgb, u.auroraLight.rgb * vec3<f32>(1.18, 0.88, 1.38), u.auroraDir.w);
+    waterLit = waterLit + aurRimCol * aurOpen * (aurGlint * 1.35 + 0.42) * (smoothstep(-0.12, 0.12, reflected.y) * 0.72 + 0.28) * 1.65 * (1.0 - seaIceMask) * (1.0 - matMask * 0.80);
+  }
 
   if (matMask > 0.005) {
     let matBase = mix(u.flora.rgb * 0.85, u.flora.rgb * vec3<f32>(1.15, 1.10, 0.65), matDetail);
@@ -429,11 +444,11 @@ fn fs_water(in: WaterVSOut) -> @location(0) vec4<f32> {
   let shoreFoam = (1.0 - smoothstep(0.10, 0.90, depthM)) * smoothstep(0.0, 0.10, depthM) * (0.62 + 0.38 * sin(depthM * 3.6 - tSec * 2.15));
   let foamFade = 1.0 - smootherstep(1800.0, 5200.0, dist);
   let foam = clamp(max(shoreFoam * 0.72, (spill * (froth * 0.73 + 0.27) + trail * froth * 0.24) * depthDamp) * foamFade * (1.0 - seaIceMask) * select(1.0, 0.36, isMethane), 0.0, 0.92);
-  let foamCol = select(select(vec3<f32>(0.493, 0.523, 0.525) * (0.45 + 0.55 * dayFactor), vec3<f32>(0.46, 0.58, 0.66), isAmmonia), vec3<f32>(0.54, 0.39, 0.22), isMethane);
+  let foamCol = select(select(vec3<f32>(0.493, 0.523, 0.525) * (0.45 + 0.55 * dayFactor), vec3<f32>(0.46, 0.58, 0.66), isAmmonia), vec3<f32>(0.54, 0.39, 0.22), isMethane) + u.auroraLight.rgb * 0.65;
   waterLit = waterLit + foamCol * foam;
 
   let seaIceCol = mix(mix(u.oceanShallow.rgb, u.ice.rgb, 0.58), u.ice.rgb, smootherstep(0.42, 1.0, seaIceMask));
-  var outCol = mix(waterLit, seaIceCol * (skyReflectCol * 0.45 + starTint * max(0.0, L.y) * 1.15), smootherstep(0.05, 0.65, seaIceMask));
+  var outCol = mix(waterLit, seaIceCol * (skyReflectCol * 0.45 + u.auroraLight.rgb * 0.85 + starTint * max(0.0, L.y) * 1.15), smootherstep(0.05, 0.65, seaIceMask));
   let trans = exp(-depthM * select(0.11, 0.16, isMethane));
   let shoreFeather = smoothstep(0.0, 0.85, depthM);
   var outAlpha = mix(max(clamp(1.0 - trans * 0.88, 0.34, 0.985), grazing * 0.78), 1.0, smootherstep(0.25, 0.80, seaIceMask)) * shoreFeather;

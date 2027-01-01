@@ -15,6 +15,7 @@ struct TerrainUniforms {
   landLow: vec4<f32>, landHigh: vec4<f32>, flora: vec4<f32>, ice: vec4<f32>, atmo: vec4<f32>,
   starColor: vec4<f32>, skyHorizon: vec4<f32>, extra: vec4<f32>, anchorCell: vec4<i32>, anchorFrac: vec4<f32>,
   tileRelCam: vec4<f32>, colonyMeta: vec4<f32>, colonyColor: vec4<f32>, colonyStyle: vec4<f32>,
+  auroraLight: vec4<f32>, auroraDir: vec4<f32>,
 };
 struct ClipmapRingMeta { originCellSkirt: vec4<f32>, innerBounds: vec4<f32>, morphMeta: vec4<u32>, flags: vec4<u32>, };
 struct SplatAttr { scaleAlpha: vec4<f32>, quatColor: vec4<u32>, };
@@ -72,7 +73,7 @@ fn wsApplyHdrFog(litIn: vec3<f32>, camDist: f32, dayFactor: f32, atmo: f32) -> v
   let pressureBar = max(0.0, u.cameraMeta.z);
   let fogDensity = smoothstep(0.005, 0.12, pressureBar) * clamp(atmo * 0.92 + clamp(log2(1.0 + pressureBar) * 0.22, 0.0, 0.55), 0.0, 0.98);
   let expFogT = clamp((1.0 - exp(-camDist * (2.5 / max(u.extra.x, 1200.0)))) * fogDensity, 0.0, 0.96);
-  let atmoFogColor = mix(vec3<f32>(0.016, 0.026, 0.058), u.skyHorizon.rgb * 1.12, dayFactor) * (0.30 + 0.70 * dayFactor);
+  let atmoFogColor = mix(vec3<f32>(0.016, 0.026, 0.058), u.skyHorizon.rgb * 1.12, dayFactor) * (0.30 + 0.70 * dayFactor) + u.auroraLight.rgb * (0.14 * (1.0 - dayFactor));
   return clamp(mix(max(litIn, vec3<f32>(0.0)), atmoFogColor, expFogT), vec3<f32>(0.0), vec3<f32>(16.0));
 }
 fn wsOmega(k: f32, gEff: f32, sigmaRho: f32) -> f32 { return sqrt(max(1e-5, gEff * k + sigmaRho * k * k * k)); }
@@ -350,8 +351,10 @@ fn cs_emit_water_splats(
     let wT = select(normalize(cross(vec3<f32>(0.0, 1.0, 0.0), slopeN)), normalize(wProj), dot(wProj, wProj) > 1e-4);
     let qFoam = wsQuatFromBasis(wT, slopeN, normalize(cross(wT, slopeN)));
     let scFoam = vec3<f32>(foamRad * mix(1.35, 2.55, openBreak * 0.70 + h2.y * 0.30), foamRad * (0.38 + surfOut.y * 0.36), foamRad * (0.82 + h.x * 0.34));
-    let backRim = pow(max(0.0, dot(V, -L)), 3.0) * 0.45 * dayFactor * canopySh;
-    let foamLit = mix(shallowCol, foamTint, smoothstep(0.18, 0.78, surfOut.y)) * (0.88 + surfOut.y * 0.34 + pow(h2.y, 3.0) * 0.35) * (ambient * 0.56 + starTint * (0.26 + 1.10 * ndl + backRim));
+    let sunVis = smoothstep(-0.06, 0.14, L.y);
+    let backRim = pow(max(0.0, dot(V, -L)), 3.0) * 0.45 * sunVis * canopySh;
+    let aurFoam = u.auroraLight.rgb * (0.65 + 0.55 * max(0.0, dot(slopeN, u.auroraDir.xyz)));
+    let foamLit = mix(shallowCol, foamTint, smoothstep(0.18, 0.78, surfOut.y)) * (0.88 + surfOut.y * 0.34 + pow(h2.y, 3.0) * 0.35) * (ambient * 0.56 + aurFoam + starTint * (0.26 * dayFactor + 1.10 * ndl * sunVis + backRim));
     let fAlpha = clamp(surfOut.x * mix(0.28, 0.56, beaten) * (1.0 - smoothstep(105.0, 145.0, camDist)) * outerFade * select(1.0, 0.58, isMethane), 0.0, 0.58);
     wsWriteSplat(curSlot, foamPos, 0.16, scFoam, fAlpha, qFoam, wsApplyHdrFog(foamLit, camDist, dayFactor, atmo));
     curSlot = curSlot + 1u;
@@ -366,8 +369,9 @@ fn cs_emit_water_splats(
     let spSide = normalize(cross(spDir, vec3<f32>(0.0, 1.0, 0.0)));
     let qSpray = wsQuatFromBasis(spDir, normalize(cross(spSide, spDir)), spSide);
     let spW = max(clamp(stepM * 0.66, 0.16, 1.05) * (0.82 + spCycle * 0.68) * sizeMul, aaFloor * 1.25);
-    let fwdGlow = pow(max(0.0, dot(normalize(sprayPos + u.tileRelCam.xyz), L)), 4.0) * 1.85 * dayFactor * canopySh;
-    let sprayLit = foamTint * (ambient * 0.60 + starTint * (0.52 * dayFactor * canopySh + fwdGlow));
+    let sunVisS = smoothstep(-0.06, 0.14, L.y);
+    let fwdGlow = pow(max(0.0, dot(normalize(sprayPos + u.tileRelCam.xyz), L)), 4.0) * 1.85 * sunVisS * canopySh;
+    let sprayLit = foamTint * (ambient * 0.60 + u.auroraLight.rgb * 0.80 + starTint * (0.52 * sunVisS * canopySh + fwdGlow));
     let spAlpha = clamp(mix(0.025, 0.075, beaten * surfOut.x) * sin(spCycle * 3.14159265) * (1.0 - smoothstep(62.0, 95.0, camDist)), 0.0, 0.08);
     wsWriteSplat(curSlot, sprayPos, 0.0, vec3<f32>(spW * (2.60 + windStr * 1.35), spW * 0.52, spW * 0.86), spAlpha, qSpray, wsApplyHdrFog(sprayLit, camDist, dayFactor, atmo));
   }

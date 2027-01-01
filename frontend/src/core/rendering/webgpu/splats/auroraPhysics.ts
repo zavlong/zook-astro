@@ -236,3 +236,75 @@ export function buildPresetMagneticField(id: string, gasGiant: boolean): Realist
       return mk(0.50, 9.8, 11.0, 0.58, 92, 'Active (Molten Fe-Ni Core)', 'Convective Molten Fe-Ni', 'Dynamic Polar Curtains', 'Shields atmosphere from stellar wind and enables surface land life.');
   }
 }
+
+export interface GroundAuroraLight {
+  lightRgb: [number, number, number];
+  strength: number;
+  dirLocal: [number, number, number];
+  rimTintWeight: number;
+}
+
+function smoothstep01(e0: number, e1: number, x: number): number {
+  const t = clamp((x - e0) / (e1 - e0), 0, 1);
+  return t * t * (3 - 2 * t);
+}
+
+/** Computes downward aurora irradiance, shimmer, and local poleward arc direction for terrain lighting. */
+export function computeGroundAuroraLight(
+  aur: MagnetosphericAuroraParams,
+  anchorDir: readonly [number, number, number],
+  sunElev: number,
+  atmo: number,
+  pressureBar: number,
+  cloudCoverage: number,
+  timeSec: number,
+  planetSeed: number
+): GroundAuroraLight {
+  if (aur.intensity <= 0.01 || (pressureBar < 0.008 && atmo < 0.06)) {
+    return { lightRgb: [0, 0, 0], strength: 0, dirLocal: [0, 1, 0], rimTintWeight: 0 };
+  }
+  const nightVis = 1 - smoothstep01(-0.14, 0.16, sunElev);
+  const vividBoost = smoothstep01(1.35, 1.65, aur.intensity);
+  const dayFloor = vividBoost * 0.12 * (1 - smoothstep01(0.25, 0.65, sunElev));
+  const ovalLatRad = clamp(aur.ovalLatRad, 0.58, 1.48);
+  const dipoleTiltRad = aur.dipoleTiltRad;
+  const magY = anchorDir[0] * Math.sin(dipoleTiltRad) + anchorDir[1] * Math.cos(dipoleTiltRad);
+  const magLatRad = Math.asin(clamp(Math.abs(magY), 0, 1));
+  const hemiSign = magY >= 0 ? 1 : -1;
+  const deltaLat = magLatRad - ovalLatRad;
+  const ovalEnv = Math.exp(-Math.pow(Math.max(0, Math.abs(deltaLat) - 0.14) / 0.44, 2));
+  const latGain = Math.max(ovalEnv, vividBoost * 0.92);
+  const cloudAtten = 1 - clamp(cloudCoverage, 0, 1) * 0.45;
+  const seedPh = ((planetSeed & 0xffff) * 0.0173) % 6.2831853;
+  const shimmer = 0.86 + 0.14 * (0.62 * Math.sin(timeSec * 0.47 + seedPh) + 0.38 * Math.cos(timeSec * 1.13 + seedPh * 1.7));
+  const strength = clamp(Math.max(nightVis, dayFloor) * clamp(aur.intensity, 0, 1.75) * latGain * cloudAtten * shimmer, 0, 1.65);
+  if (strength <= 1e-4) {
+    return { lightRgb: [0, 0, 0], strength: 0, dirLocal: [0, 1, 0], rimTintWeight: 0 };
+  }
+
+  const hueWave = 0.5 + 0.5 * Math.sin(timeSec * 0.29 + seedPh * 0.8);
+  const accentMix = 0.18 + 0.16 * hueWave;
+  const scale = strength * 0.24;
+  const luR = aur.lowerRgb[0] + (aur.upperRgb[0] - aur.lowerRgb[0]) * 0.35;
+  const luG = aur.lowerRgb[1] + (aur.upperRgb[1] - aur.lowerRgb[1]) * 0.35;
+  const luB = aur.lowerRgb[2] + (aur.upperRgb[2] - aur.lowerRgb[2]) * 0.35;
+  const lightRgb: [number, number, number] = [
+    (aur.coreRgb[0] + (luR - aur.coreRgb[0]) * accentMix) * scale,
+    (aur.coreRgb[1] + (luG - aur.coreRgb[1]) * accentMix) * scale,
+    (aur.coreRgb[2] + (luB - aur.coreRgb[2]) * accentMix) * scale,
+  ];
+
+  const poleShift = clamp(-deltaLat * hemiSign * 2.2, -1.25, 1.25) * (1 - vividBoost * 0.75);
+  const horz = clamp(poleShift * 0.85 + (Math.abs(poleShift) < 0.35 ? hemiSign * 0.24 : 0), -0.82, 0.82);
+  const ovalYaw = (((Math.imul(planetSeed | 0, 2654435761) >>> 0) / 4294967296) - 0.5) * 0.5;
+  const dirX = -Math.sin(ovalYaw) * horz;
+  const dirZ = -Math.cos(ovalYaw) * horz;
+  const dirY = Math.sqrt(Math.max(0.20, 1 - horz * horz));
+  const invLen = 1 / Math.hypot(dirX, dirY, dirZ);
+  return {
+    lightRgb,
+    strength,
+    dirLocal: [dirX * invLen, dirY * invLen, dirZ * invLen],
+    rimTintWeight: 0.25 + 0.35 * hueWave,
+  };
+}

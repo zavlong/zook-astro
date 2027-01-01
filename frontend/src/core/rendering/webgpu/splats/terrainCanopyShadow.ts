@@ -214,7 +214,7 @@ export function dispatchCanopyShadow(
   f[7] = args.floraActive ? 1.0 : 0.0;
   f[8] = 1.0 / Math.max(spanM, 1.0);
   f[9] = spanM / CANOPY_SHADOW_RES;
-  f[10] = args.attenK ?? 3.4;
+  f[10] = args.attenK ?? 4.2;
   f[11] = 0.0;
   device.queue.writeBuffer(state.uniformBuf, 0, state.uniformStaging);
 
@@ -224,8 +224,8 @@ export function dispatchCanopyShadow(
   p.setBindGroup(0, state.clearBG);
   p.dispatchWorkgroups((CANOPY_SHADOW_RES * CANOPY_SHADOW_RES * 4) / 256, 1, 1);
 
-  // 2. Splat live trees (<= 105 m) & shrubs (<= 90 m) when flora & sun are active
-  if (args.floraActive && args.sunDir[1] > -0.02) {
+  // 2. Splat live trees (<= 105 m) & shrubs (<= 90 m) when flora is active (vertical sky occlusion at night)
+  if (args.floraActive) {
     p.setPipeline(pipes.splatTreesPipeline);
     p.setBindGroup(0, state.splatTreesBG);
     p.dispatchWorkgroups(Math.ceil(TREE_MAX_PER_ARCHETYPE / 64), TREE_ARCHETYPE_COUNT, 1);
