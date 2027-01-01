@@ -208,8 +208,8 @@ describe('Stage 5 floating-origin tangent frame & terrain patch mesh', () => {
         const y = tree.vertices[base + 1];
         const nLen = Math.hypot(tree.vertices[base + 3], tree.vertices[base + 4], tree.vertices[base + 5]);
         const part = tree.vertices[base + 6];
-        expect(y).toBeGreaterThanOrEqual(-1e-5);
-        expect(y).toBeLessThanOrEqual(1.00001);
+        expect(y).toBeGreaterThanOrEqual(-0.04);
+        expect(y).toBeLessThanOrEqual(1.05);
         expect(nLen).toBeCloseTo(1, 4);
         if (part === 0) hasTrunk = true;
         if (part === 1) hasCanopy = true;

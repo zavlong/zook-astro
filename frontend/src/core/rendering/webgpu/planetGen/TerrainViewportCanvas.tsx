@@ -845,8 +845,8 @@ export const TerrainViewportCanvas = React.forwardRef<
       const s = stateRef.current;
       const seedChanged = s.lastSeed !== params.planetSeed;
       const coordJump =
-        Math.abs(initialCoords.lat - s.lastInitLat) > 0.35 ||
-        Math.abs(initialCoords.lon - s.lastInitLon) > 0.35;
+        Math.abs(initialCoords.lat - s.lastInitLat) > 0.002 ||
+        Math.abs(initialCoords.lon - s.lastInitLon) > 0.002;
       if (seedChanged || coordJump) {
         s.lastSeed = params.planetSeed;
         s.lastInitLat = initialCoords.lat;
@@ -1978,33 +1978,35 @@ export const TerrainViewportCanvas = React.forwardRef<
 
         // Draw 12 nested geo-clipmap rings (in Full Splat mode, Rings 0..5 also paint a depth-write-off base floor
         // back-to-front so 0.00% black void can leak between surfels while every 3DGS surfel renders on top!)
-        const maxActiveRing =
-          isFp && gfx.terrainDetail === 'low' ? CLIPMAP_RING_COUNT - 2 : CLIPMAP_RING_COUNT;
-        const startRing = isFullSplats ? 6 : 1;
-        pass.setPipeline(g.res.terrainPipeline);
-        pass.setBindGroup(0, g.terrainBG);
-        if (!isFullSplats && visibleRings[0]) {
-          pass.setIndexBuffer(g.res.solidIndexBuf, 'uint32');
-          pass.drawIndexed(g.res.solidIndexCount, 1, 0, 0, 0);
-        }
-        pass.setIndexBuffer(g.res.hollowIndexBuf, 'uint32');
-        for (let L = startRing; L < maxActiveRing; L++) {
-          if (visibleRings[L]) {
-            pass.drawIndexed(g.res.hollowIndexCount, 1, 0, 0, L);
+        if (!(useHybridSplats && p.palette.isNoSurface)) {
+          const maxActiveRing =
+            isFp && gfx.terrainDetail === 'low' ? CLIPMAP_RING_COUNT - 2 : CLIPMAP_RING_COUNT;
+          const startRing = isFullSplats ? 6 : 1;
+          pass.setPipeline(g.res.terrainPipeline);
+          pass.setBindGroup(0, g.terrainBG);
+          if (!isFullSplats && visibleRings[0]) {
+            pass.setIndexBuffer(g.res.solidIndexBuf, 'uint32');
+            pass.drawIndexed(g.res.solidIndexCount, 1, 0, 0, 0);
           }
-        }
-        if (isFullSplats) {
-          pass.setPipeline(g.res.terrainBaseFloorPipeline);
-          pass.setBindGroup(0, g.terrainBaseFloorBG);
           pass.setIndexBuffer(g.res.hollowIndexBuf, 'uint32');
-          for (let L = 5; L >= 1; L--) {
+          for (let L = startRing; L < maxActiveRing; L++) {
             if (visibleRings[L]) {
               pass.drawIndexed(g.res.hollowIndexCount, 1, 0, 0, L);
             }
           }
-          if (visibleRings[0]) {
-            pass.setIndexBuffer(g.res.solidIndexBuf, 'uint32');
-            pass.drawIndexed(g.res.solidIndexCount, 1, 0, 0, 0);
+          if (isFullSplats) {
+            pass.setPipeline(g.res.terrainBaseFloorPipeline);
+            pass.setBindGroup(0, g.terrainBaseFloorBG);
+            pass.setIndexBuffer(g.res.hollowIndexBuf, 'uint32');
+            for (let L = 5; L >= 1; L--) {
+              if (visibleRings[L]) {
+                pass.drawIndexed(g.res.hollowIndexCount, 1, 0, 0, L);
+              }
+            }
+            if (visibleRings[0]) {
+              pass.setIndexBuffer(g.res.solidIndexBuf, 'uint32');
+              pass.drawIndexed(g.res.solidIndexCount, 1, 0, 0, 0);
+            }
           }
         }
 

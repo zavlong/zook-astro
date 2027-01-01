@@ -28,6 +28,17 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ```
 
+### Adapted `Gaussian-Splat-Lite` Examples (Apache-2.0)
+
+Portions of Zook Astro's procedural WebGPU 3DGS shaders and controllers adapt
+patterns from the following examples in
+`WilliamLiu-1997/Gaussian-Splat-Lite` (Copyright 2026 William Liu, licensed
+under the Apache License, Version 2.0):
+
+- `wind-maple`: procedural wind-swayed canopy foliage and gust response patterns.
+- `storm-meadow`: procedural wind-driven grass/meadow and dispersive sea wave patterns.
+- `water-simulation`: procedural 3DGS wave-faceted liquid surface, breaking surf foam lumps, and spray mist patterns.
+
 ### Upstream `Gaussian-Splat-Lite` NOTICE Attributions
 
 Per Section 4(d) of the Apache License, Version 2.0, the following upstream

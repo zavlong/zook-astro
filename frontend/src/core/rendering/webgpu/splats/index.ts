@@ -24,8 +24,13 @@ export {
 
 export {
   GSL_CLOUD_SHELL_RADII,
+  GSL_GAS_GIANT_SHELL_RADII,
+  GSL_AURORA_ALT_RANGE,
+  GSL_AURORA_DIPOLE_TILT_RAD,
   buildGlobeSurfaceProceduralSplats,
   buildGlobeCloudProceduralSplats,
+  buildGlobeGasGiantProceduralSplats,
+  buildGlobeAuroraProceduralSplats,
   generateGslGlobeWorkerData,
   type GslGlobeWorkerKind,
   type GslGlobeWorkerParams,
@@ -37,6 +42,15 @@ export {
   type GslGlobeSurfaceModifier,
   type GslGlobeCloudModifier,
 } from './gslGlobeModifiers';
+
+export {
+  createGslGasGiantModifier,
+  createGslGlobeAuroraModifier,
+  resolveGasGiantStyle,
+  resolveAuroraIntensity,
+  type GslGasGiantModifier,
+  type GslGlobeAuroraModifier,
+} from './gslGlobeGasAuroraModifiers';
 
 export {
   GslGlobeController,

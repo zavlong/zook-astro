@@ -14,7 +14,7 @@ import {
   applyGraphicsPreset,
   updateGraphicsSettings,
   useGraphicsSettings,
-  type GraphicsPresetId,
+  type VolumetricSplatsMode,
 } from '../../graphicsSettings';
 import { useGpuBackend, useGpuFps } from '../createWebGPURenderer';
 import {
@@ -22,14 +22,11 @@ import {
   buildPlanetParamsForBody,
   derivePlanetVisualPalette,
   getSharedPlanetGpuDevice,
-  latLonDegToDir3D,
-  queryPlanetPointsBatchGpu,
 } from '../planetGen';
 import {
   SurfaceGlobe3D,
   type SurfaceGlobeLightingPreset,
 } from '../../../../components/stargen/surface/rendering/SurfaceGlobe3D';
-import type { RealisticPlanetBody } from '../../../data/starSystemData';
 import {
   SPLAT_COUNT_STEPS,
   formatSplatCount,
@@ -37,121 +34,17 @@ import {
   splatCountToStepIndex,
   useSplatTelemetry,
 } from './splatConfig';
+import {
+  AURORA_MODES,
+  LIGHTING_PRESETS,
+  PRESET_WORLDS,
+  QUALITY_TIERS,
+  resolvePresetSpawnCoords,
+  type AuroraToggleMode,
+} from './splatDebugPresets';
 import { SplatDebugNebulaPane } from './SplatDebugNebulaPane';
-import type { VolumetricSplatsMode } from '../../graphicsSettings';
-
-interface SplatPresetWorld {
-  id: string;
-  label: string;
-  description: string;
-  seed: number;
-  cloudCoverage: number;
-  timeOfDayDeg: number;
-  coords: { lat: number; lon: number };
-  body: RealisticPlanetBody;
-}
-
-function makeWorld(
-  id: string,
-  label: string,
-  description: string,
-  seed: number,
-  cloudCoverage: number,
-  eqTempK: number,
-  pressureBar: number,
-  atmoHex: string,
-  floraHex: string,
-  gravityG: number,
-  oceanPct: number,
-  coords: { lat: number; lon: number }
-): SplatPresetWorld {
-  const solvent = id === 'ammonia' ? 'Ammonia' : 'Water';
-  const customPalette =
-    id === 'ammonia'
-      ? {
-          floraHex: '#22a896',
-          landLowHex: '#594238',
-          landHighHex: '#7d6352',
-          atmoHex: '#58c4ff',
-          cloudHex: '#e6d7c3',
-        }
-      : id === 'savanna'
-        ? {
-            floraHex: '#7c8f32',
-            landLowHex: '#9c7e4c',
-          }
-        : undefined;
-  const body = {
-    kind: 'planet',
-    id: `splat-debug-${id}`,
-    name: label,
-    planetClass: id === 'storm' ? 'Temperate Super-Earth' : 'Earth-like Terrestrial',
-    massEarth: gravityG,
-    radiusEarth: 1.0,
-    gravityG,
-    semiMajorAxisAU: 1.0,
-    eccentricity: 0.01,
-    orbitalPeriodDays: 365,
-    T_eq: eqTempK - 22,
-    surfaceTempK: eqTempK,
-    pressureBar,
-    gases: id === 'ammonia' ? { N2: 0.72, CH4: 0.16, NH3: 0.12 } : { N2: 0.78, O2: 0.21, CO2: 0.0004 },
-    atmosphereColor: atmoHex,
-    hydrosphere: {
-      solvent,
-      coveragePct: oceanPct,
-      state: 'Liquid',
-      biosphere: { complexity: 'Complex', productivity: 0.85, dominantPigment: floraHex },
-    },
-    cloudCoverage,
-    floraColorHex: floraHex,
-    customPalette,
-    iceFrac: id === 'ammonia' ? 0.35 : 0.05,
-    gasFrac: 0.0,
-    rockFrac: 0.65,
-    moons: [],
-    rings: false,
-    axialTiltDeg: 18,
-    rotationHours: 24,
-  } as unknown as RealisticPlanetBody;
-
-  return { id, label, description, seed, cloudCoverage, timeOfDayDeg: 34, coords, body };
-}
-
-const PRESET_WORLDS: readonly SplatPresetWorld[] = [
-  makeWorld('earth', 'Temperate Earth-like', 'Cumulus decks, temperate oak groves, crisp oceans', 42891, 0.46, 288, 1.0, '#60a5fa', '#2f6e3c', 1.0, 58, { lat: 26.2, lon: 18.4 }),
-  makeWorld('ammonia', 'Alien Ammonia Forest', 'Dense amber haze, teal cryo-canopies, twilight clouds', 91733, 0.62, 224, 1.8, '#58c4ff', '#1e8a7a', 0.85, 42, { lat: 18.0, lon: -42.5 }),
-  makeWorld('storm', 'Storm Super-Earth', 'Heavy multi-shell cloud bands & tropical rainforest', 66104, 0.78, 302, 2.6, '#8ab4f8', '#22703a', 1.35, 76, { lat: 8.2, lon: 88.0 }),
-  makeWorld('savanna', 'Golden Savanna', 'Scattered fair-weather puffs & umbrella acacia canopies', 11209, 0.28, 297, 0.9, '#fbbf24', '#868b33', 0.92, 28, { lat: -12.0, lon: 25.0 }),
-];
-
-const QUALITY_TIERS: readonly { id: GraphicsPresetId; label: string }[] = [
-  { id: 'low', label: 'Low' },
-  { id: 'medium', label: 'Med' },
-  { id: 'high', label: 'High' },
-  { id: 'ultra', label: 'Ultra' },
-];
-
-const LIGHTING_PRESETS: readonly { id: SurfaceGlobeLightingPreset; label: string }[] = [
-  { id: 'dayside', label: 'Day' },
-  { id: 'term', label: 'Terminator' },
-  { id: 'night', label: 'Night' },
-];
 
 const forestCoordCache = new Map<string, { lat: number; lon: number }>();
-
-const FOREST_SAMPLE_POINTS: ReadonlyArray<{ lat: number; lon: number; dir: readonly [number, number, number] }> = (() => {
-  const pts: Array<{ lat: number; lon: number; dir: readonly [number, number, number] }> = [];
-  const lats = [-44, -32, -20, -8, 8, 20, 32, 44]; // 8 latitudes
-  const lonSteps = 24; // 8 * 24 = 192 points
-  for (const lat of lats) {
-    for (let i = 0; i < lonSteps; i++) {
-      const lon = -180 + i * (360 / lonSteps);
-      pts.push({ lat, lon, dir: latLonDegToDir3D(lat, lon) });
-    }
-  }
-  return pts;
-})();
 
 export const SplatDebugView: React.FC = () => {
   const gfx = useGraphicsSettings();
@@ -164,7 +57,8 @@ export const SplatDebugView: React.FC = () => {
   const [worldIdx, setWorldIdx] = useState(0);
   const [cloudCoverage, setCloudCoverage] = useState(PRESET_WORLDS[0].cloudCoverage);
   const [lightingPreset, setLightingPreset] = useState<SurfaceGlobeLightingPreset>('term');
-  const [timeOfDayDeg, setTimeOfDayDeg] = useState(34);
+  const [timeOfDayDeg, setTimeOfDayDeg] = useState(PRESET_WORLDS[0].timeOfDayDeg);
+  const [auroraMode, setAuroraMode] = useState<AuroraToggleMode>('auto');
   const [autoSpin, setAutoSpin] = useState(true);
   const [selectedCoords, setSelectedCoords] = useState(PRESET_WORLDS[0].coords);
   const manualCoordsRef = useRef(false);
@@ -183,6 +77,8 @@ export const SplatDebugView: React.FC = () => {
   const palette = useMemo(() => derivePlanetVisualPalette(world.body, null, null, null), [world]);
   const budget = useMemo(() => resolveSplatBudget(gfx, gpu.backend), [gfx, gpu.backend]);
   const rightGlobeMode: VolumetricSplatsMode = gfx.volumetricSplats === 'hybrid' ? 'hybrid' : 'full';
+  const auroraIntensity =
+    auroraMode === 'off' ? 0.0 : auroraMode === 'vivid' ? 1.65 : world.auroraIntensity;
 
   useEffect(() => {
     let cleanup: (() => void) | undefined;
@@ -199,36 +95,18 @@ export const SplatDebugView: React.FC = () => {
   }, []);
 
   useEffect(() => {
+    if (palette.isNoSurface || world.spawnHint === 'equator') return;
     const cached = forestCoordCache.get(world.id);
     if (cached) { if (!manualCoordsRef.current) setSelectedCoords(cached); return; }
     let cancelled = false;
-    void queryPlanetPointsBatchGpu(FOREST_SAMPLE_POINTS.map((p) => p.dir), params).then((samples) => {
-      if (cancelled || !samples || samples.length === 0) return;
-      const seaLevel = params.seaLevel;
-      const hasSea = palette.hasLiquid && seaLevel > 0.001;
-      const minTemp = (palette.freezingPointK > 1 ? palette.freezingPointK : 273.15) + 12;
-      let bestScore = -Infinity, fallbackScore = -Infinity;
-      let bestCoords: { lat: number; lon: number } | null = null;
-      let fallbackCoords: { lat: number; lon: number } | null = null;
-      for (let i = 0; i < samples.length; i++) {
-        const s = samples[i];
-        if (hasSea && s.elevation <= seaLevel) continue;
-        const altNorm = hasSea ? (s.elevation - seaLevel) / Math.max(0.01, 1 - seaLevel) : s.elevation;
-        const dryLowScore = s.moisture - Math.abs(altNorm - 0.16);
-        if (dryLowScore > fallbackScore) {
-          fallbackScore = dryLowScore;
-          fallbackCoords = { lat: FOREST_SAMPLE_POINTS[i].lat, lon: FOREST_SAMPLE_POINTS[i].lon };
-        }
-        if (s.elevation > seaLevel + 0.03 && altNorm >= 0.08 && altNorm <= 0.28 && s.temperatureK > minTemp && s.moisture > bestScore) {
-          bestScore = s.moisture;
-          bestCoords = { lat: FOREST_SAMPLE_POINTS[i].lat, lon: FOREST_SAMPLE_POINTS[i].lon };
-        }
-      }
-      const chosen = bestCoords ?? fallbackCoords;
-      if (chosen) { forestCoordCache.set(world.id, chosen); if (!manualCoordsRef.current) setSelectedCoords(chosen); }
-    });
+    void (async () => {
+      const chosen = await resolvePresetSpawnCoords(world, params, palette, () => cancelled);
+      if (cancelled || !chosen) return;
+      forestCoordCache.set(world.id, chosen);
+      if (!manualCoordsRef.current) setSelectedCoords(chosen);
+    })();
     return () => { cancelled = true; };
-  }, [world.id, params, palette.hasLiquid, palette.freezingPointK]);
+  }, [world, params, palette]);
 
   const handleManualCoords = (coords: { lat: number; lon: number }) => {
     manualCoordsRef.current = true;
@@ -240,6 +118,7 @@ export const SplatDebugView: React.FC = () => {
     manualCoordsRef.current = false;
     setWorldIdx(idx);
     setCloudCoverage(w.cloudCoverage);
+    setTimeOfDayDeg(w.timeOfDayDeg);
     setSelectedCoords(forestCoordCache.get(w.id) ?? w.coords);
   };
 
@@ -376,6 +255,17 @@ export const SplatDebugView: React.FC = () => {
           DOF {gfx.splatDof ? 'Subtle' : 'Off'}
         </button>
 
+        {/* Aurora Toggle Pill */}
+        <div className="inline-flex items-center rounded border border-white/15 bg-black/40 p-0.5" title="Polar & sky aurora intensity">
+          <span className="px-1.5 text-[10px] font-mono uppercase text-slate-400">Aurora</span>
+          {AURORA_MODES.map((am) => (
+            <button key={am.id} type="button" onClick={() => setAuroraMode(am.id)}
+              className={`px-1.5 py-1 rounded text-[10.5px] font-mono uppercase cursor-pointer transition-colors ${auroraMode === am.id ? 'bg-emerald-500/20 text-emerald-300' : 'text-slate-400 hover:text-white'}`}>
+              {am.label}
+            </button>
+          ))}
+        </div>
+
         {/* Lighting / Time of Day */}
         {viewMode === 'globe-ab' ? (
           <div className="inline-flex items-center gap-1">
@@ -425,18 +315,11 @@ export const SplatDebugView: React.FC = () => {
                 Classic Single-Shell Clouds
               </div>
               <SurfaceGlobe3D
-                planet={world.body}
-                planetParams={params}
-                visualPalette={palette}
-                displayLayer={0}
-                cloudCoverage={cloudCoverage}
-                overlayFlags={0}
-                selectedCoords={selectedCoords}
-                lightingPreset={lightingPreset}
-                autoSpin={autoSpin}
-                forceVolumetricSplats={false}
-                onSelectCoords={handleManualCoords}
-                onDoubleClickCoords={handleManualCoords}
+                planet={world.body} planetParams={params} visualPalette={palette} displayLayer={0}
+                cloudCoverage={cloudCoverage} overlayFlags={0} selectedCoords={selectedCoords}
+                lightingPreset={lightingPreset} autoSpin={autoSpin} forceVolumetricSplats={false}
+                auroraIntensity={auroraIntensity} gasGiantStyle={world.gasGiantStyle}
+                onSelectCoords={handleManualCoords} onDoubleClickCoords={handleManualCoords}
               />
             </section>
             <section className="relative h-full w-full bg-[#02040a]">
@@ -449,6 +332,7 @@ export const SplatDebugView: React.FC = () => {
                 planet={world.body} planetParams={params} visualPalette={palette} displayLayer={0}
                 cloudCoverage={cloudCoverage} overlayFlags={0} selectedCoords={selectedCoords}
                 lightingPreset={lightingPreset} autoSpin={autoSpin} forceVolumetricSplats={rightGlobeMode}
+                auroraIntensity={auroraIntensity} gasGiantStyle={world.gasGiantStyle}
                 onSelectCoords={handleManualCoords} onDoubleClickCoords={handleManualCoords}
               />
             </section>

@@ -159,7 +159,7 @@ const NebulaSceneInner: React.FC<NebulaSceneInnerProps> = ({
 
   useFrame((state, delta) => {
     const dt = Math.min(delta, 0.05);
-    recordGpuFrame(dt * 1000);
+    recordGpuFrame();
     timeRef.current += dt;
     ctrlRef.current?.syncFrame(timeRef.current, state.camera, emissionOpacity, sizeScale, dustOpacity);
   });
