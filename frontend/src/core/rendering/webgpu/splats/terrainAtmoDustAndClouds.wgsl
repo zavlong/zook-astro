@@ -269,8 +269,9 @@ fn cs_emit_atmo_dust_splats(@builtin(global_invocation_id) gid: vec3<u32>) {
     return;
   }
 
-  // Sparkling backlit airborne pollen / seed / volcanic ash motes
-  let moteSpan = 40.0;
+  // Sparkling backlit airborne pollen / seed / volcanic ash motes (kept low & sparse)
+  if ((idx % 3u) != 0u) { return; }
+  let moteSpan = 28.0;
   let gustSpeed = 1.6 + windStr * 4.4;
   let swirlPh = timeSec * (1.2 + h2.x * 1.4) + h.z * 6.28318;
   let driftEN = windDir * (timeSec * gustSpeed * (0.75 + h2.y * 0.5)) + windPerp * (sin(swirlPh) * 1.8);
@@ -279,7 +280,7 @@ fn cs_emit_atmo_dust_splats(@builtin(global_invocation_id) gid: vec3<u32>) {
   let eastM = camE + (fract((rawE - camE) / (moteSpan * 2.0) + 0.5) - 0.5) * moteSpan * 2.0;
   let northM = camN + (fract((rawN - camN) / (moteSpan * 2.0) + 0.5) - 0.5) * moteSpan * 2.0;
   let horizDist = length(vec2<f32>(eastM - camE, northM - camN));
-  if (horizDist < 1.6 || horizDist > moteSpan * 0.94) {
+  if (horizDist < 1.8 || horizDist > moteSpan * 0.94) {
     return;
   }
 
@@ -288,11 +289,11 @@ fn cs_emit_atmo_dust_splats(@builtin(global_invocation_id) gid: vec3<u32>) {
     return;
   }
   let gustB = adGustBoost(vec2<f32>(eastM, northM), vec2<f32>(camE, camN), windDir, timeSec);
-  let bobY = 0.25 + h.z * 4.0 + sin(swirlPh * 1.35 + h2.z * 6.28) * 0.45 + gustB * 0.65;
+  let bobY = 0.18 + h.z * 1.85 + sin(swirlPh * 1.35 + h2.z * 6.28) * 0.25 + gustB * 0.35;
   let anchorPos = vec3<f32>(eastM, gs.heightM + bobY, -northM);
   let sight = anchorPos + u.tileRelCam.xyz;
   let camDist = length(sight);
-  if (camDist < 1.4 || camDist > 44.0) {
+  if (camDist < 1.8 || camDist > 26.0) {
     return;
   }
   let clip = u.viewProj * vec4<f32>(sight, 1.0);
@@ -320,14 +321,15 @@ fn cs_emit_atmo_dust_splats(@builtin(global_invocation_id) gid: vec3<u32>) {
   let up3 = normalize(cross(side3, vel3));
   let q = adQuatFromBasis(vel3, up3, side3);
 
-  let moteLen = max((0.016 + (windStr + gustB) * 0.024) * sizeMul, aaFloor * 1.55);
-  let moteRad = max((0.007 + h2.z * 0.008) * sizeMul, aaFloor * 0.85);
+  let moteLen = max((0.014 + (windStr + gustB) * 0.018) * sizeMul, aaFloor * 1.15);
+  let moteRad = max((0.006 + h2.z * 0.006) * sizeMul, aaFloor * 0.65);
 
   let viewDir = normalize(sight);
-  let sparkle = 0.52 + 0.48 * sin(timeSec * (4.2 + h2.x * 5.5) + h.x * 62.83);
-  let fwdSpark = pow(max(0.0, dot(viewDir, L)), 6.0) * 1.95 * dayFactor;
-  let rangeFade = smoothstep(1.4, 3.2, camDist) * (1.0 - smoothstep(28.0, 44.0, camDist));
-  let alpha = clamp(mix(0.35, 0.75, sparkle * (0.42 + 0.58 * min(1.0, fwdSpark))) * rangeFade, 0.0, 0.75);
+  let sparkle = 0.50 + 0.50 * sin(timeSec * (4.2 + h2.x * 5.5) + h.x * 62.83);
+  let fwdSpark = pow(max(0.0, dot(viewDir, L)), 6.0) * 1.35 * dayFactor;
+  let skyFade = 1.0 - smoothstep(0.08, 0.28, viewDir.y);
+  let rangeFade = smoothstep(1.8, 3.8, camDist) * (1.0 - smoothstep(16.0, 26.0, camDist)) * skyFade;
+  let alpha = clamp(mix(0.14, 0.36, sparkle * (0.38 + 0.62 * min(1.0, fwdSpark))) * rangeFade, 0.0, 0.36);
 
   var baseCol = mix(vec3<f32>(1.05, 0.96, 0.72), u.flora.rgb * vec3<f32>(1.25, 1.32, 0.82), 0.38);
   if (se.camMeta.x < 0.5) {

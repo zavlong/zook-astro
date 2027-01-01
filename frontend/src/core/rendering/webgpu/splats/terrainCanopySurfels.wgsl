@@ -343,7 +343,7 @@ fn tcEmitTreeCanopy(treeIdx: u32, arch: u32, isLod0Pass: bool) {
   let gustX = sin(timeSec * (1.35 + windStr * 0.65) + swayPh) + 0.38 * cos(timeSec * 2.65 + swayPh * 1.7);
   let gustZ = cos(timeSec * (1.10 + windStr * 0.55) + swayPh * 0.8) * 0.45;
 
-  let sizeMul = clamp(se.env.z, 0.5, 1.8) * select(1.80, 1.25, isLod0Pass);
+  let sizeMul = clamp(se.env.z, 0.5, 1.8) * select(2.15, 1.62, isLod0Pass);
   let crownCenter = vec3<f32>(0.0, select(0.68, 0.36, biome == 4u), 0.0);
   let pixelRad = max(se.windMeta.y, 0.0007);
   let aaFloor = camDist * max(pixelRad * 0.30, 0.00025);
@@ -393,11 +393,11 @@ fn tcEmitTreeCanopy(treeIdx: u32, arch: u32, isLod0Pass: bool) {
     let qFinal = normalize(tcQuatMul(tcQuatAxisAngle(leafDir, foldAng + flutter), baseQ));
 
     // Crisp painterly folded `#wind-maple` leaf/frond/needle clusters with pixel-floor AA
-    let leafL = clamp(bAnchor.w * max(treeW, treeH * 0.72) * sizeMul * (0.85 + h.z * 0.42), 0.36, select(3.6, 2.0, isLod0Pass));
-    let leafW = leafL * widthAspect * (0.88 + h.y * 0.28);
-    let sx = max(leafL * 0.44, aaFloor * 1.40);
-    let sy = max(leafW * 0.24, aaFloor * 1.05);
-    let sz = max(leafW * 0.08, aaFloor * 0.55);
+    let leafL = clamp(bAnchor.w * max(treeW, treeH * 0.72) * sizeMul * (0.88 + h.z * 0.44), 0.42, select(4.2, 2.6, isLod0Pass));
+    let leafW = leafL * widthAspect * (0.94 + h.y * 0.30);
+    let sx = max(leafL * 0.56, aaFloor * 1.45);
+    let sy = max(leafW * 0.34, aaFloor * 1.15);
+    let sz = max(leafW * 0.11, aaFloor * 0.60);
     let scaleV = vec3<f32>(sx, sy, sz);
 
     // Painterly botanical shading: top sky highlights, crown height AO, warm backlit translucency

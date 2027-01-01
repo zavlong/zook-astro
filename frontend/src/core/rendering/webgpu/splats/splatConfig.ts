@@ -153,8 +153,8 @@ export function resolveSplatBudget(
   // Scale smoothly from 100k (t=0) through 4M (t=1) so 20,076 active Ring 0..5 cells always fit comfortably.
   const tLog = clamp(Math.log10(surfaceSplatBudget / 100_000) / Math.log10(40), 0, 1);
   const terrainSubDiv = Math.round(clamp(Math.sqrt(surfaceSplatBudget / 36_000), 2, 10));
-  const lod0PuffsPerTree = Math.round(clamp(96 + Math.sqrt(surfaceSplatBudget / 100_000) * 28, 96, 240));
-  const lod1PuffsPerTree = Math.round(clamp(32 + tLog * 56, 32, 96));
+  const lod0PuffsPerTree = Math.round(clamp(128 + Math.sqrt(surfaceSplatBudget / 100_000) * 34, 128, 288));
+  const lod1PuffsPerTree = Math.round(clamp(40 + tLog * 64, 40, 104));
   const grassTuftsPerCell = Math.round(clamp(2 + tLog * 14, 2, 16));
 
   // Camera-centered importance-sampled grass blades (exact multiple of 64; leaves ample headroom for terrain + canopy + sky).

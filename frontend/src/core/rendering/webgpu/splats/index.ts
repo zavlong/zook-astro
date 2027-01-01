@@ -23,18 +23,26 @@ export {
 } from './splatConfig';
 
 export {
-  createTSLVolumetricCloudSplats,
-  type TSLCloudSplatRef,
-  type TSLVolumetricCloudSplatsOptions,
-  type TSLVolumetricCloudSplatsHandle,
-} from './tslVolumetricCloudSplats';
+  GSL_CLOUD_SHELL_RADII,
+  buildGlobeSurfaceProceduralSplats,
+  buildGlobeCloudProceduralSplats,
+  generateGslGlobeWorkerData,
+  type GslGlobeWorkerKind,
+  type GslGlobeWorkerParams,
+} from './gslGlobeWorker';
 
 export {
-  createTSLVolumetricPlanetSplats,
-  type TSLPlanetSplatRef,
-  type TSLVolumetricPlanetSplatsOptions,
-  type TSLVolumetricPlanetSplatsHandle,
-} from './tslVolumetricPlanetSplats';
+  createGslGlobeSurfaceModifier,
+  createGslGlobeCloudModifier,
+  type GslGlobeSurfaceModifier,
+  type GslGlobeCloudModifier,
+} from './gslGlobeModifiers';
+
+export {
+  GslGlobeController,
+  type GslGlobeControllerOptions,
+  type GslGlobeSyncConfig,
+} from './gslGlobeController';
 
 export {
   createSharedGroundSplatResources,

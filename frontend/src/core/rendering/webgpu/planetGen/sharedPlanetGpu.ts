@@ -197,6 +197,7 @@ function registerExternalGpuTextureInThree(
     texState.version = threeTexture.version;
     texState.generation = threeTexture.version;
     texState.isDefaultTexture = false;
+    texState.bindGroups = new Set();
   }
 }
 
