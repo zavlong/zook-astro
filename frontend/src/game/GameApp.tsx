@@ -857,7 +857,11 @@ export function GameApp() {
 
       if (terrainEditTarget && (e.key === 'Escape' || e.key === 'PageUp')) {
         if (e.repeat) return;
-        if (e.key === 'Escape' && document.querySelector('[data-road-draft-active="true"]')) {
+        if (
+          e.key === 'Escape' &&
+          (document.querySelector('[data-road-draft-active="true"]') ||
+            document.querySelector('[data-simcity-build-mode="true"]'))
+        ) {
           return;
         }
         e.preventDefault();

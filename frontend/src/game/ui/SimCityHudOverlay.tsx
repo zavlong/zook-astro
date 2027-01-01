@@ -63,7 +63,7 @@ export interface SimCityTopBarProps {
   onStepDay: () => void;
   onCommitTurn: () => void;
   onSetCameraMode: (mode: 'overview' | 'first-person') => void;
-  onToggleEditMode: () => void;
+  onSetEditMode: (next: boolean) => void;
 }
 
 export function SimCityTopBar({
@@ -83,7 +83,7 @@ export function SimCityTopBar({
   onStepDay,
   onCommitTurn,
   onSetCameraMode,
-  onToggleEditMode,
+  onSetEditMode,
 }: SimCityTopBarProps) {
   const player = state.factions.find((f) => f.isPlayer)!;
   const rollup = computeTileAreaDistrictRollup(cell, body);
@@ -96,7 +96,7 @@ export function SimCityTopBar({
     >
       <div className="pointer-events-auto zk-glass flex items-center gap-2 px-2.5 py-1.5 rounded-md border border-rim bg-[rgb(6_10_18/0.88)] backdrop-blur-md">
         <Button size="xs" variant="secondary" icon={<ArrowLeft className="size-3.5" />} onClick={onExit}>
-          Exit to Planet (Esc)
+          {editMode ? 'Exit to Planet' : 'Exit to Planet (Esc)'}
         </Button>
         <div className="w-px h-4 bg-line" />
         <div className="min-w-0">
@@ -104,9 +104,17 @@ export function SimCityTopBar({
             <span className="font-display text-[13px] font-semibold text-ink leading-tight truncate">
               {cell.name}
             </span>
-            {!isOwner && (
+            {!isOwner ? (
               <span className="px-1.5 py-0.5 rounded-xs border border-warn/50 bg-warn/15 font-mono text-[8px] uppercase text-warn shrink-0">
                 Read-Only{ownerLabel ? ` · ${ownerLabel}` : ''}
+              </span>
+            ) : editMode ? (
+              <span className="px-1.5 py-0.5 rounded-xs border border-accent/60 bg-accent/20 font-mono text-[8px] uppercase text-accent shrink-0">
+                Build
+              </span>
+            ) : (
+              <span className="px-1.5 py-0.5 rounded-xs border border-signal/50 bg-signal/15 font-mono text-[8px] uppercase text-signal shrink-0">
+                View
               </span>
             )}
           </div>
@@ -145,7 +153,7 @@ export function SimCityTopBar({
       </div>
 
       <div className="pointer-events-auto zk-glass flex items-center gap-1 p-1 rounded-md border border-rim bg-[rgb(6_10_18/0.88)] backdrop-blur-md">
-        {isOwner && canUndo && (
+        {isOwner && editMode && canUndo && (
           <Button
             size="xs"
             variant="ghost"
@@ -174,14 +182,25 @@ export function SimCityTopBar({
         {isOwner && (
           <>
             <div className="w-px h-4 bg-line mx-0.5" />
-            <Button
-              size="xs"
-              variant={editMode ? 'primary' : 'ghost'}
-              icon={<Pencil className="size-3" />}
-              onClick={onToggleEditMode}
-            >
-              {editMode ? 'Edit ON' : 'Edit OFF'}
-            </Button>
+            <div className="inline-flex items-center p-0.5 rounded-xs border border-line bg-fill-1">
+              <Button
+                size="xs"
+                variant={!editMode ? 'secondary' : 'ghost'}
+                onClick={() => onSetEditMode(false)}
+                title="View Mode (Esc)"
+              >
+                View
+              </Button>
+              <Button
+                size="xs"
+                variant={editMode ? 'primary' : 'ghost'}
+                icon={<Pencil className="size-3" />}
+                onClick={() => onSetEditMode(true)}
+                title="Build Mode (B)"
+              >
+                Build
+              </Button>
+            </div>
           </>
         )}
       </div>
@@ -193,7 +212,7 @@ export interface SimCitySidebarProps {
   body: WorldBody;
   cell: VoronoiCell;
   pregenPins?: readonly SurfacePin[];
-  isOwner: boolean;
+  canEdit: boolean;
   onFocusDir: (dir: [number, number, number], distM: number) => void;
   onBulldozePin: (pinId: string) => void;
   onBulldozeRoad: (roadId: string) => void;
@@ -203,7 +222,7 @@ export function SimCitySidebar({
   body,
   cell,
   pregenPins,
-  isOwner,
+  canEdit,
   onFocusDir,
   onBulldozePin,
   onBulldozeRoad,
@@ -375,7 +394,7 @@ export function SimCitySidebar({
                     {ll.latDeg.toFixed(1)}°, {ll.lonDeg.toFixed(1)}°
                   </div>
                 </button>
-                {isOwner && (
+                {canEdit && (
                   <button
                     type="button"
                     title={p.isDraft ? 'Remove blueprint' : 'Bulldoze (100% refund)'}
@@ -422,7 +441,7 @@ export function SimCitySidebar({
                     {(r.lengthKm ?? 0).toFixed(1)} km · {r.points.length} pts
                   </div>
                 </button>
-                {isOwner && (
+                {canEdit && (
                   <button
                     type="button"
                     title={r.isDraft ? 'Remove blueprint road' : 'Bulldoze road (100% refund)'}

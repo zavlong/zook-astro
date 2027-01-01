@@ -281,13 +281,36 @@ export function DirectTerrainEditView({
     [isOwner, onAddRoad, body.id, cell.id, roadKind, activeRoadSpec.widthM, liveResolvedR]
   );
 
-  // Hotkeys: `X` -> Bulldoze, `Ctrl+Z` -> Undo, `Esc` -> cancel road draft, `Enter` -> finish road draft
+  // Hotkeys: `Esc` -> cancel road draft, else Build -> View Mode; `B` -> Build Mode; `X` -> Bulldoze; `Ctrl+Z` -> Undo
   useEffect(() => {
     if (!isOwner) return;
     const onKeyDown = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement | null;
       if (t && ['INPUT', 'TEXTAREA', 'SELECT'].includes(t.tagName)) return;
 
+      if (e.key === 'Escape' && !e.repeat) {
+        if (draftRoadPoints.length > 0) {
+          e.preventDefault();
+          e.stopPropagation();
+          setDraftRoadPoints([]);
+          return;
+        }
+        if (effectiveEditMode) {
+          e.preventDefault();
+          e.stopPropagation();
+          stopDragAction();
+          setCursorInfo(null);
+          setEditMode(false);
+          return;
+        }
+      }
+      if (!effectiveEditMode) {
+        if (!e.ctrlKey && !e.metaKey && (e.key === 'b' || e.key === 'B')) {
+          e.preventDefault();
+          setEditMode(true);
+        }
+        return;
+      }
       if ((e.ctrlKey || e.metaKey) && (e.key === 'z' || e.key === 'Z')) {
         e.preventDefault();
         e.stopPropagation();
@@ -297,24 +320,17 @@ export function DirectTerrainEditView({
       if (!e.ctrlKey && !e.metaKey && (e.key === 'x' || e.key === 'X')) {
         setActiveTool('bulldoze_tool');
         setDraftRoadPoints([]);
-        setEditMode(true);
         return;
       }
-      if (draftRoadPoints.length > 0) {
-        if (e.key === 'Escape') {
-          e.preventDefault();
-          e.stopPropagation();
-          setDraftRoadPoints([]);
-        } else if (e.key === 'Enter' && draftRoadPoints.length >= 2) {
-          e.preventDefault();
-          e.stopPropagation();
-          commitRoadPoints(draftRoadPoints, e.shiftKey);
-        }
+      if (draftRoadPoints.length > 0 && e.key === 'Enter' && draftRoadPoints.length >= 2) {
+        e.preventDefault();
+        e.stopPropagation();
+        commitRoadPoints(draftRoadPoints, e.shiftKey);
       }
     };
     window.addEventListener('keydown', onKeyDown, { capture: true });
     return () => window.removeEventListener('keydown', onKeyDown, { capture: true });
-  }, [isOwner, draftRoadPoints, commitRoadPoints, onUndo]);
+  }, [isOwner, effectiveEditMode, draftRoadPoints, commitRoadPoints, onUndo]);
 
   const stopDragAction = () => {
     isPaintingRef.current = false;
@@ -326,6 +342,7 @@ export function DirectTerrainEditView({
     <div
       className="fixed inset-0 z-50 bg-[#02050c] overflow-hidden select-none"
       data-road-draft-active={draftRoadPoints.length > 0 ? 'true' : undefined}
+      data-simcity-build-mode={effectiveEditMode ? 'true' : undefined}
       onContextMenu={(e) => e.preventDefault()}
     >
       {/* Unified Stage 5 WebGPU Terrain Canvas */}
@@ -530,20 +547,27 @@ export function DirectTerrainEditView({
         onStepDay={onStepDay}
         onCommitTurn={onCommitTurn}
         onSetCameraMode={setCameraMode}
-        onToggleEditMode={() => setEditMode((v) => !v)}
+        onSetEditMode={(next) => {
+          if (!next) {
+            stopDragAction();
+            setCursorInfo(null);
+            setDraftRoadPoints([]);
+          }
+          setEditMode(next);
+        }}
       />
 
       <SimCitySidebar
         body={body}
         cell={cell}
         pregenPins={pregenPins}
-        isOwner={isOwner}
+        canEdit={effectiveEditMode}
         onFocusDir={(dir, distM) => terrainCanvasRef.current?.focusOnDir(dir, distM)}
         onBulldozePin={(pinId) => onBulldozePin(body.id, cell.id, pinId)}
         onBulldozeRoad={(roadId) => onBulldozeRoad(body.id, cell.id, roadId)}
       />
 
-      {isOwner && (
+      {effectiveEditMode && (
         <SimCityBlueprintBar
           state={state}
           cell={cell}
@@ -553,7 +577,7 @@ export function DirectTerrainEditView({
         />
       )}
 
-      {isOwner ? (
+      {effectiveEditMode ? (
         <SimCityToolPalette
           activeTab={paletteTab}
           activeTool={activeTool}
@@ -582,9 +606,22 @@ export function DirectTerrainEditView({
       ) : (
         <div
           data-terrain-hud
-          className="fixed bottom-4 left-1/2 -translate-x-1/2 z-[55] zk-glass px-4 py-1.5 rounded-full border border-rim bg-[rgb(6_10_18/0.9)] backdrop-blur-md font-mono text-[10px] text-ink-2 whitespace-nowrap"
+          className="fixed bottom-4 left-1/2 -translate-x-1/2 z-[55] zk-glass flex items-center gap-2.5 px-4 py-1.5 rounded-full border border-rim bg-[rgb(6_10_18/0.9)] backdrop-blur-md font-mono text-[10px] text-ink-2 whitespace-nowrap"
         >
-          Read-Only Surface View · {owner ? `Controlled by ${owner.name}` : 'Unclaimed Territory'} · Overview / Walk camera enabled
+          <span>
+            {isOwner
+              ? 'View Mode · Esc for Planet View'
+              : `Read-Only Surface View · ${owner ? `Controlled by ${owner.name}` : 'Unclaimed Territory'} · Esc for Planet View`}
+          </span>
+          {isOwner && (
+            <button
+              type="button"
+              onClick={() => setEditMode(true)}
+              className="h-5 px-2 rounded-full border border-accent/65 bg-accent/20 text-accent hover:bg-accent/30 font-mono text-[9.5px] uppercase cursor-pointer"
+            >
+              Enter Build Mode
+            </button>
+          )}
         </div>
       )}
     </div>
