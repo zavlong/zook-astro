@@ -294,6 +294,7 @@ export {
   ROAD_TYPE_DOMED_CORRIDOR,
   ROAD_TYPE_UNDERWATER_TUBE,
   ROAD_TYPE_CANAL,
+  ROAD_TYPE_TUNNEL,
   packRoadSegmentsStorage,
   buildInterCityCandidatePlan,
   selectInterCityEdgesFromSamples,

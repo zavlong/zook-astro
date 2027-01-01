@@ -15,8 +15,16 @@
  *   36: Planetary Capital (monumental stepped civic plaza, 4 buttressed wings, supertall admin spire, sky-deck, crown rotunda)
  *   37: Nuclear Fission Power Plant (twin hyperbolic cooling towers, reactor containment dome, turbine hall, switchyard)
  *   38: Fusion Power Plant (hexagonal pad, toroidal tokamak containment hall, glass dome, 4 cryo-radiator wings, cryo-spheres)
+ *   39: Floating Farm (hexagonal buoyant pontoon ring, aqua-cage frame, 4 hydroponic biodomes, nutrient tower)
+ *   40: Floating Habitat (octagonal floating ocean arcology, stepped terraced residential wings, marina deck, crown dome)
+ *   41: Floating Factory (semisubmersible twin-pontoon barge, twin assembly hangars, lattice gantry crane, stacks)
+ *   42: Offshore Oil Rig (4 submerged legs with cross-braces, elevated deck, drilling derrick, flare boom, helipad)
+ *   43: Tidal Power Platform (submerged ballast columns, 3 radial turbine arms, condenser dome, wave-collector spire)
+ *   44: Modular Steel-Truss / Arch Bridge Span (box-girder deck, parapet curbs, Warren trusses, under-deck arch, deep piers)
+ *   45: Cable-Stayed Bridge Pylon Tower (twin H-frame concrete legs, portal beams, fanned stay cables, warning beacons)
+ *   46: Reinforced-Concrete Tunnel Portal (flared wing-walls, ribbed vault barrel, dark recessed bore, vent box, clearance beacons)
  *
- * Every landmark uses a deep `-0.82` retaining skirt so it seats solidly on slopes.
+ * Every landmark uses a deep `-0.82` retaining skirt so it seats solidly on slopes (bridge piers reach `-1.80`).
  */
 
 import {
@@ -26,6 +34,7 @@ import {
   MAT_FACADE,
   MAT_METAL,
   MAT_ORE_SOIL,
+  MAT_WATER_HULL,
   pushBox,
   pushConeHeap,
   pushDome,
@@ -376,7 +385,7 @@ export function buildLandmarkVariant(
       break;
     }
 
-    default: {
+    case 38: {
       // 38 — Fusion Power Plant: hexagonal hi-tech pad + toroidal tokamak hall + glass dome + 4 cryo-radiator wings + twin cryo-spheres
       const fSides = simple ? 8 : 16;
       pushPrism(verts, inds, 0, 0, LANDMARK_BASE_Y, apronY, 0.78, 0.74, 6, Math.PI / 6, MAT_CONCRETE, MAT_CONCRETE);
@@ -406,6 +415,247 @@ export function buildLandmarkVariant(
       pushDome(verts, inds, 0.42, 0.42, 0.18, 0.135, 0.15, spSides, simple ? 3 : 4, MAT_METAL);
       pushPrism(verts, inds, -0.42, -0.42, apronY, 0.18, 0.08, 0.075, spSides, 0, MAT_CONCRETE, MAT_METAL, true);
       pushDome(verts, inds, -0.42, -0.42, 0.18, 0.135, 0.15, spSides, simple ? 3 : 4, MAT_METAL);
+      break;
+    }
+
+    case 39: {
+      // 39 — Floating Farm: buoyant hexagonal pontoon deck ring + inner aqua-cage frame + 4 hydroponic biodomes + nutrient tower
+      pushPrism(verts, inds, 0, 0, -0.58, 0.06, 0.78, 0.74, 6, Math.PI / 6, MAT_WATER_HULL, MAT_METAL);
+      pushPrism(verts, inds, 0, 0, 0.06, 0.10, 0.48, 0.45, 6, Math.PI / 6, MAT_METAL, MAT_CONCRETE);
+      // 4 hydroponic glass biodomes arranged symmetrically around the central tower
+      const dOffs: ReadonlyArray<readonly [number, number]> = [
+        [0.27, 0.24],
+        [-0.27, 0.24],
+        [0.27, -0.24],
+        [-0.27, -0.24],
+      ];
+      for (const [dx, dz] of dOffs) {
+        pushPrism(verts, inds, dx, dz, 0.06, 0.14, 0.21, 0.20, simple ? 8 : 12, 0, MAT_METAL, MAT_CONCRETE, true);
+        pushDome(verts, inds, dx, dz, 0.14, 0.19, 0.24, simple ? 8 : 12, simple ? 3 : 5, MAT_DOME);
+      }
+      // Central nutrient silo / misting tower + radial walkway struts
+      pushPrism(verts, inds, 0, 0, 0.06, 0.56, 0.12, 0.09, simple ? 8 : 12, 0, MAT_METAL, MAT_METAL, true);
+      pushDome(verts, inds, 0, 0, 0.56, 0.11, 0.10, simple ? 8 : 10, 3, MAT_DOME);
+      pushSpireMast(verts, inds, 0, 0, 0.66, 0.88, 0.016, MAT_METAL, MAT_BEACON);
+      // Perimeter mooring buoys & aquaculture cage braces
+      if (!simple) {
+        for (let i = 0; i < 6; i++) {
+          const a = (i / 6) * Math.PI * 2 + Math.PI / 6;
+          const bx = Math.cos(a) * 0.66;
+          const bz = Math.sin(a) * 0.66;
+          pushPrism(verts, inds, bx, bz, -0.10, 0.14, 0.045, 0.035, 6, 0, MAT_METAL, MAT_BEACON);
+          pushStrut(verts, inds, [0, 0.22, 0], [bx * 0.48, 0.14, bz * 0.48], 0.018, MAT_METAL);
+        }
+      }
+      break;
+    }
+
+    case 40: {
+      // 40 — Floating Habitat (Residence): octagonal floating ocean arcology + stepped terraced wings + marina deck + crown dome
+      const hSides = simple ? 8 : 12;
+      pushPrism(verts, inds, 0, 0, -0.62, 0.08, 0.78, 0.74, 8, Math.PI / 8, MAT_WATER_HULL, MAT_CONCRETE);
+      pushPrism(verts, inds, 0, 0, 0.08, 0.15, 0.64, 0.61, 8, Math.PI / 8, MAT_CONCRETE, MAT_METAL);
+      // Stepped terraced residential wings around central marina courtyard
+      const wings: ReadonlyArray<readonly [number, number, number]> = [
+        [0.32, 0.0, 0.54],
+        [-0.32, 0.0, 0.48],
+        [0.0, 0.32, 0.44],
+        [0.0, -0.32, 0.58],
+      ];
+      for (const [wx, wz, wh] of wings) {
+        pushPilasterBox(verts, inds, wx, wz, 0.15, wh, 0.17, 0.15, simple ? 1 : 2, simple ? 1 : 2, MAT_FACADE, MAT_CONCRETE, MAT_CONCRETE);
+        pushBox(verts, inds, wx, wz, wh, wh + 0.04, 0.185, 0.165, MAT_CONCRETE, MAT_METAL);
+      }
+      // Central tiered residential core + panoramic crown glass dome + helipad mast
+      pushPrism(verts, inds, 0, 0, 0.15, 0.64, 0.26, 0.20, hSides, 0, MAT_FACADE, MAT_CONCRETE, true);
+      pushPrism(verts, inds, 0, 0, 0.64, 0.69, 0.23, 0.21, hSides, 0, MAT_METAL, MAT_CONCRETE, true);
+      pushDome(verts, inds, 0, 0, 0.69, 0.19, 0.18, hSides, simple ? 3 : 5, MAT_DOME);
+      pushSpireMast(verts, inds, 0, 0, 0.87, 0.99, 0.015, MAT_METAL, MAT_BEACON);
+      break;
+    }
+
+    case 41: {
+      // 41 — Floating Factory: semisubmersible twin-pontoon industrial barge + twin assembly hangars + gantry crane + stacks
+      // Twin deep submerged pontoons + steel cross-deck
+      pushBox(verts, inds, 0, -0.38, -0.68, 0.06, 0.72, 0.19, MAT_WATER_HULL, MAT_METAL);
+      pushBox(verts, inds, 0, 0.38, -0.68, 0.06, 0.72, 0.19, MAT_WATER_HULL, MAT_METAL);
+      pushBox(verts, inds, 0, 0, -0.10, 0.10, 0.68, 0.56, MAT_METAL, MAT_CONCRETE);
+      // Twin assembly hangars
+      pushGableBox(verts, inds, -0.18, -0.22, 0.10, 0.38, 0.48, 0.36, 0.19, MAT_FACADE, MAT_METAL);
+      pushGableBox(verts, inds, -0.18, 0.22, 0.10, 0.34, 0.44, 0.34, 0.18, MAT_FACADE, MAT_METAL);
+      // Heavy lattice gantry crane + jib boom on starboard apron
+      pushLatticeTower(verts, inds, 0.44, -0.02, 0.10, 0.78, 0.12, 0.065, simple ? 2 : 4, MAT_METAL, 0.018);
+      pushStrut(verts, inds, [0.44, 0.70, -0.02], [0.76, 0.80, 0.28], 0.024, MAT_METAL);
+      pushStrut(verts, inds, [0.44, 0.78, -0.02], [0.76, 0.80, 0.28], 0.012, MAT_METAL);
+      // Twin exhaust stacks + modular deck containers
+      pushPrism(verts, inds, -0.56, -0.24, 0.10, 0.84, 0.055, 0.042, simple ? 8 : 10, 0, MAT_METAL, MAT_BEACON, true);
+      pushPrism(verts, inds, -0.56, 0.24, 0.10, 0.78, 0.055, 0.042, simple ? 8 : 10, 0, MAT_METAL, MAT_BEACON, true);
+      pushBox(verts, inds, 0.28, 0.36, 0.10, 0.24, 0.18, 0.10, MAT_ORE_SOIL, MAT_METAL);
+      pushBox(verts, inds, 0.28, -0.36, 0.10, 0.22, 0.16, 0.10, MAT_FACADE, MAT_METAL);
+      break;
+    }
+
+    case 42: {
+      // 42 — Offshore Oil Rig: 4 submerged steel legs w/ cross-braces + elevated main deck + drilling derrick + flare boom + helipad
+      const legs: ReadonlyArray<readonly [number, number]> = [
+        [-0.36, -0.32],
+        [0.36, -0.32],
+        [-0.36, 0.32],
+        [0.36, 0.32],
+      ];
+      for (const [lx, lz] of legs) {
+        pushPrism(verts, inds, lx, lz, -0.82, 0.24, 0.085, 0.072, simple ? 6 : 10, 0, MAT_METAL, MAT_METAL, true);
+      }
+      // Underwater X-bracing between legs
+      if (!simple) {
+        pushStrut(verts, inds, [-0.36, -0.52, -0.32], [0.36, 0.06, -0.32], 0.022, MAT_METAL);
+        pushStrut(verts, inds, [0.36, -0.52, -0.32], [-0.36, 0.06, -0.32], 0.022, MAT_METAL);
+        pushStrut(verts, inds, [-0.36, -0.52, 0.32], [0.36, 0.06, 0.32], 0.022, MAT_METAL);
+        pushStrut(verts, inds, [0.36, -0.52, 0.32], [-0.36, 0.06, 0.32], 0.022, MAT_METAL);
+        pushStrut(verts, inds, [-0.36, -0.52, -0.32], [-0.36, 0.06, 0.32], 0.022, MAT_METAL);
+        pushStrut(verts, inds, [0.36, -0.52, -0.32], [0.36, 0.06, 0.32], 0.022, MAT_METAL);
+      }
+      // Elevated steel main deck
+      pushBox(verts, inds, 0, 0, 0.22, 0.34, 0.48, 0.44, MAT_METAL, MAT_CONCRETE);
+      // Central pyramidal lattice drilling derrick (0.34..0.95)
+      pushLatticeTower(verts, inds, 0.02, -0.02, 0.34, 0.95, 0.16, 0.055, simple ? 2 : 5, MAT_METAL, 0.02);
+      // Angled flare boom + fiery flare beacon tip
+      pushStrut(verts, inds, [0.42, 0.34, -0.32], [0.80, 0.78, -0.56], 0.024, MAT_METAL);
+      pushPrism(verts, inds, 0.80, -0.56, 0.76, 0.86, 0.052, 0.025, 8, 0, MAT_BEACON, MAT_BEACON, true);
+      // Crew accommodation block + cantilevered circular helipad
+      pushBox(verts, inds, -0.26, 0.18, 0.34, 0.56, 0.18, 0.20, MAT_FACADE, MAT_CONCRETE);
+      pushPrism(verts, inds, -0.52, -0.22, 0.46, 0.52, 0.20, 0.20, simple ? 8 : 12, 0, MAT_CONCRETE, MAT_CONCRETE);
+      pushStrut(verts, inds, [-0.36, 0.34, -0.22], [-0.52, 0.46, -0.22], 0.024, MAT_METAL);
+      break;
+    }
+
+    case 43: {
+      // 43 — Tidal Power Platform: submerged ballast columns + 3 radial turbine arms at 120° + condenser dome + wave-collector spire
+      pushPrism(verts, inds, 0, 0, -0.78, 0.06, 0.32, 0.28, simple ? 8 : 12, 0, MAT_WATER_HULL, MAT_METAL, true);
+      for (let i = 0; i < 3; i++) {
+        const a = (i / 3) * Math.PI * 2;
+        const ax = Math.cos(a) * 0.54;
+        const az = Math.sin(a) * 0.54;
+        pushPrism(verts, inds, ax, az, -0.72, 0.12, 0.14, 0.12, simple ? 8 : 10, 0, MAT_WATER_HULL, MAT_METAL, true);
+        pushStrut(verts, inds, [0, 0.08, 0], [ax, 0.08, az], 0.055, MAT_METAL);
+        pushStrut(verts, inds, [0, 0.32, 0], [ax * 0.85, 0.12, az * 0.85], 0.018, MAT_METAL);
+        pushPrism(verts, inds, ax, az, 0.12, 0.26, 0.09, 0.075, simple ? 6 : 8, 0, MAT_FACADE, MAT_BEACON);
+      }
+      // Central desalination / condenser hall & glass dome
+      pushPrism(verts, inds, 0, 0, 0.06, 0.34, 0.30, 0.27, simple ? 8 : 14, 0, MAT_FACADE, MAT_METAL, true);
+      pushDome(verts, inds, 0, 0, 0.34, 0.26, 0.22, simple ? 8 : 14, simple ? 3 : 5, MAT_DOME);
+      pushSpireMast(verts, inds, 0, 0, 0.56, 0.92, 0.020, MAT_METAL, MAT_BEACON);
+      break;
+    }
+
+    case 44: {
+      // 44 — Modular Steel-Truss / Arch Bridge Span (Z ∈ [-0.54, +0.54], X ∈ [-0.24, +0.24], Y ∈ [-1.80, +0.34], Y=0 roadway top)
+      // Box-girder deck
+      pushBox(verts, inds, 0, 0, -0.10, 0.0, 0.22, 0.54, MAT_CONCRETE, MAT_CONCRETE);
+      // Left & right parapet curbs
+      pushBox(verts, inds, -0.21, 0, 0.0, 0.055, 0.025, 0.54, MAT_CONCRETE, MAT_CONCRETE);
+      pushBox(verts, inds, 0.21, 0, 0.0, 0.055, 0.025, 0.54, MAT_CONCRETE, MAT_CONCRETE);
+      // Twin deep reinforced-concrete piers at z = -0.44 anchoring into seafloor/valley
+      pushBox(verts, inds, -0.13, -0.44, -1.80, -0.10, 0.055, 0.075, MAT_CONCRETE, MAT_CONCRETE);
+      pushBox(verts, inds, 0.13, -0.44, -1.80, -0.10, 0.055, 0.075, MAT_CONCRETE, MAT_CONCRETE);
+      pushBox(verts, inds, 0, -0.44, -0.18, -0.09, 0.21, 0.095, MAT_CONCRETE, MAT_CONCRETE);
+      pushBox(verts, inds, 0, -0.44, -0.65, -0.56, 0.16, 0.06, MAT_CONCRETE, MAT_CONCRETE);
+
+      // Side steel Warren trusses + portal cross-beams + under-deck arch ribs
+      if (!simple) {
+        // Top chords
+        pushBox(verts, inds, -0.22, 0, 0.23, 0.27, 0.022, 0.54, MAT_METAL, MAT_METAL);
+        pushBox(verts, inds, 0.22, 0, 0.23, 0.27, 0.022, 0.54, MAT_METAL, MAT_METAL);
+        const zs = [-0.50, -0.25, 0.0, 0.25, 0.50];
+        for (const sx of [-0.22, 0.22]) {
+          for (let i = 0; i < zs.length; i++) {
+            pushStrut(verts, inds, [sx, 0.04, zs[i]], [sx, 0.25, zs[i]], 0.015, MAT_METAL);
+            if (i < zs.length - 1) {
+              const even = i % 2 === 0;
+              pushStrut(
+                verts,
+                inds,
+                [sx, even ? 0.04 : 0.25, zs[i]],
+                [sx, even ? 0.25 : 0.04, zs[i + 1]],
+                0.013,
+                MAT_METAL
+              );
+            }
+          }
+          // Under-deck arch ribs springing from pier
+          pushStrut(verts, inds, [sx * 0.72, -0.52, -0.44], [sx * 0.85, -0.10, 0.0], 0.018, MAT_METAL);
+          pushStrut(verts, inds, [sx * 0.85, -0.10, 0.0], [sx * 0.72, -0.52, 0.44], 0.018, MAT_METAL);
+        }
+        // Overhead portal cross-beams
+        for (const pz of [-0.34, 0.0, 0.34]) {
+          pushBox(verts, inds, 0, pz, 0.235, 0.27, 0.23, 0.022, MAT_METAL, MAT_METAL);
+        }
+      } else {
+        // LOD1 simplified side girder rails
+        pushBox(verts, inds, -0.22, 0, 0.14, 0.22, 0.022, 0.54, MAT_METAL, MAT_METAL);
+        pushBox(verts, inds, 0.22, 0, 0.14, 0.22, 0.022, 0.54, MAT_METAL, MAT_METAL);
+      }
+      // Deck highway light beacons
+      pushBox(verts, inds, -0.22, 0, 0.27, 0.32, 0.025, 0.025, MAT_BEACON, MAT_BEACON);
+      pushBox(verts, inds, 0.22, 0, 0.27, 0.32, 0.025, 0.025, MAT_BEACON, MAT_BEACON);
+      break;
+    }
+
+    case 45: {
+      // 45 — Cable-Stayed Bridge Pylon Tower (H-frame concrete legs, portal beams, fanned steel stay cables, beacons)
+      // Twin soaring tapered concrete pylon legs straddling the deck at x = ±0.25
+      pushBox(verts, inds, -0.25, 0, -1.80, 0.08, 0.058, 0.072, MAT_CONCRETE, MAT_CONCRETE);
+      pushBox(verts, inds, 0.25, 0, -1.80, 0.08, 0.058, 0.072, MAT_CONCRETE, MAT_CONCRETE);
+      pushBox(verts, inds, -0.25, 0, 0.08, 0.96, 0.044, 0.056, MAT_CONCRETE, MAT_CONCRETE);
+      pushBox(verts, inds, 0.25, 0, 0.08, 0.96, 0.044, 0.056, MAT_CONCRETE, MAT_CONCRETE);
+      // Under-deck pier cap + upper portal beam + crown beam
+      pushBox(verts, inds, 0, 0, -0.16, -0.07, 0.31, 0.095, MAT_CONCRETE, MAT_CONCRETE);
+      pushBox(verts, inds, 0, 0, 0.58, 0.64, 0.28, 0.055, MAT_CONCRETE, MAT_CONCRETE);
+      pushBox(verts, inds, 0, 0, 0.90, 0.95, 0.28, 0.052, MAT_CONCRETE, MAT_CONCRETE);
+      // Fanned diagonal steel stay cables radiating fore & aft from upper tower to deck edges
+      const cableZs = [0.28, 0.56, 0.84, 1.10];
+      const anchorYs = [0.66, 0.74, 0.83, 0.92];
+      const cableStep = simple ? 2 : 1;
+      for (let i = 0; i < cableZs.length; i += cableStep) {
+        const cz = cableZs[i];
+        const ay = anchorYs[i];
+        pushStrut(verts, inds, [-0.24, ay, 0], [-0.21, 0.02, cz], 0.0085, MAT_METAL);
+        pushStrut(verts, inds, [-0.24, ay, 0], [-0.21, 0.02, -cz], 0.0085, MAT_METAL);
+        pushStrut(verts, inds, [0.24, ay, 0], [0.21, 0.02, cz], 0.0085, MAT_METAL);
+        pushStrut(verts, inds, [0.24, ay, 0], [0.21, 0.02, -cz], 0.0085, MAT_METAL);
+      }
+      // Twin aviation warning beacons
+      pushBox(verts, inds, -0.25, 0, 0.96, 1.00, 0.028, 0.028, MAT_BEACON, MAT_BEACON);
+      pushBox(verts, inds, 0.25, 0, 0.96, 1.00, 0.028, 0.028, MAT_BEACON, MAT_BEACON);
+      break;
+    }
+
+    default: {
+      // 46 — Reinforced-Concrete Tunnel Portal (headwall, flared wing-walls, ribbed vault barrel, dark recessed bore, vent box, beacons)
+      // Heavy concrete headwall flanking the bore mouth
+      pushBox(verts, inds, -0.33, 0.05, -0.78, 0.52, 0.11, 0.09, MAT_CONCRETE, MAT_CONCRETE);
+      pushBox(verts, inds, 0.33, 0.05, -0.78, 0.52, 0.11, 0.09, MAT_CONCRETE, MAT_CONCRETE);
+      pushBox(verts, inds, 0, 0.05, 0.36, 0.52, 0.44, 0.09, MAT_CONCRETE, MAT_CONCRETE);
+      // Sub-deck concrete threshold foundation
+      pushBox(verts, inds, 0, 0.05, -0.78, 0.02, 0.44, 0.09, MAT_CONCRETE, MAT_CONCRETE);
+      // Flared retaining wing-walls angled out along entry approach
+      pushBox(verts, inds, -0.46, -0.18, -0.78, 0.34, 0.048, 0.16, MAT_CONCRETE, MAT_CONCRETE);
+      pushBox(verts, inds, 0.46, -0.18, -0.78, 0.34, 0.048, 0.16, MAT_CONCRETE, MAT_CONCRETE);
+      // Ribbed concrete tunnel vault barrel extending backward into hillside
+      pushBox(verts, inds, 0, 0.35, -0.20, 0.46, 0.29, 0.27, MAT_CONCRETE, MAT_CONCRETE);
+      if (!simple) {
+        for (const rz of [0.16, 0.32, 0.48]) {
+          pushBox(verts, inds, 0, rz, 0.0, 0.48, 0.31, 0.026, MAT_METAL, MAT_METAL);
+        }
+      }
+      // Pitch-dark recessed bore mouth interior (tinted dark in fs_city for lmVarId == 46u)
+      pushBox(verts, inds, 0, 0.05, 0.0, 0.36, 0.22, 0.11, MAT_ORE_SOIL, MAT_ORE_SOIL);
+      // Paved concrete approach apron extending outward
+      pushBox(verts, inds, 0, -0.23, -0.12, 0.02, 0.24, 0.25, MAT_CONCRETE, MAT_CONCRETE);
+      // Overhead ventilation louver box & twin portal clearance beacons
+      pushBox(verts, inds, 0, 0.05, 0.52, 0.64, 0.22, 0.075, MAT_METAL, MAT_METAL);
+      pushBox(verts, inds, -0.22, -0.05, 0.44, 0.50, 0.028, 0.025, MAT_BEACON, MAT_BEACON);
+      pushBox(verts, inds, 0.22, -0.05, 0.44, 0.50, 0.028, 0.025, MAT_BEACON, MAT_BEACON);
       break;
     }
   }

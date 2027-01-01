@@ -155,7 +155,45 @@ export type SurfacePinKind =
   | 'polymer_plant'
   | 'deep_mine'
   | 'fission_plant'
-  | 'fusion_plant';
+  | 'fusion_plant'
+  | 'floating_farm'
+  | 'floating_residence'
+  | 'floating_factory'
+  | 'oil_rig'
+  | 'tidal_platform';
+
+export type SurfacePinSubVariant =
+  | 'default'
+  | 'open_air'
+  | 'hydroponic'
+  | 'surface_dome'
+  | 'crater_dome';
+
+export type SurfacePinDensityCap = 'low' | 'mid' | 'high';
+
+export type SurfacePinSpecialization =
+  | 'balanced'
+  | 'physics'
+  | 'materials'
+  | 'engineering'
+  | 'mathematics'
+  | 'biology'
+  | 'metals'
+  | 'silicates'
+  | 'fuel'
+  | 'throughput'
+  | 'food'
+  | 'oxygen';
+
+export interface TerrainFlattenPad {
+  id: string;
+  cellId: string;
+  factionId: string;
+  localDir: [number, number, number];
+  radiusRad: number;
+  kind: 'terraform_flatten';
+  paidCost?: Partial<ResourceMap>;
+}
 
 export interface SurfacePin {
   id: string;
@@ -184,9 +222,19 @@ export interface SurfacePin {
   constructionDaysRemaining?: number;
   /** Escrowed upfront cost refunded 100% on bulldoze. */
   paidCost?: Partial<ResourceMap>;
+  /** Functional sub-variant (e.g., Hydroponic Greenhouses vs Open-Air Fields, Crater Dome vs Surface Dome). */
+  subVariant?: SurfacePinSubVariant;
+  /** Visual height/density cap for hubs & downtowns. */
+  densityCap?: SurfacePinDensityCap;
+  /** Optional architectural theme style override (`1, 5, 6, 7, 8`). */
+  archTheme?: number;
+  /** Output specialization focus (University field, Foundry metals vs silicates, Spaceport fuel vs throughput, Agri food vs oxygen). */
+  specialization?: SurfacePinSpecialization;
 }
 
-export type SurfaceRoadKind = 'highway' | 'arterial' | 'corridor';
+export type SurfaceRoadKind = 'highway' | 'arterial' | 'bridge' | 'corridor';
+export type SurfaceRoadCurveMode = 'straight' | 'curved';
+export type SurfaceRoadElevationMode = 'ground' | 'bridge' | 'tunnel';
 
 export interface SurfaceRoadStroke {
   id: string;
@@ -195,6 +243,10 @@ export interface SurfaceRoadStroke {
   points: [number, number, number][];
   roadType: SurfaceRoadKind;
   widthM: number;
+  /** Geometry spline mode (straight great-circle segments vs smooth Catmull-Rom curve). */
+  curveMode?: SurfaceRoadCurveMode;
+  /** Structure/elevation mode combinable with any road type & curve mode. */
+  elevationMode?: SurfaceRoadElevationMode;
   /** Polyline length in km (drives escrow cost & construction timer). */
   lengthKm?: number;
   /** True while queued as a draft blueprint (0 cost until committed). */
@@ -258,6 +310,10 @@ export interface VoronoiCell {
   surfacePins?: SurfacePin[];
   /** Manually drawn road polylines connecting cities, domes, ports & rural zones. */
   surfaceRoads?: SurfaceRoadStroke[];
+  /** Manual Terraform / Flatten pads leveling hills or craters before building. */
+  terrainFlattens?: TerrainFlattenPad[];
+  /** IDs of deleted pre-existing (pregenerated) buildings hidden permanently on this tile. */
+  deletedPregenIds?: string[];
   bonusResource: GameResourceKey | null;
   bonusMultiplier: number;
   ownerFactionId: string | null;

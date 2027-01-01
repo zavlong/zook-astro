@@ -11,6 +11,9 @@ import { runMonthlyEconomy } from './economyTick';
 import { createInitialGameState } from './initialState';
 import {
   advanceDailySimCityConstruction,
+  applySimCityTerraformWithEscrow,
+  applySpecializationModifiers,
+  bulldozeSimCityAtDir,
   bulldozeSimCityPin,
   bulldozeSimCityRoad,
   clearSimCityBlueprints,
@@ -18,6 +21,7 @@ import {
   computeBuildingTooltipStats,
   computePinAreaKm2,
   computeSurfacePinCost,
+  computeTerraformCost,
   computeTileAreaDistrictRollup,
   isResidentialPinKind,
   mapPinKindToDistrict,
@@ -28,12 +32,18 @@ import {
 } from './simCityEngine';
 import { computeTileOverview } from './tileOverview';
 import { buildPlanetParamsForBody } from '../../core/rendering/webgpu/planetGen/planetParamsBuilder';
+import { ROAD_TYPE_CAUSEWAY, ROAD_TYPE_TUNNEL } from '../../core/rendering/webgpu/planetGen/planetCityRoads';
 import {
+  buildPregeneratedCityPins,
   buildSurfacePinRoadNetwork,
+  catmullRomSplineSphere,
   findBestAutoPinDir,
+  isFloatingWaterPinKind,
+  scorePinSuitability,
   snapRoadPointToHubRingOrPin,
   SURFACE_PIN_LIST,
   surfacePinsToCityPoints,
+  surfaceRoadStrokeToSegments,
 } from './surfacePins';
 import { createFieldContext } from './planetFieldSampler';
 import type { GameState } from './types';
@@ -522,5 +532,251 @@ describe('SimCity Phase 1 — area-measured districts, escrow, blueprints, const
     expect(fuPts.some((p) => p.landmarkType === 11)).toBe(true);
     const fuOverview = computeTileOverview(fuCellBuilt, earth, player, fusionRes.state);
     expect((fuOverview.effectiveOutputs.energy ?? 0) - (baseOverview.effectiveOutputs.energy ?? 0)).toBeCloseTo(65, 1);
+  });
+
+  it('auto-curves roads smoothly via centripetal Catmull-Rom, builds 3D bridges, supports Terraform & Crater Dome, adds floating water buildings, and deletes pre-existing buildings', () => {
+    const base = createInitialGameState({ seed: 2028, tickMode: 'wego' });
+    const player = base.factions.find((f) => f.isPlayer)!;
+    const wealthy: GameState = {
+      ...base,
+      factions: base.factions.map((f) =>
+        f.id === player.id
+          ? {
+              ...f,
+              resources: {
+                ...f.resources,
+                alloys: 500,
+                metals: 500,
+                silicates: 500,
+                polymers: 500,
+                electronics: 500,
+                energy: 500,
+                money: 1000,
+              },
+            }
+          : f
+      ),
+    };
+    const earth = wealthy.bodies.find((b) => b.name === 'Earth')!;
+    const chicago = earth.voronoiCells.find((c) => c.name === 'Chicago')!;
+    const coastal = earth.voronoiCells.find((c) => c.ownerFactionId === player.id && c.isCoastal)!;
+    const inland = earth.voronoiCells.find((c) => c.ownerFactionId === player.id && !c.isCoastal && !c.isOcean)!;
+    const R = 637_100;
+    const norm = (v: [number, number, number]): [number, number, number] => {
+      const l = Math.hypot(v[0], v[1], v[2]) || 1;
+      return [v[0] / l, v[1] / l, v[2] / l];
+    };
+
+    // 1. Centripetal Catmull-Rom spline auto-curves 2-point & unequal 1:10 multi-point roads cleanly
+    const a = norm([1, 0, 0]);
+    const b = norm([1, 0.002, 0.002]);
+    const c = norm([1, 0.02, 0.0]);
+    const d = norm([1, 0.022, 0.015]);
+    const twoPtCurved = catmullRomSplineSphere([a, c], 12);
+    const twoPtStraightMid = norm([(a[0] + c[0]) * 0.5, (a[1] + c[1]) * 0.5, (a[2] + c[2]) * 0.5]);
+    const twoPtCurvedMid = twoPtCurved[Math.floor(twoPtCurved.length / 2)];
+    const bowDist = Math.hypot(
+      twoPtCurvedMid[0] - twoPtStraightMid[0],
+      twoPtCurvedMid[1] - twoPtStraightMid[1],
+      twoPtCurvedMid[2] - twoPtStraightMid[2]
+    );
+    expect(bowDist).toBeGreaterThan(0.001);
+
+    const multiCurved = catmullRomSplineSphere([a, b, c, d], 12);
+    expect(multiCurved.length).toBe(3 * 12 + 1);
+    for (const [idx, wp] of [
+      [0, a],
+      [12, b],
+      [24, c],
+      [36, d],
+    ] as const) {
+      expect(Math.hypot(multiCurved[idx][0] - wp[0], multiCurved[idx][1] - wp[1], multiCurved[idx][2] - wp[2])).toBeLessThan(1e-6);
+    }
+
+    // 2. Orthogonal road modes: Ground | Bridge | Tunnel × Road | Highway | Tube × Straight | Curved
+    const bridgeStraightSegs = surfaceRoadStrokeToSegments(
+      { points: [a, c], roadType: 'highway', widthM: 18, curveMode: 'straight', elevationMode: 'bridge' },
+      R
+    );
+    expect(bridgeStraightSegs.length).toBe(1);
+    expect(bridgeStraightSegs[0].roadType).toBe(ROAD_TYPE_CAUSEWAY);
+
+    const bridgeSegs = surfaceRoadStrokeToSegments(
+      { points: [a, b, c], roadType: 'arterial', widthM: 11, curveMode: 'curved', elevationMode: 'bridge' },
+      R
+    );
+    expect(bridgeSegs.length).toBe(24);
+    expect(bridgeSegs.every((s) => s.roadType === ROAD_TYPE_CAUSEWAY)).toBe(true);
+
+    const tunnelSegs = surfaceRoadStrokeToSegments(
+      { points: [a, c], roadType: 'highway', widthM: 18, curveMode: 'straight', elevationMode: 'tunnel' },
+      R
+    );
+    expect(tunnelSegs.length).toBe(1);
+    expect(tunnelSegs[0].roadType).toBe(ROAD_TYPE_TUNNEL);
+
+    const startMoney = wealthy.factions.find((f) => f.isPlayer)!.resources.money;
+    const bridgeRes = placeSimCityRoadWithEscrow(wealthy, player.id, earth.id, chicago.id, [a, c], {
+      roadType: 'highway',
+      widthM: 18,
+      resolvedRadiusM: R,
+      curveMode: 'curved',
+      elevationMode: 'bridge',
+    });
+    expect(bridgeRes.ok).toBe(true);
+    const bStroke = bridgeRes.state.bodies.find((bb) => bb.id === earth.id)!.voronoiCells.find((cc) => cc.id === chicago.id)!.surfaceRoads![0];
+    expect(bStroke.curveMode).toBe('curved');
+    expect(bStroke.elevationMode).toBe('bridge');
+    const bridgeCostMoney = startMoney - bridgeRes.state.factions.find((f) => f.isPlayer)!.resources.money;
+    expect(bridgeCostMoney).toBeGreaterThan(0);
+    const bridgeRefunded = bulldozeSimCityRoad(bridgeRes.state, player.id, earth.id, chicago.id, bStroke.id);
+    expect(bridgeRefunded.factions.find((f) => f.isPlayer)!.resources.money).toBeCloseTo(startMoney, 1);
+
+    const tunnelRes = placeSimCityRoadWithEscrow(wealthy, player.id, earth.id, chicago.id, [a, c], {
+      roadType: 'highway',
+      widthM: 18,
+      resolvedRadiusM: R,
+      curveMode: 'straight',
+      elevationMode: 'tunnel',
+    });
+    expect(tunnelRes.ok).toBe(true);
+    const tStroke = tunnelRes.state.bodies.find((bb) => bb.id === earth.id)!.voronoiCells.find((cc) => cc.id === chicago.id)!.surfaceRoads![0];
+    expect(tStroke.elevationMode).toBe('tunnel');
+    const tunnelCostMoney = startMoney - tunnelRes.state.factions.find((f) => f.isPlayer)!.resources.money;
+    expect(tunnelCostMoney).toBeGreaterThan(bridgeCostMoney);
+    const tunnelRefunded = bulldozeSimCityRoad(tunnelRes.state, player.id, earth.id, chicago.id, tStroke.id);
+    expect(tunnelRefunded.factions.find((f) => f.isPlayer)!.resources.money).toBeCloseTo(startMoney, 1);
+
+    // 3. Manual Terraform escrow + flatness boost + bulldoze 100% refund
+    const tDir = chicago.localDir ?? chicago.dir;
+    const tRad = 480 / R;
+    const tCost = computeTerraformCost(tRad, R);
+    const tRes = applySimCityTerraformWithEscrow(wealthy, player.id, earth.id, chicago.id, tDir, tRad, R);
+    expect(tRes.ok).toBe(true);
+    expect(tRes.state.factions.find((f) => f.isPlayer)!.resources.energy).toBeCloseTo(500 - (tCost.energy ?? 0), 1);
+    const tCell = tRes.state.bodies.find((bb) => bb.id === earth.id)!.voronoiCells.find((cc) => cc.id === chicago.id)!;
+    expect(tCell.terrainFlattens).toHaveLength(1);
+    const flatEval = scorePinSuitability(tDir, 'dome_core', tCell, earth);
+    expect(flatEval.suitable).toBe(true);
+    expect(flatEval.reason).toBe('Flattened pad');
+    const tErased = bulldozeSimCityAtDir(tRes.state, player.id, earth.id, chicago.id, tDir, tRad);
+    expect(tErased.factions.find((f) => f.isPlayer)!.resources.energy).toBeCloseTo(500, 1);
+
+    // 4. University physics specialization (+60% / -15%) & Hydroponic agriculture rule
+    const rInputs: Record<string, number> = {};
+    const rOutputs: Record<string, number> = {};
+    const rResearch: Record<string, number> = { physics: 2, materials: 2, engineering: 2 };
+    applySpecializationModifiers('university', 'default', 'physics', rInputs, rOutputs, rResearch);
+    expect(rResearch.physics).toBeCloseTo(3.2, 2);
+    expect(rResearch.materials).toBeCloseTo(1.7, 2);
+
+    const mars = wealthy.bodies.find((bb) => bb.name === 'Mars')!;
+    const marsIce = mars.voronoiCells.find((cc) => cc.isIce) ?? mars.voronoiCells[0];
+    const marsField = createFieldContext(mars, wealthy.seed);
+    const hydroEval = scorePinSuitability(
+      marsIce.localDir ?? marsIce.dir,
+      'agriculture_brush',
+      marsIce,
+      mars,
+      marsField,
+      { subVariant: 'hydroponic' }
+    );
+    if (marsIce.isIce) {
+      expect(hydroEval.suitable).toBe(true);
+      expect(hydroEval.reason).toContain('hydroponic');
+    }
+
+    // 5. Crater Dome upkeep discount
+    const craterEval = scorePinSuitability(tDir, 'dome_core', chicago, earth, undefined, { subVariant: 'crater_dome' });
+    const normalDomeEval = scorePinSuitability(tDir, 'dome_core', chicago, earth);
+    expect(craterEval.suitable).toBe(true);
+    expect(craterEval.deltaUpkeep).toBeLessThanOrEqual(normalDomeEval.deltaUpkeep);
+
+    // 6. Floating water buildings: buildings NOT districts, coastal/ocean allowed, inland blocked, landmark 12..16, economy + refund
+    const floatKinds = ['floating_farm', 'floating_residence', 'floating_factory', 'oil_rig', 'tidal_platform'] as const;
+    for (const fk of floatKinds) {
+      expect(fk in DISTRICTS).toBe(false);
+      expect(mapPinKindToDistrict(fk)).toBeNull();
+      expect(isFloatingWaterPinKind(fk)).toBe(true);
+      expect(isResidentialPinKind(fk)).toBe(fk === 'floating_residence');
+      const inlandEval = scorePinSuitability(inland.localDir ?? inland.dir, fk, inland, earth);
+      expect(inlandEval.suitable).toBe(false);
+      const coastEval = scorePinSuitability(coastal.localDir ?? coastal.dir, fk, coastal, earth);
+      expect(coastEval.suitable).toBe(true);
+    }
+
+    const oilRes = placeSimCityPinWithEscrow(
+      wealthy,
+      player.id,
+      earth.id,
+      coastal.id,
+      'oil_rig',
+      coastal.localDir ?? coastal.dir,
+      175 / R,
+      R
+    );
+    expect(oilRes.ok, oilRes.reason).toBe(true);
+    const habRes = placeSimCityPinWithEscrow(
+      oilRes.state,
+      player.id,
+      earth.id,
+      coastal.id,
+      'floating_residence',
+      coastal.localDir ?? coastal.dir,
+      215 / R,
+      R
+    );
+    expect(habRes.ok, habRes.reason).toBe(true);
+    const cAfterFloat = {
+      ...habRes.state.bodies.find((bb) => bb.id === earth.id)!.voronoiCells.find((cc) => cc.id === coastal.id)!,
+    };
+    cAfterFloat.surfacePins = cAfterFloat.surfacePins!.map((p) => ({ ...p, constructionDaysRemaining: 0 }));
+    const floatPts = surfacePinsToCityPoints(earth, [cAfterFloat], { resolvedRadiusM: R });
+    expect(floatPts.some((p) => p.landmarkType === 15 && p.isFloating)).toBe(true);
+    expect(floatPts.some((p) => p.landmarkType === 13 && p.isFloating)).toBe(true);
+
+    const baseCoastOv = computeTileOverview(coastal, earth, player, wealthy);
+    const floatCoastOv = computeTileOverview(cAfterFloat, earth, player, habRes.state);
+    expect((floatCoastOv.effectiveOutputs.gas ?? 0) - (baseCoastOv.effectiveOutputs.gas ?? 0)).toBeCloseTo(3.8, 1);
+    expect(floatCoastOv.population).toBeGreaterThan(baseCoastOv.population);
+
+    const oilPin = cAfterFloat.surfacePins!.find((p) => p.kind === 'oil_rig')!;
+    const afterOilBulldoze = bulldozeSimCityPin(habRes.state, player.id, earth.id, coastal.id, oilPin.id);
+    expect(afterOilBulldoze.factions.find((f) => f.isPlayer)!.resources.alloys).toBeCloseTo(
+      habRes.state.factions.find((f) => f.isPlayer)!.resources.alloys + (oilPin.paidCost?.alloys ?? 0),
+      1
+    );
+
+    // 7. Deleting pre-existing (pregenerated) buildings persists in deletedPregenIds without shifting IDs & clears/refunds district
+    const pregenBefore = buildPregeneratedCityPins(earth, chicago, wealthy.seed, R);
+    expect(pregenBefore.length).toBeGreaterThan(1);
+    const firstPregen = pregenBefore[0];
+    const secondPregen = pregenBefore[1];
+    const delRes = bulldozeSimCityPin(wealthy, player.id, earth.id, chicago.id, firstPregen.id);
+    const chicagoAfterDel = delRes.bodies.find((bb) => bb.id === earth.id)!.voronoiCells.find((cc) => cc.id === chicago.id)!;
+    expect(chicagoAfterDel.deletedPregenIds).toContain(firstPregen.id);
+    const pregenAfter = buildPregeneratedCityPins(earth, chicagoAfterDel, delRes.seed, R);
+    expect(pregenAfter.some((p) => p.id === firstPregen.id)).toBe(false);
+    const secondAfter = pregenAfter.find((p) => p.id === secondPregen.id);
+    expect(secondAfter).toBeDefined();
+    expect(secondAfter!.localDir).toEqual(secondPregen.localDir);
+
+    const pregenDistrictPin = pregenAfter.find((p) => p.districtType && chicagoAfterDel.district === p.districtType);
+    if (pregenDistrictPin && pregenDistrictPin.districtType) {
+      const alloysBefore = delRes.factions.find((f) => f.isPlayer)!.resources.alloys;
+      const distRefund = DISTRICTS[pregenDistrictPin.districtType].cost.alloys ?? 0;
+      const delDistState = bulldozeSimCityAtDir(
+        delRes,
+        player.id,
+        earth.id,
+        chicago.id,
+        pregenDistrictPin.localDir,
+        250 / R
+      );
+      const cAfterDist = delDistState.bodies.find((bb) => bb.id === earth.id)!.voronoiCells.find((cc) => cc.id === chicago.id)!;
+      expect(cAfterDist.district).toBeNull();
+      expect(cAfterDist.deletedPregenIds).toContain(pregenDistrictPin.id);
+      expect(delDistState.factions.find((f) => f.isPlayer)!.resources.alloys).toBeCloseTo(alloysBefore + distRefund, 1);
+    }
   });
 });

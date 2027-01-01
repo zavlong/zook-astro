@@ -46,6 +46,7 @@ import { ResourceCostStrip, ResourceFlowStrip, ResourceIcon } from './ResourceIc
 const ROAD_LABELS: Record<SurfaceRoadKind, string> = {
   highway: 'Highway',
   arterial: 'Arterial',
+  bridge: 'Bridge',
   corridor: 'Pressurized Tube',
 };
 
@@ -415,21 +416,37 @@ export function SimCitySidebar({
             const spec = SURFACE_PIN_CATALOG[p.kind];
             const rem = Math.ceil(p.constructionDaysRemaining ?? 0);
             return (
-              <button
+              <div
                 key={p.id}
-                type="button"
-                title="Focus camera on existing city structure"
-                onClick={() => onFocusDir(p.localDir, 1900)}
-                className="flex items-center justify-between gap-1.5 px-1.5 py-1 rounded-xs border border-line bg-fill-1 text-[9.5px] font-mono text-left cursor-pointer hover:bg-fill-2"
+                className="flex items-center justify-between gap-1 px-1.5 py-1 rounded-xs border border-line bg-fill-1 text-[9.5px] font-mono hover:bg-fill-2"
               >
-                <span className="flex items-center gap-1.5 text-ink truncate">
+                <button
+                  type="button"
+                  title="Focus camera on existing city structure"
+                  onClick={() => onFocusDir(p.localDir, 1900)}
+                  className="flex items-center gap-1.5 text-ink truncate min-w-0 text-left cursor-pointer flex-1"
+                >
                   <span className="size-2 rounded-full shrink-0" style={{ backgroundColor: spec.accentHex }} />
                   <span className="truncate">{p.label ?? spec.shortLabel}</span>
-                </span>
+                </button>
                 <span className={`text-[8px] uppercase shrink-0 ${rem > 0 ? 'text-warn' : 'text-ink-3'}`}>
                   {rem > 0 ? `${rem}d` : 'Base'}
                 </span>
-              </button>
+                {canEdit && (
+                  <button
+                    type="button"
+                    aria-label={`Demolish ${p.label ?? spec.shortLabel}`}
+                    title="Demolish existing building"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onBulldozePin(p.id);
+                    }}
+                    className="p-0.5 rounded-xs text-ink-3 hover:text-danger hover:bg-danger/15 cursor-pointer shrink-0"
+                  >
+                    <Trash2 className="size-2.5" />
+                  </button>
+                )}
+              </div>
             );
           })}
         </div>

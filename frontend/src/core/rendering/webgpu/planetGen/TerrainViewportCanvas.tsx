@@ -157,6 +157,12 @@ export interface TerrainViewportCanvasProps {
   citySites?: readonly CityPoint[];
   roadSegments?: readonly RoadSegment[];
   interCityRoadCount?: number;
+  /** Auto-leveling hub skirts & manual Terraform flatten pads (up to 32). */
+  flattenPads?: ReadonlyArray<{ dir: [number, number, number]; radiusRad: number }>;
+  /** Optional architectural theme style override (`1, 5, 6, 7, 8`). */
+  archStyleOverride?: number | null;
+  /** Optional density cap tech-level override (`0.25 = Low-Rise`, `0.65 = Mid-Rise`, `1.0 = High-Rise`). */
+  densityScaleOverride?: number | null;
   onCoordsChange?: (coords: { lat: number; lon: number }) => void;
   onGroundTelemetry?: (telemetry: SurfacePointTelemetry) => void;
   onHeadingChange?: (headingDeg: number) => void;
@@ -420,6 +426,9 @@ export const TerrainViewportCanvas = React.forwardRef<
       citySites,
       roadSegments,
       interCityRoadCount = 0,
+      flattenPads,
+      archStyleOverride = null,
+      densityScaleOverride = null,
       onCoordsChange,
       onGroundTelemetry,
       onHeadingChange,
@@ -585,6 +594,9 @@ export const TerrainViewportCanvas = React.forwardRef<
       initialOrbitDistM,
       customMapsVer,
       disableLeftDrag,
+      flattenPads,
+      archStyleOverride,
+      densityScaleOverride,
     });
     latestPropsRef.current = {
       planet,
@@ -618,6 +630,9 @@ export const TerrainViewportCanvas = React.forwardRef<
       initialOrbitDistM,
       customMapsVer,
       disableLeftDrag,
+      flattenPads,
+      archStyleOverride,
+      densityScaleOverride,
     };
 
     const gpuRef = useRef<{
@@ -925,7 +940,7 @@ export const TerrainViewportCanvas = React.forwardRef<
           usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
         });
         const bakeBuf = ctx.device.createBuffer({
-          size: 192,
+          size: 704,
           usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
         });
         const ringMetaBuf = ctx.device.createBuffer({
@@ -1054,7 +1069,7 @@ export const TerrainViewportCanvas = React.forwardRef<
           ],
         });
         const skyStaging = new ArrayBuffer(352);
-        const bakeStaging = new ArrayBuffer(192);
+        const bakeStaging = new ArrayBuffer(704);
         const ringMetaStaging = new ArrayBuffer(CLIPMAP_RING_META_BYTE_LENGTH);
         const terrainStaging = new ArrayBuffer(480);
 
@@ -1591,12 +1606,19 @@ export const TerrainViewportCanvas = React.forwardRef<
           p.colonyDesignation,
           p.colonyPhenotypeId
         );
-        const archStyleId = resolveArchStyleId(
-          p.colonyPhenotypeId,
-          Boolean(p.colonyIsHivemind),
-          p.colonyEmpireSeed ?? p.params.planetSeed
-        );
-        const techLevel = normalizeColonyTechLevel(p.colonyTechLevel, p.colonyDesignation);
+        const archStyleId =
+          p.archStyleOverride !== undefined && p.archStyleOverride !== null
+            ? p.archStyleOverride
+            : resolveArchStyleId(
+                p.colonyPhenotypeId,
+                Boolean(p.colonyIsHivemind),
+                p.colonyEmpireSeed ?? p.params.planetSeed
+              );
+        const baseTechLevel = normalizeColonyTechLevel(p.colonyTechLevel, p.colonyDesignation);
+        const techLevel =
+          p.densityScaleOverride !== undefined && p.densityScaleOverride !== null
+            ? p.densityScaleOverride
+            : baseTechLevel;
         tf[104] = camState.tileRelCam[0]; tf[105] = camState.tileRelCam[1]; tf[106] = camState.tileRelCam[2]; tf[107] = ruralSigned;
         const colonyCfg = p.colonyDesignation
           ? getColonyCityLightConfig(p.colonyDesignation, p.empireColor)
@@ -1684,6 +1706,16 @@ export const TerrainViewportCanvas = React.forwardRef<
         const customHeightmapTex = p.params.customHeightmapUrl
           ? getOrCreateGpuHeightmapTexture(g.ctx.device, p.params.customHeightmapUrl)
           : null;
+        let flattenSig = '';
+        if (p.flattenPads && p.flattenPads.length > 0) {
+          const nPad = Math.min(32, p.flattenPads.length);
+          let fsum = 0;
+          for (let i = 0; i < nPad; i++) {
+            const fp = p.flattenPads[i];
+            fsum += fp.dir[0] * 1.7 + fp.dir[1] * 2.3 + fp.dir[2] * 3.1 + fp.radiusRad * 97;
+          }
+          flattenSig = `${nPad}:${fsum.toFixed(4)}`;
+        }
         const bakeKey = [
           p.params.planetSeed,
           customHeightmapTex ? p.params.customHeightmapUrl || 'custom' : 'proc',
@@ -1708,6 +1740,7 @@ export const TerrainViewportCanvas = React.forwardRef<
           p.roadSegments?.length ?? 0,
           p.interCityRoadCount ?? 0,
           citySig,
+          flattenSig,
           s.frame.anchorDir[0].toFixed(7),
           s.frame.anchorDir[1].toFixed(7),
           s.frame.anchorDir[2].toFixed(7),
@@ -1795,7 +1828,17 @@ export const TerrainViewportCanvas = React.forwardRef<
           bu[44] = clim.baseLayer >>> 0;
           bu[45] = clim.active ? 1 : 0;
           bu[46] = customHeightmapTex ? 1 : 0;
-          bu[47] = 0;
+          const padCount = p.flattenPads ? Math.min(32, p.flattenPads.length) : 0;
+          bu[47] = padCount;
+          bf.fill(0, 48, 176);
+          for (let i = 0; i < padCount; i++) {
+            const fp = p.flattenPads![i];
+            const o = 48 + i * 4;
+            bf[o + 0] = fp.dir[0];
+            bf[o + 1] = fp.dir[1];
+            bf[o + 2] = fp.dir[2];
+            bf[o + 3] = fp.radiusRad;
+          }
           g.ctx.device.queue.writeBuffer(g.bakeBuf, 0, g.bakeStaging);
         }
 

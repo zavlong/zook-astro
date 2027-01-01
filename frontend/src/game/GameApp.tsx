@@ -48,6 +48,7 @@ import {
 } from './sim/colonization';
 import { autoPlaceSurfacePin } from './sim/surfacePins';
 import {
+  applySimCityTerraformWithEscrow,
   bulldozeSimCityAtDir,
   bulldozeSimCityPin,
   bulldozeSimCityRoad,
@@ -63,6 +64,11 @@ import type {
   GameOrderDraft,
   GameState,
   ShipDesign,
+  SurfacePinDensityCap,
+  SurfacePinSpecialization,
+  SurfacePinSubVariant,
+  SurfaceRoadCurveMode,
+  SurfaceRoadElevationMode,
   SurfaceRoadKind,
   SpaceCoord,
   StationDesign,
@@ -534,12 +540,41 @@ export function GameApp() {
       localDir: [number, number, number],
       radiusRad: number,
       resolvedRadiusM: number,
-      isDraft: boolean
+      isDraft: boolean,
+      extra?: {
+        subVariant?: SurfacePinSubVariant;
+        densityCap?: SurfacePinDensityCap;
+        archTheme?: number;
+        specialization?: SurfacePinSpecialization;
+      }
     ) => {
       setState((prev) => {
         const player = prev.factions.find((f) => f.isPlayer);
         if (!player) return prev;
-        const res = placeSimCityPinWithEscrow(prev, player.id, bodyId, cellId, kind, localDir, radiusRad, resolvedRadiusM, { isDraft });
+        const res = placeSimCityPinWithEscrow(prev, player.id, bodyId, cellId, kind, localDir, radiusRad, resolvedRadiusM, {
+          isDraft,
+          ...extra,
+        });
+        if (!res.ok) return prev;
+        pushSimCityUndo(prev);
+        return syncNextState(res.state, prev);
+      });
+    },
+    [syncNextState, pushSimCityUndo]
+  );
+
+  const handleSimCityTerraformAtDir = useCallback(
+    (
+      bodyId: string,
+      cellId: string,
+      localDir: [number, number, number],
+      radiusRad: number,
+      resolvedRadiusM: number
+    ) => {
+      setState((prev) => {
+        const player = prev.factions.find((f) => f.isPlayer);
+        if (!player) return prev;
+        const res = applySimCityTerraformWithEscrow(prev, player.id, bodyId, cellId, localDir, radiusRad, resolvedRadiusM);
         if (!res.ok) return prev;
         pushSimCityUndo(prev);
         return syncNextState(res.state, prev);
@@ -556,12 +591,21 @@ export function GameApp() {
       roadType: SurfaceRoadKind,
       widthM: number,
       resolvedRadiusM: number,
-      isDraft: boolean
+      isDraft: boolean,
+      curveMode?: SurfaceRoadCurveMode,
+      elevationMode?: SurfaceRoadElevationMode
     ) => {
       setState((prev) => {
         const player = prev.factions.find((f) => f.isPlayer);
         if (!player) return prev;
-        const res = placeSimCityRoadWithEscrow(prev, player.id, bodyId, cellId, points, { roadType, widthM, resolvedRadiusM, isDraft });
+        const res = placeSimCityRoadWithEscrow(prev, player.id, bodyId, cellId, points, {
+          roadType,
+          widthM,
+          resolvedRadiusM,
+          isDraft,
+          curveMode,
+          elevationMode,
+        });
         if (!res.ok) return prev;
         pushSimCityUndo(prev);
         return syncNextState(res.state, prev);
@@ -1126,6 +1170,7 @@ export function GameApp() {
             isPlaying={isPlaying}
             canUndo={simCityUndoCount > 0}
             onPlacePin={handleSimCityPlacePin}
+            onTerraformAtDir={handleSimCityTerraformAtDir}
             onAutoPlacePin={handleAutoPlacePin}
             onMoveDraftPin={handleSimCityMoveDraftPin}
             onAddRoad={handleSimCityAddRoad}

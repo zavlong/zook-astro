@@ -287,7 +287,7 @@ fn fs_water(in: WaterVSOut) -> @location(0) vec4<f32> {
     for (var ri: u32 = 1u; ri <= hdrInter; ri = ri + 1u) {
       let seg = settlement.roads[ri];
       let rt = roadSegmentType(seg);
-      if (rt != ROAD_TYPE_CAUSEWAY && rt != ROAD_TYPE_UNDERWATER_TUBE) { continue; }
+      if (rt != ROAD_TYPE_CAUSEWAY && rt != ROAD_TYPE_UNDERWATER_TUBE && rt != ROAD_TYPE_TUNNEL) { continue; }
       let effW = max(seg.aAndWidth.w, minVisW);
       let a = seg.aAndWidth.xyz;
       let b = seg.bAndType.xyz;
@@ -304,7 +304,7 @@ fn fs_water(in: WaterVSOut) -> @location(0) vec4<f32> {
         for (var lri: u32 = rOff; lri < rEnd; lri = lri + 1u) {
           let seg = settlement.roads[lri];
           let rt = roadSegmentType(seg);
-          if (rt != ROAD_TYPE_CAUSEWAY && rt != ROAD_TYPE_UNDERWATER_TUBE) { continue; }
+          if (rt != ROAD_TYPE_CAUSEWAY && rt != ROAD_TYPE_UNDERWATER_TUBE && rt != ROAD_TYPE_TUNNEL) { continue; }
           let effW = max(seg.aAndWidth.w, minVisW * 0.75);
           let a = seg.aAndWidth.xyz;
           let b = seg.bAndType.xyz;
@@ -316,14 +316,14 @@ fn fs_water(in: WaterVSOut) -> @location(0) vec4<f32> {
     }
     if (wRoadM > 0.04) {
       let nightW = 1.0 - smoothstep(-0.12, 0.22, L.y);
-      let isTube = wRoadT == ROAD_TYPE_UNDERWATER_TUBE;
-      var rc = select(vec3<f32>(0.32, 0.52, 0.58), vec3<f32>(0.18, 0.62, 0.76), isTube);
-      let rg = vec3<f32>(0.24, 0.90, 0.96) * select(0.55, 0.35, isTube) * nightW * u.colonyMeta.x;
+      let isTube = wRoadT == ROAD_TYPE_UNDERWATER_TUBE || wRoadT == ROAD_TYPE_TUNNEL;
+      var rc = select(vec3<f32>(0.32, 0.52, 0.58), vec3<f32>(0.18, 0.70, 0.86), isTube);
+      let rg = vec3<f32>(0.24, 0.90, 0.96) * select(0.55, 0.38, isTube) * nightW * u.colonyMeta.x;
       var rLit = rc * (skyReflectCol * 0.36 + starTint * max(0.0, L.y) * 1.15) + rg;
       rLit = rLit / (vec3<f32>(0.88) + rLit * 0.32);
       rLit = mix(rLit, atmoFogColor, fogBlend);
       rLit = mix(rLit, horizonFallback, edgeFade);
-      return vec4<f32>(rLit, select(clamp(wRoadM, 0.0, 1.0), clamp(wRoadM * 0.42, 0.0, 0.55), isTube));
+      return vec4<f32>(rLit, select(clamp(wRoadM, 0.0, 1.0), clamp(wRoadM * 0.44, 0.0, 0.48), isTube));
     }
   }
 

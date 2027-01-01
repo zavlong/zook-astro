@@ -28,7 +28,7 @@ const CITY_FLAG_UNDER_CONSTRUCTION: u32 = 256u;
 const CITY_FLAG_BLUEPRINT: u32 = 512u;
 const CITY_FLAG_PAINT_INDUSTRIAL: u32 = 1024u;
 const CITY_LANDMARK_SHIFT: u32 = 11u;
-const CITY_LANDMARK_MASK: u32 = 15u << 11u;
+const CITY_LANDMARK_MASK: u32 = 31u << 11u;
 
 // 64 bytes (4 × vec4<f32>) per discrete city seed in a read-only storage buffer.
 struct CityPoint {
@@ -46,6 +46,7 @@ const ROAD_TYPE_CAUSEWAY: u32 = 3u;
 const ROAD_TYPE_DOMED_CORRIDOR: u32 = 4u;
 const ROAD_TYPE_UNDERWATER_TUBE: u32 = 5u;
 const ROAD_TYPE_CANAL: u32 = 6u;
+const ROAD_TYPE_TUNNEL: u32 = 7u;
 
 // 32 bytes (2 × vec4<f32>) per road segment. Element 0 is the metadata header:
 //   roads[0].aAndWidth = (interCityCount, totalSegCount, resolvedRadiusM, 0)
@@ -65,7 +66,7 @@ fn cityPointFlags(cp: CityPoint) -> u32 {
 }
 
 fn cityPointLandmarkType(cp: CityPoint) -> u32 {
-  return (cityPointFlags(cp) >> CITY_LANDMARK_SHIFT) & 15u;
+  return (cityPointFlags(cp) >> CITY_LANDMARK_SHIFT) & 31u;
 }
 
 fn cityRoadOffset(cp: CityPoint) -> u32 {
@@ -105,6 +106,9 @@ fn distToRoadSegmentWithAlong(dNorm: vec3<f32>, a: vec3<f32>, b: vec3<f32>) -> v
 }
 
 fn roadSegmentMatchesSurface(rType: u32, isFlatLand: bool, isIce: bool, isOcean: bool) -> bool {
+  if (rType == ROAD_TYPE_TUNNEL) {
+    return true;
+  }
   if (rType == ROAD_TYPE_CAUSEWAY) {
     return !isIce;
   }

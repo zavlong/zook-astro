@@ -8,28 +8,55 @@
  *   - `Bulldoze` (`X`): 100% resource refund eraser.
  */
 
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import {
   Atom,
   Building2,
   Crosshair,
   Eraser,
+  Factory,
+  Flame,
+  Home,
   Lock,
+  Mountain,
   Paintbrush,
   Radiation,
   Route,
+  SlidersHorizontal,
   Sparkles,
+  Sprout,
+  Waves,
+  Zap,
 } from 'lucide-react';
 import { Button } from '../../components/ui/Button';
 import { cx } from '../../core/utils/cx';
 import { DISTRICTS } from '../sim/catalog';
-import { isAreaMeasuredPinKind, mapPinKindToDistrict, POWER_PLANT_BUILDING_SPECS } from '../sim/simCityEngine';
-import { SURFACE_PIN_LIST } from '../sim/surfacePins';
-import type { SurfacePinKind, SurfaceRoadKind } from '../sim/types';
-import { DistrictIcon } from './ResourceIcons';
+import {
+  applySpecializationModifiers,
+  computePinAreaKm2,
+  computeSurfacePinCost,
+  isAreaMeasuredPinKind,
+  mapPinKindToDistrict,
+  POWER_PLANT_BUILDING_SPECS,
+} from '../sim/simCityEngine';
+import { isFloatingWaterPinKind, SURFACE_PIN_LIST } from '../sim/surfacePins';
+import type {
+  GameResourceKey,
+  ResearchMap,
+  ResourceMap,
+  SurfacePinDensityCap,
+  SurfacePinKind,
+  SurfacePinSpecialization,
+  SurfacePinSubVariant,
+  SurfaceRoadCurveMode,
+  SurfaceRoadElevationMode,
+  SurfaceRoadKind,
+} from '../sim/types';
+import { DistrictIcon, ResourceCostStrip, ResourceFlowStrip } from './ResourceIcons';
+import { SimCityCustomizePopover } from './SimCityCustomizePopover';
 
-export type TerrainEditTool = SurfacePinKind | 'road_tool' | 'bulldoze_tool';
-export type SimCityPaletteTab = 'zones' | 'buildings';
+export type TerrainEditTool = SurfacePinKind | 'road_tool' | 'terraform_tool' | 'bulldoze_tool';
+export type SimCityPaletteTab = 'zones' | 'buildings' | 'marine';
 
 export const SIMCITY_ROAD_KINDS: ReadonlyArray<{
   id: SurfaceRoadKind;
@@ -37,9 +64,19 @@ export const SIMCITY_ROAD_KINDS: ReadonlyArray<{
   label: string;
   widthM: number;
 }> = [
+  { id: 'arterial', short: 'Road', label: 'Road', widthM: 11 },
   { id: 'highway', short: 'Hwy', label: 'Highway', widthM: 18 },
-  { id: 'arterial', short: 'Road', label: 'Arterial', widthM: 11 },
   { id: 'corridor', short: 'Tube', label: 'Pressurized Tube', widthM: 15 },
+];
+
+export const SIMCITY_ROAD_ELEVATIONS: ReadonlyArray<{
+  id: SurfaceRoadElevationMode;
+  label: string;
+  title: string;
+}> = [
+  { id: 'ground', label: 'Ground', title: 'Follow terrain surface' },
+  { id: 'bridge', label: 'Bridge', title: 'Elevated sloped bridge with piers & pylons' },
+  { id: 'tunnel', label: 'Tunnel', title: 'Underground tunnel with 3D entry & exit portals' },
 ];
 
 const ZONE_ORDER: readonly SurfacePinKind[] = [
@@ -55,7 +92,6 @@ const BUILDING_ORDER: readonly SurfacePinKind[] = [
   'dome_core',
   'downtown_seed',
   'spaceport',
-  'seaport',
   'fission_plant',
   'fusion_plant',
   'trade_exchange',
@@ -67,15 +103,35 @@ const BUILDING_ORDER: readonly SurfacePinKind[] = [
   'deep_mine',
 ];
 
+const MARINE_ORDER: readonly SurfacePinKind[] = [
+  'floating_residence',
+  'floating_farm',
+  'floating_factory',
+  'oil_rig',
+  'tidal_platform',
+  'seaport',
+];
+
 export interface SimCityToolPaletteProps {
   activeTab: SimCityPaletteTab;
   activeTool: TerrainEditTool;
   brushMult: number;
   activeAreaKm2: number;
   bulldozeRadiusM: number;
+  terraformRadiusM: number;
+  terraformCost: Partial<ResourceMap>;
+  playerResources: ResourceMap;
+  sitingSummary: string;
   isCoastalOrOcean: boolean;
   hasPlanetaryCapital: boolean;
   roadKind: SurfaceRoadKind;
+  roadCurveMode: SurfaceRoadCurveMode;
+  roadElevationMode: SurfaceRoadElevationMode;
+  subVariant: SurfacePinSubVariant;
+  densityCap: SurfacePinDensityCap;
+  archTheme: number | null;
+  specialization: SurfacePinSpecialization;
+  customizeOpen: boolean;
   draftRoadPointCount: number;
   isOwner: boolean;
   unlockedTechs: readonly string[];
@@ -84,6 +140,13 @@ export interface SimCityToolPaletteProps {
   onSelectTool: (tool: TerrainEditTool) => void;
   onSetBrushMult: (mult: number) => void;
   onSetRoadKind: (kind: SurfaceRoadKind) => void;
+  onSetRoadCurveMode: (mode: SurfaceRoadCurveMode) => void;
+  onSetRoadElevationMode: (mode: SurfaceRoadElevationMode) => void;
+  onSetSubVariant: (v: SurfacePinSubVariant) => void;
+  onSetDensityCap: (d: SurfacePinDensityCap) => void;
+  onSetArchTheme: (id: number | null) => void;
+  onSetSpecialization: (s: SurfacePinSpecialization) => void;
+  onSetCustomizeOpen: (open: boolean) => void;
   onFinishRoad: () => void;
   onPlaceHere: () => void;
   onAutoExpand: () => void;
@@ -95,9 +158,20 @@ export function SimCityToolPalette({
   brushMult,
   activeAreaKm2,
   bulldozeRadiusM,
+  terraformRadiusM,
+  terraformCost,
+  playerResources,
+  sitingSummary,
   isCoastalOrOcean,
   hasPlanetaryCapital,
   roadKind,
+  roadCurveMode,
+  roadElevationMode,
+  subVariant,
+  densityCap,
+  archTheme,
+  specialization,
+  customizeOpen,
   draftRoadPointCount,
   isOwner,
   unlockedTechs,
@@ -106,41 +180,161 @@ export function SimCityToolPalette({
   onSelectTool,
   onSetBrushMult,
   onSetRoadKind,
+  onSetRoadCurveMode,
+  onSetRoadElevationMode,
+  onSetSubVariant,
+  onSetDensityCap,
+  onSetArchTheme,
+  onSetSpecialization,
+  onSetCustomizeOpen,
   onFinishRoad,
   onPlaceHere,
   onAutoExpand,
 }: SimCityToolPaletteProps) {
+  const [hoveredSpecId, setHoveredSpecId] = useState<SurfacePinKind | null>(null);
   const isRoadTool = activeTool === 'road_tool';
   const isBulldozeTool = activeTool === 'bulldoze_tool';
-  const isZoneTool = !isRoadTool && !isBulldozeTool && isAreaMeasuredPinKind(activeTool);
+  const isTerraformTool = activeTool === 'terraform_tool';
+  const isZoneTool = !isRoadTool && !isBulldozeTool && !isTerraformTool && isAreaMeasuredPinKind(activeTool);
 
   const specById = useMemo(
     () => Object.fromEntries(SURFACE_PIN_LIST.map((s) => [s.id, s])),
     []
   );
 
-  const activeItems = (activeTab === 'zones' ? ZONE_ORDER : BUILDING_ORDER)
+  const activeItems = (
+    activeTab === 'zones' ? ZONE_ORDER : activeTab === 'marine' ? MARINE_ORDER : BUILDING_ORDER
+  )
     .map((id) => specById[id])
     .filter(Boolean);
+
+  const hoveredSpec = hoveredSpecId ? specById[hoveredSpecId] : null;
+  const hoverTooltip = useMemo(() => {
+    if (!hoveredSpec) return null;
+    const mapped = mapPinKindToDistrict(hoveredSpec.id);
+    const plantSpec = POWER_PLANT_BUILDING_SPECS[hoveredSpec.id];
+    const reqTech = plantSpec?.requiresTech ?? (mapped ? DISTRICTS[mapped].requiresTech : undefined);
+    const lockNote =
+      reqTech && !unlockedTechs.includes(reqTech)
+        ? `Requires ${reqTech}`
+        : (hoveredSpec.id === 'seaport' || isFloatingWaterPinKind(hoveredSpec.id)) && !isCoastalOrOcean
+          ? 'Requires coastal or ocean water'
+          : hoveredSpec.id === 'planetary_capital' && hasPlanetaryCapital
+            ? 'Limit: 1 per planet'
+            : null;
+    const estArea = isAreaMeasuredPinKind(hoveredSpec.id)
+      ? Math.max(0.25, computePinAreaKm2(hoveredSpec.defaultRadiusRad, 637_100))
+      : 1;
+    const cost = computeSurfacePinCost(hoveredSpec.id, isAreaMeasuredPinKind(hoveredSpec.id) ? activeAreaKm2 : estArea);
+    const inputs: Partial<ResourceMap> = {};
+    const outputs: Partial<ResourceMap> = {};
+    const research: Partial<ResearchMap> = {};
+    const src = plantSpec ?? (mapped ? DISTRICTS[mapped] : null);
+    if (src) {
+      for (const [k, v] of Object.entries(src.inputs)) if (typeof v === 'number' && v > 0) inputs[k as GameResourceKey] = v;
+      for (const [k, v] of Object.entries(src.outputs)) if (typeof v === 'number' && v > 0) outputs[k as GameResourceKey] = v;
+      for (const [k, v] of Object.entries(src.research)) if (typeof v === 'number' && v > 0) research[k as keyof ResearchMap] = v;
+    } else if (hoveredSpec.id === 'residential_brush') {
+      outputs.population = 0.4;
+      outputs.money = 1.4;
+    } else if (hoveredSpec.id === 'industrial_brush') {
+      inputs.metals = 2;
+      inputs.energy = 1.5;
+      outputs.alloys = 2.2;
+      outputs.polymers = 1.8;
+      outputs.money = 3;
+    } else if (hoveredSpec.id === 'downtown_seed') {
+      inputs.energy = 2;
+      inputs.food = 1.5;
+      outputs.population = 1.0;
+      outputs.money = 6.0;
+    } else if (hoveredSpec.id === 'dome_core') {
+      inputs.energy = 2;
+      inputs.oxygen = 1;
+      outputs.population = 0.8;
+      outputs.money = 3.2;
+    }
+    applySpecializationModifiers(
+      hoveredSpec.id,
+      activeTool === hoveredSpec.id ? subVariant : undefined,
+      activeTool === hoveredSpec.id ? specialization : undefined,
+      inputs,
+      outputs,
+      research
+    );
+    return { spec: hoveredSpec, lockNote, cost, inputs, outputs, research };
+  }, [hoveredSpec, unlockedTechs, isCoastalOrOcean, hasPlanetaryCapital, activeAreaKm2, activeTool, subVariant, specialization]);
 
   return (
     <div
       data-terrain-hud
       className="fixed bottom-3 left-1/2 -translate-x-1/2 z-[55] flex flex-col items-center gap-1.5 w-max max-w-[calc(100vw-24px)]"
     >
+      {/* Palette Hover Tooltip Card */}
+      {hoverTooltip && !customizeOpen && (
+        <div className="pointer-events-none fixed bottom-[88px] left-1/2 -translate-x-1/2 z-[61] w-[290px] zk-glass rounded-md border border-rim bg-[rgb(6_10_18/0.94)] backdrop-blur-md shadow-zk-2 px-2.5 py-2 flex flex-col gap-1 font-mono text-[9px]">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[10.5px] font-semibold text-ink">{hoverTooltip.spec.label}</span>
+            <span className="text-[7.5px] uppercase text-ink-3">
+              {hoverTooltip.spec.category === 'brush' ? 'Zone Brush' : '3D Hub'}
+            </span>
+          </div>
+          {hoverTooltip.lockNote && (
+            <div className="text-[8.5px] text-warn flex items-center gap-1">
+              <Lock className="size-2.5 shrink-0" />
+              {hoverTooltip.lockNote}
+            </div>
+          )}
+          <ResourceCostStrip cost={hoverTooltip.cost} resources={playerResources} iconSize={9.5} />
+          <ResourceFlowStrip
+            inputs={hoverTooltip.inputs}
+            outputs={hoverTooltip.outputs}
+            research={hoverTooltip.research}
+            iconSize={9.5}
+          />
+          <div className="text-[8px] text-ink-3 border-t border-line/70 pt-0.5">{sitingSummary}</div>
+        </div>
+      )}
+
+      {/* Customization Dropdown Popup */}
+      {customizeOpen && (
+        <SimCityCustomizePopover
+          activeTool={activeTool}
+          brushMult={brushMult}
+          subVariant={subVariant}
+          densityCap={densityCap}
+          archTheme={archTheme}
+          specialization={specialization}
+          roadKind={roadKind}
+          roadCurveMode={roadCurveMode}
+          roadElevationMode={roadElevationMode}
+          unlockedTechs={unlockedTechs}
+          onSelectTool={onSelectTool}
+          onSetBrushMult={onSetBrushMult}
+          onSetSubVariant={onSetSubVariant}
+          onSetDensityCap={onSetDensityCap}
+          onSetArchTheme={onSetArchTheme}
+          onSetSpecialization={onSetSpecialization}
+          onSetRoadKind={onSetRoadKind}
+          onSetRoadCurveMode={onSetRoadCurveMode}
+          onSetRoadElevationMode={onSetRoadElevationMode}
+          onClose={() => onSetCustomizeOpen(false)}
+        />
+      )}
+
       {/* Top compact mode tabs */}
       <div className="zk-glass inline-flex items-center gap-1 px-1.5 py-1 rounded-full border border-rim bg-[rgb(6_10_18/0.92)] backdrop-blur-md shadow-zk-2 font-mono text-[9.5px]">
         <button
           type="button"
           onClick={() => {
             onSelectTab('zones');
-            if (isRoadTool || isBulldozeTool || !isAreaMeasuredPinKind(activeTool)) {
+            if (isRoadTool || isBulldozeTool || isTerraformTool || !isAreaMeasuredPinKind(activeTool)) {
               onSelectTool('residential_brush');
             }
           }}
           className={cx(
             'inline-flex items-center gap-1 h-6 px-2.5 rounded-full border cursor-pointer transition-colors',
-            !isRoadTool && !isBulldozeTool && activeTab === 'zones'
+            !isRoadTool && !isBulldozeTool && !isTerraformTool && activeTab === 'zones'
               ? 'border-accent/70 bg-accent/20 text-accent'
               : 'border-transparent text-ink-2 hover:bg-fill-2 hover:text-ink'
           )}
@@ -152,19 +346,51 @@ export function SimCityToolPalette({
           type="button"
           onClick={() => {
             onSelectTab('buildings');
-            if (isRoadTool || isBulldozeTool || isAreaMeasuredPinKind(activeTool)) {
+            if (
+              isRoadTool ||
+              isBulldozeTool ||
+              isTerraformTool ||
+              isAreaMeasuredPinKind(activeTool) ||
+              isFloatingWaterPinKind(activeTool) ||
+              activeTool === 'seaport'
+            ) {
               onSelectTool('university');
             }
           }}
           className={cx(
             'inline-flex items-center gap-1 h-6 px-2.5 rounded-full border cursor-pointer transition-colors',
-            !isRoadTool && !isBulldozeTool && activeTab === 'buildings'
+            !isRoadTool && !isBulldozeTool && !isTerraformTool && activeTab === 'buildings'
               ? 'border-accent/70 bg-accent/20 text-accent'
               : 'border-transparent text-ink-2 hover:bg-fill-2 hover:text-ink'
           )}
         >
           <Building2 className="size-3" />
           Buildings
+        </button>
+        <button
+          type="button"
+          title="Floating marine buildings & deepwater seaports (coastal or ocean tiles)"
+          onClick={() => {
+            onSelectTab('marine');
+            if (!isCoastalOrOcean) return;
+            if (
+              isRoadTool ||
+              isBulldozeTool ||
+              isTerraformTool ||
+              (!isFloatingWaterPinKind(activeTool) && activeTool !== 'seaport')
+            ) {
+              onSelectTool('floating_residence');
+            }
+          }}
+          className={cx(
+            'inline-flex items-center gap-1 h-6 px-2.5 rounded-full border cursor-pointer transition-colors',
+            !isRoadTool && !isBulldozeTool && !isTerraformTool && activeTab === 'marine'
+              ? 'border-cyan-400/70 bg-cyan-400/20 text-cyan-300'
+              : 'border-transparent text-ink-2 hover:bg-fill-2 hover:text-ink'
+          )}
+        >
+          <Waves className="size-3 text-cyan-400" />
+          Marine
         </button>
         <div className="w-px h-4 bg-line mx-0.5" />
         <button
@@ -182,6 +408,20 @@ export function SimCityToolPalette({
         </button>
         <button
           type="button"
+          title="Manual Terraform / Flatten Brush — spends Energy & Money to level hills or craters"
+          onClick={() => onSelectTool('terraform_tool')}
+          className={cx(
+            'inline-flex items-center gap-1 h-6 px-2 rounded-full border cursor-pointer transition-colors',
+            isTerraformTool
+              ? 'border-orange-400/70 bg-orange-400/20 text-orange-300'
+              : 'border-transparent text-ink-2 hover:bg-fill-2 hover:text-ink'
+          )}
+        >
+          <Mountain className="size-3 text-orange-400" />
+          Terraform
+        </button>
+        <button
+          type="button"
           title="Bulldoze / Erase (X) — 100% resource refund"
           onClick={() => onSelectTool('bulldoze_tool')}
           className={cx(
@@ -194,34 +434,50 @@ export function SimCityToolPalette({
           <Eraser className="size-3" />
           Bulldoze
         </button>
+        <div className="w-px h-4 bg-line mx-0.5" />
+        <button
+          type="button"
+          title="Customize active tool (Sub-Variants, Architecture, Density & Specialization)"
+          onClick={() => onSetCustomizeOpen(!customizeOpen)}
+          className={cx(
+            'inline-flex items-center gap-1 h-6 px-2 rounded-full border cursor-pointer transition-colors',
+            customizeOpen
+              ? 'border-signal/70 bg-signal/20 text-signal'
+              : 'border-transparent text-ink-2 hover:bg-fill-2 hover:text-ink'
+          )}
+        >
+          <SlidersHorizontal className="size-3" />
+          Customize
+        </button>
       </div>
 
       {/* Bottom contextual item bar */}
       <div className="zk-glass flex items-center gap-0.5 px-1.5 py-1 rounded-lg border border-rim bg-[rgb(6_10_18/0.92)] backdrop-blur-md shadow-zk-2 max-w-full overflow-x-auto">
         {!isRoadTool &&
           !isBulldozeTool &&
+          !isTerraformTool &&
           activeItems.map((spec) => {
             const mapped = mapPinKindToDistrict(spec.id);
             const reqTech =
               POWER_PLANT_BUILDING_SPECS[spec.id]?.requiresTech ??
               (mapped ? DISTRICTS[mapped].requiresTech : undefined);
             const techLocked = Boolean(reqTech && !unlockedTechs.includes(reqTech));
-            const coastLocked = spec.id === 'seaport' && !isCoastalOrOcean;
+            const coastLocked =
+              (spec.id === 'seaport' || isFloatingWaterPinKind(spec.id)) && !isCoastalOrOcean;
             const capitalLocked = spec.id === 'planetary_capital' && hasPlanetaryCapital;
             const locked = techLocked || coastLocked || capitalLocked;
-            const lockReason = techLocked
-              ? `Locked: requires ${reqTech}`
-              : coastLocked
-                ? 'Requires coastal or ocean tile'
-                : 'Limit: 1 Planetary Capital per planet';
             const isActive = activeTool === spec.id;
             return (
               <button
                 key={spec.id}
                 type="button"
                 disabled={locked}
-                title={locked ? `${spec.label} (${lockReason})` : spec.label}
-                onClick={() => onSelectTool(spec.id)}
+                onMouseEnter={() => setHoveredSpecId(spec.id)}
+                onMouseLeave={() => setHoveredSpecId((prev) => (prev === spec.id ? null : prev))}
+                onClick={() => {
+                  if (isActive) onSetCustomizeOpen(!customizeOpen);
+                  else onSelectTool(spec.id);
+                }}
                 className={cx(
                   'inline-flex items-center gap-0.5 h-7 px-1 rounded-xs border font-mono text-[8.5px] transition-colors shrink-0',
                   locked
@@ -237,6 +493,16 @@ export function SimCityToolPalette({
                   <Radiation style={{ color: spec.accentHex }} className="size-2.5 shrink-0" />
                 ) : spec.id === 'fusion_plant' ? (
                   <Atom style={{ color: spec.accentHex }} className="size-2.5 shrink-0" />
+                ) : spec.id === 'floating_residence' ? (
+                  <Home style={{ color: spec.accentHex }} className="size-2.5 shrink-0" />
+                ) : spec.id === 'floating_farm' ? (
+                  <Sprout style={{ color: spec.accentHex }} className="size-2.5 shrink-0" />
+                ) : spec.id === 'floating_factory' ? (
+                  <Factory style={{ color: spec.accentHex }} className="size-2.5 shrink-0" />
+                ) : spec.id === 'oil_rig' ? (
+                  <Flame style={{ color: spec.accentHex }} className="size-2.5 shrink-0" />
+                ) : spec.id === 'tidal_platform' ? (
+                  <Zap style={{ color: spec.accentHex }} className="size-2.5 shrink-0" />
                 ) : mapped ? (
                   <span style={{ color: spec.accentHex }} className="inline-flex shrink-0">
                     <DistrictIcon district={mapped} size={10.5} />
@@ -252,7 +518,7 @@ export function SimCityToolPalette({
             );
           })}
 
-        {(isZoneTool || isBulldozeTool) && (
+        {(isZoneTool || isBulldozeTool || isTerraformTool) && (
           <>
             {isZoneTool && <div className="w-px h-5 bg-line mx-0.5" />}
             <label
@@ -271,10 +537,21 @@ export function SimCityToolPalette({
                 className="w-20 h-1 accent-sky-400 cursor-pointer"
               />
               <span className="zk-num text-signal w-11 text-right">
-                {isBulldozeTool ? `${bulldozeRadiusM}m` : `${activeAreaKm2.toFixed(1)}km²`}
+                {isBulldozeTool
+                  ? `${bulldozeRadiusM}m`
+                  : isTerraformTool
+                    ? `${terraformRadiusM}m`
+                    : `${activeAreaKm2.toFixed(1)}km²`}
               </span>
             </label>
           </>
+        )}
+
+        {isTerraformTool && (
+          <div className="inline-flex items-center gap-2 px-1.5 font-mono text-[9px] text-orange-300/95 whitespace-nowrap">
+            <span>Drag to level hills &amp; craters</span>
+            <ResourceCostStrip cost={terraformCost} resources={playerResources} iconSize={9.5} />
+          </div>
         )}
 
         {isRoadTool && (
@@ -285,7 +562,7 @@ export function SimCityToolPalette({
                 type="button"
                 onClick={() => onSetRoadKind(rk.id)}
                 className={cx(
-                  'h-7 px-2 rounded-xs border font-mono text-[10px] cursor-pointer shrink-0',
+                  'h-7 px-2 rounded-xs border font-mono text-[9.5px] cursor-pointer shrink-0',
                   roadKind === rk.id
                     ? 'border-amber-400/65 bg-amber-400/20 text-amber-300'
                     : 'border-line text-ink-3 hover:text-ink'
@@ -294,6 +571,52 @@ export function SimCityToolPalette({
                 {rk.label}
               </button>
             ))}
+            <div className="w-px h-5 bg-line mx-0.5" />
+            <div className="inline-flex items-center gap-0.5 shrink-0">
+              {SIMCITY_ROAD_ELEVATIONS.map((em) => (
+                <button
+                  key={em.id}
+                  type="button"
+                  title={em.title}
+                  onClick={() => onSetRoadElevationMode(em.id)}
+                  className={cx(
+                    'h-7 px-2 rounded-xs border font-mono text-[9.5px] cursor-pointer',
+                    roadElevationMode === em.id
+                      ? em.id === 'tunnel'
+                        ? 'border-cyan-400/70 bg-cyan-400/20 text-cyan-300'
+                        : em.id === 'bridge'
+                          ? 'border-orange-400/70 bg-orange-400/20 text-orange-300'
+                          : 'border-accent/65 bg-accent/20 text-accent'
+                      : 'border-line text-ink-3 hover:text-ink'
+                  )}
+                >
+                  {em.label}
+                </button>
+              ))}
+            </div>
+            <div className="w-px h-5 bg-line mx-0.5" />
+            <div className="inline-flex items-center gap-0.5 shrink-0">
+              {(['straight', 'curved'] as const).map((cm) => (
+                <button
+                  key={cm}
+                  type="button"
+                  title={
+                    cm === 'curved'
+                      ? 'Auto-curves smoothly through waypoints'
+                      : 'Straight segments between waypoints'
+                  }
+                  onClick={() => onSetRoadCurveMode(cm)}
+                  className={cx(
+                    'h-7 px-2 rounded-xs border font-mono text-[9.5px] capitalize cursor-pointer',
+                    roadCurveMode === cm
+                      ? 'border-signal/65 bg-signal/20 text-signal'
+                      : 'border-line text-ink-3 hover:text-ink'
+                  )}
+                >
+                  {cm}
+                </button>
+              ))}
+            </div>
             {draftRoadPointCount >= 2 && (
               <Button size="xs" variant="accent" onClick={onFinishRoad}>
                 Finish Road
@@ -304,11 +627,11 @@ export function SimCityToolPalette({
 
         {isBulldozeTool && (
           <span className="px-1.5 font-mono text-[9.5px] text-danger/90 whitespace-nowrap">
-            Drag to erase (100% refund) · Shift+Scroll=Size
+            Drag to erase zones, hubs, roads &amp; pads (100% refund)
           </span>
         )}
 
-        {isOwner && !isRoadTool && !isBulldozeTool && (
+        {isOwner && !isRoadTool && !isBulldozeTool && !isTerraformTool && (
           <>
             <div className="w-px h-5 bg-line mx-0.5" />
             <Button

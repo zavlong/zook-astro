@@ -12,7 +12,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Briefcase, Heart, Users, X } from 'lucide-react';
+import { Briefcase, Heart, Mountain, Users, X } from 'lucide-react';
 import { cx } from '../../core/utils/cx';
 import {
   buildPlanetParamsForBody,
@@ -29,11 +29,13 @@ import {
   computeBuildingTooltipStats,
   computePinAreaKm2,
   computeSurfacePinCost,
+  computeTerraformCost,
   isAreaMeasuredPinKind,
 } from '../sim/simCityEngine';
 import {
   buildPregeneratedCityPins,
   buildSurfacePinRoadNetwork,
+  isFloatingWaterPinKind,
   scorePinSuitability,
   snapRoadPointToHubRingOrPin,
   SURFACE_PIN_CATALOG,
@@ -42,7 +44,12 @@ import {
 import type {
   GameState,
   SurfacePin,
+  SurfacePinDensityCap,
   SurfacePinKind,
+  SurfacePinSpecialization,
+  SurfacePinSubVariant,
+  SurfaceRoadCurveMode,
+  SurfaceRoadElevationMode,
   SurfaceRoadKind,
   VoronoiCell,
   WorldBody,
@@ -74,7 +81,20 @@ export interface DirectTerrainEditViewProps {
     localDir: [number, number, number],
     radiusRad: number,
     resolvedRadiusM: number,
-    isDraft: boolean
+    isDraft: boolean,
+    extra?: {
+      subVariant?: SurfacePinSubVariant;
+      densityCap?: SurfacePinDensityCap;
+      archTheme?: number;
+      specialization?: SurfacePinSpecialization;
+    }
+  ) => void;
+  onTerraformAtDir: (
+    bodyId: string,
+    cellId: string,
+    localDir: [number, number, number],
+    radiusRad: number,
+    resolvedRadiusM: number
   ) => void;
   onAutoPlacePin: (bodyId: string, cellId: string, kind: SurfacePinKind) => void;
   onMoveDraftPin: (bodyId: string, cellId: string, pinId: string, newDir: [number, number, number]) => void;
@@ -85,7 +105,9 @@ export interface DirectTerrainEditViewProps {
     roadType: SurfaceRoadKind,
     widthM: number,
     resolvedRadiusM: number,
-    isDraft: boolean
+    isDraft: boolean,
+    curveMode?: SurfaceRoadCurveMode,
+    elevationMode?: SurfaceRoadElevationMode
   ) => void;
   onCommitBlueprints: (bodyId: string, cellId: string, resolvedRadiusM: number) => void;
   onClearBlueprints: (bodyId: string, cellId: string) => void;
@@ -123,6 +145,7 @@ export function DirectTerrainEditView({
   isPlaying,
   canUndo,
   onPlacePin,
+  onTerraformAtDir,
   onAutoPlacePin,
   onMoveDraftPin,
   onAddRoad,
@@ -157,6 +180,14 @@ export function DirectTerrainEditView({
   const [roadKind, setRoadKind] = useState<SurfaceRoadKind>(() =>
     body.pressureBar < 0.35 || cell.isIce ? 'corridor' : 'highway'
   );
+  const [roadCurveMode, setRoadCurveMode] = useState<SurfaceRoadCurveMode>('straight');
+  const [roadElevationMode, setRoadElevationMode] = useState<SurfaceRoadElevationMode>('ground');
+  const [subVariant, setSubVariant] = useState<SurfacePinSubVariant>('default');
+  const [densityCap, setDensityCap] = useState<SurfacePinDensityCap>('mid');
+  const [densityCapTouched, setDensityCapTouched] = useState(false);
+  const [archTheme, setArchTheme] = useState<number | null>(null);
+  const [specialization, setSpecialization] = useState<SurfacePinSpecialization>('balanced');
+  const [customizeOpen, setCustomizeOpen] = useState(false);
   const [draftRoadPoints, setDraftRoadPoints] = useState<[number, number, number][]>([]);
   const [cursorInfo, setCursorInfo] = useState<{
     x: number;
@@ -168,9 +199,11 @@ export function DirectTerrainEditView({
   const effectiveEditMode = isOwner && editMode;
   const isRoadTool = activeTool === 'road_tool';
   const isBulldozeTool = activeTool === 'bulldoze_tool';
+  const isTerraformTool = activeTool === 'terraform_tool';
   const isBiomePaintTool =
-    !isRoadTool && !isBulldozeTool && isAreaMeasuredPinKind(activeTool);
-  const selectedPinKind: SurfacePinKind = isRoadTool || isBulldozeTool ? 'dome_core' : activeTool;
+    !isRoadTool && !isBulldozeTool && !isTerraformTool && isAreaMeasuredPinKind(activeTool);
+  const selectedPinKind: SurfacePinKind =
+    isRoadTool || isBulldozeTool || isTerraformTool ? 'dome_core' : activeTool;
 
   const source = useMemo(() => {
     const zone = state.starSystem.zones[body.sourceZoneIdx] ?? state.starSystem.zones[0];
@@ -215,8 +248,30 @@ export function DirectTerrainEditView({
   const radiusRad = (activeSpec.defaultRadiusM * (isBiomePaintTool ? brushMult : 1.0)) / liveResolvedR;
   const activeAreaKm2 = computePinAreaKm2(radiusRad, liveResolvedR);
   const bulldozeRadiusM = Math.round(Math.max(250, 450 * brushMult));
+  const terraformRadiusM = Math.round(Math.max(250, 480 * brushMult));
+  const terraformRadiusRad = terraformRadiusM / liveResolvedR;
+  const terraformCost = computeTerraformCost(terraformRadiusRad, liveResolvedR);
+  const canAffordTerraform = canAfford(player.resources, terraformCost);
   const activeCost = computeSurfacePinCost(selectedPinKind, activeAreaKm2);
   const canAffordActive = canAfford(player.resources, activeCost);
+  const flattenPads = useMemo(() => {
+    const out: Array<{ dir: [number, number, number]; radiusRad: number }> = [];
+    for (const p of pins) {
+      if (p.isDraft || isAreaMeasuredPinKind(p.kind) || isFloatingWaterPinKind(p.kind)) continue;
+      out.push({ dir: p.localDir, radiusRad: Math.max(p.radiusRad, 220 / liveResolvedR) });
+    }
+    for (const f of cell.terrainFlattens ?? []) {
+      out.push({ dir: f.localDir, radiusRad: f.radiusRad });
+    }
+    return out.slice(0, 32);
+  }, [pins, cell.terrainFlattens, liveResolvedR]);
+  const densityScaleOverride = densityCapTouched
+    ? densityCap === 'low'
+      ? 0.25
+      : densityCap === 'high'
+        ? 1.0
+        : 0.65
+    : null;
   const isCoastalOrOcean = Boolean(cell.isCoastal || cell.isOcean);
   const hasPlanetaryCapital = useMemo(
     () =>
@@ -233,7 +288,7 @@ export function DirectTerrainEditView({
   // Capture-phase wheel listener so Shift+Scroll adjusts brush size BEFORE TerrainViewportCanvas zooms
   useEffect(() => {
     const el = rootRef.current;
-    if (!el || !effectiveEditMode || (!isBiomePaintTool && !isBulldozeTool)) return;
+    if (!el || !effectiveEditMode || (!isBiomePaintTool && !isBulldozeTool && !isTerraformTool)) return;
     const onWheelCapture = (e: WheelEvent) => {
       if (!e.shiftKey) return;
       e.preventDefault();
@@ -249,7 +304,7 @@ export function DirectTerrainEditView({
     };
     el.addEventListener('wheel', onWheelCapture, { capture: true, passive: false });
     return () => el.removeEventListener('wheel', onWheelCapture, { capture: true });
-  }, [effectiveEditMode, isBiomePaintTool, isBulldozeTool]);
+  }, [effectiveEditMode, isBiomePaintTool, isBulldozeTool, isTerraformTool]);
 
   const rawSites = useMemo(
     () =>
@@ -294,11 +349,13 @@ export function DirectTerrainEditView({
             points: [...draftRoadPoints, snappedCursor.dir],
             roadType: roadKind,
             widthM: activeRoadSpec.widthM,
+            curveMode: roadCurveMode,
+            elevationMode: roadElevationMode,
           }
         : null;
     if (!previewRoad) return baseRoadNet;
     return buildSurfacePinRoadNetwork(body, cell, rawSites, resolvedR, planetParams.planetSeed, previewRoad);
-  }, [baseRoadNet, body, cell, rawSites, resolvedR, planetParams.planetSeed, isRoadTool, draftRoadPoints, snappedCursor, roadKind, activeRoadSpec.widthM]);
+  }, [baseRoadNet, body, cell, rawSites, resolvedR, planetParams.planetSeed, isRoadTool, draftRoadPoints, snappedCursor, roadKind, activeRoadSpec.widthM, roadCurveMode, roadElevationMode]);
 
   const cityOverview = useMemo(
     () => computeTileOverview(cell, body, owner, state),
@@ -327,7 +384,7 @@ export function DirectTerrainEditView({
       }
       if (best) return best;
       // 2. Otherwise inspect area-measured painted zones (Residential / Industrial / Agri / Solar / Mine)
-      if (!effectiveEditMode || (!isBiomePaintTool && !isBulldozeTool)) {
+      if (!effectiveEditMode || (!isBiomePaintTool && !isBulldozeTool && !isTerraformTool)) {
         for (const p of allInspectablePins) {
           if (!isAreaMeasuredPinKind(p.kind)) continue;
           const d = angularDistRad(dir, p.localDir);
@@ -339,7 +396,7 @@ export function DirectTerrainEditView({
       }
       return best;
     },
-    [allBuildings, allInspectablePins, liveResolvedR, effectiveEditMode, isBiomePaintTool, isBulldozeTool]
+    [allBuildings, allInspectablePins, liveResolvedR, effectiveEditMode, isBiomePaintTool, isBulldozeTool, isTerraformTool]
   );
 
   const hoveredBuilding = useMemo(() => {
@@ -362,9 +419,9 @@ export function DirectTerrainEditView({
   }, [activeTooltipPin, cell, body, owner, state, cityOverview.population, cityOverview.gdpBillions]);
 
   const hoveredEval = useMemo(() => {
-    if (!cursorInfo || !effectiveEditMode || isRoadTool || isBulldozeTool) return null;
-    return scorePinSuitability(cursorInfo.dir, selectedPinKind, cell, body, fieldCtx);
-  }, [cursorInfo, effectiveEditMode, isRoadTool, isBulldozeTool, selectedPinKind, cell, body, fieldCtx]);
+    if (!cursorInfo || !effectiveEditMode || isRoadTool || isBulldozeTool || isTerraformTool) return null;
+    return scorePinSuitability(cursorInfo.dir, selectedPinKind, cell, body, fieldCtx, { subVariant });
+  }, [cursorInfo, effectiveEditMode, isRoadTool, isBulldozeTool, isTerraformTool, selectedPinKind, cell, body, fieldCtx, subVariant]);
 
   const pickTerrainDir = (clientX: number, clientY: number): [number, number, number] => {
     const picked = terrainCanvasRef.current?.pickScreenToDir(clientX, clientY);
@@ -375,8 +432,13 @@ export function DirectTerrainEditView({
   };
 
   const commitPinAtDir = (dir: [number, number, number], isDraft: boolean) => {
-    if (!isOwner || isRoadTool || isBulldozeTool) return;
-    onPlacePin(body.id, cell.id, selectedPinKind, dir, radiusRad, liveResolvedR, isDraft);
+    if (!isOwner || isRoadTool || isBulldozeTool || isTerraformTool) return;
+    onPlacePin(body.id, cell.id, selectedPinKind, dir, radiusRad, liveResolvedR, isDraft, {
+      subVariant,
+      densityCap,
+      archTheme: archTheme ?? undefined,
+      specialization,
+    });
   };
 
   const commitRoadPoints = useCallback(
@@ -385,19 +447,25 @@ export function DirectTerrainEditView({
         setDraftRoadPoints([]);
         return;
       }
-      onAddRoad(body.id, cell.id, pts, roadKind, activeRoadSpec.widthM, liveResolvedR, isDraft);
+      onAddRoad(body.id, cell.id, pts, roadKind, activeRoadSpec.widthM, liveResolvedR, isDraft, roadCurveMode, roadElevationMode);
       setDraftRoadPoints([]);
     },
-    [isOwner, onAddRoad, body.id, cell.id, roadKind, activeRoadSpec.widthM, liveResolvedR]
+    [isOwner, onAddRoad, body.id, cell.id, roadKind, activeRoadSpec.widthM, liveResolvedR, roadCurveMode, roadElevationMode]
   );
 
-  // Hotkeys: `Esc` -> cancel road draft -> dismiss building tooltip -> Build -> View Mode; `B` -> Build Mode; `X` -> Bulldoze; `Ctrl+Z` -> Undo
+  // Hotkeys: `Esc` -> close popover -> cancel road draft -> dismiss building tooltip -> Build -> View Mode; `B` -> Build Mode; `X` -> Bulldoze; `Ctrl+Z` -> Undo
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement | null;
       if (t && ['INPUT', 'TEXTAREA', 'SELECT'].includes(t.tagName)) return;
 
       if (e.key === 'Escape' && !e.repeat) {
+        if (customizeOpen) {
+          e.preventDefault();
+          e.stopPropagation();
+          setCustomizeOpen(false);
+          return;
+        }
         if (draftRoadPoints.length > 0) {
           e.preventDefault();
           e.stopPropagation();
@@ -435,6 +503,7 @@ export function DirectTerrainEditView({
       }
       if (!e.ctrlKey && !e.metaKey && (e.key === 'x' || e.key === 'X')) {
         setActiveTool('bulldoze_tool');
+        setCustomizeOpen(false);
         setDraftRoadPoints([]);
         return;
       }
@@ -446,7 +515,7 @@ export function DirectTerrainEditView({
     };
     window.addEventListener('keydown', onKeyDown, { capture: true });
     return () => window.removeEventListener('keydown', onKeyDown, { capture: true });
-  }, [isOwner, effectiveEditMode, draftRoadPoints, inspectedPinId, commitRoadPoints, onUndo]);
+  }, [isOwner, effectiveEditMode, customizeOpen, draftRoadPoints, inspectedPinId, commitRoadPoints, onUndo]);
 
   const stopDragAction = () => {
     isPaintingRef.current = false;
@@ -474,7 +543,7 @@ export function DirectTerrainEditView({
           const dir = pickTerrainDir(e.clientX, e.clientY);
 
           // Check if grabbing an existing draft hub blueprint to drag-relocate
-          if (!isBiomePaintTool && !isBulldozeTool && !e.shiftKey) {
+          if (!isBiomePaintTool && !isBulldozeTool && !isTerraformTool && !e.shiftKey) {
             const grabMaxRad = 360 / liveResolvedR;
             const draftHit = pins.find(
               (p) => p.isDraft && !isAreaMeasuredPinKind(p.kind) && angularDistRad(dir, p.localDir) <= grabMaxRad
@@ -483,6 +552,13 @@ export function DirectTerrainEditView({
               draggingDraftPinIdRef.current = draftHit.id;
               return;
             }
+          }
+
+          if (isTerraformTool) {
+            isPaintingRef.current = true;
+            lastPaintDirRef.current = dir;
+            onTerraformAtDir(body.id, cell.id, dir, terraformRadiusRad, liveResolvedR);
+            return;
           }
 
           if (isBulldozeTool) {
@@ -511,10 +587,13 @@ export function DirectTerrainEditView({
           }
 
           if (isPaintingRef.current && isOwner) {
-            const minStepRad = Math.max(radiusRad * 0.65, 220 / liveResolvedR);
+            const stepBase = isTerraformTool ? terraformRadiusRad : radiusRad;
+            const minStepRad = Math.max(stepBase * 0.65, 220 / liveResolvedR);
             if (!lastPaintDirRef.current || angularDistRad(dir, lastPaintDirRef.current) >= minStepRad) {
               lastPaintDirRef.current = dir;
-              if (isBulldozeTool) {
+              if (isTerraformTool) {
+                onTerraformAtDir(body.id, cell.id, dir, terraformRadiusRad, liveResolvedR);
+              } else if (isBulldozeTool) {
                 onBulldozeAtDir(body.id, cell.id, dir, bulldozeRadiusM / liveResolvedR);
               } else if (isBiomePaintTool) {
                 commitPinAtDir(dir, e.shiftKey);
@@ -554,13 +633,13 @@ export function DirectTerrainEditView({
             return;
           }
           // Clicking a building inspects its economics, employment & population in BOTH View and Build modes
-          if (!effectiveEditMode || (!isBiomePaintTool && !isBulldozeTool)) {
+          if (!effectiveEditMode || (!isBiomePaintTool && !isBulldozeTool && !isTerraformTool)) {
             const hit = findNearestBuildingAtDir(rawDir);
             setInspectedPinId(hit ? hit.id : null);
           }
         }}
         onDoubleClick={(e) => {
-          if (!effectiveEditMode || isBiomePaintTool || isBulldozeTool) return;
+          if (!effectiveEditMode || isBiomePaintTool || isBulldozeTool || isTerraformTool) return;
           const target = e.target as HTMLElement;
           if (target.closest('[data-terrain-hud]')) return;
           e.preventDefault();
@@ -602,7 +681,10 @@ export function DirectTerrainEditView({
           citySites={roadNet.citySites}
           roadSegments={roadNet.roadSegments}
           interCityRoadCount={roadNet.interCityRoadCount}
-          disableLeftDrag={effectiveEditMode && (isBiomePaintTool || isBulldozeTool)}
+          flattenPads={flattenPads}
+          archStyleOverride={archTheme}
+          densityScaleOverride={densityScaleOverride}
+          disableLeftDrag={effectiveEditMode && (isBiomePaintTool || isBulldozeTool || isTerraformTool)}
           active
           className="w-full h-full block"
         />
@@ -611,7 +693,28 @@ export function DirectTerrainEditView({
       {/* Live Cursor Reticle & Cost/Suitability Tooltip */}
       {effectiveEditMode && cursorInfo && (
         <div className="pointer-events-none fixed z-[60]" style={{ left: cursorInfo.x, top: cursorInfo.y }}>
-          {isBulldozeTool ? (
+          {isTerraformTool ? (
+            <>
+              <div
+                className={cx(
+                  '-translate-x-1/2 -translate-y-1/2 rounded-full border-2',
+                  canAffordTerraform ? 'border-amber-400 bg-amber-500/20' : 'border-danger bg-danger/25'
+                )}
+                style={{
+                  width: Math.max(20, Math.min(128, Math.round(52 * brushMult))),
+                  height: Math.max(20, Math.min(128, Math.round(52 * brushMult))),
+                }}
+              />
+              <div className="ml-6 -mt-8 px-2 py-1 rounded-sm border border-amber-400/50 bg-[rgb(6_10_18/0.94)] font-mono text-[9.5px] whitespace-nowrap shadow-zk-2 flex flex-col gap-0.5">
+                <div className="inline-flex items-center gap-1 text-amber-300 font-semibold">
+                  <Mountain className="size-2.5" />
+                  Terraform · Flatten Terrain ({terraformRadiusM} m)
+                </div>
+                <ResourceCostStrip cost={terraformCost} resources={player.resources} iconSize={9.5} />
+                <div className="text-[8px] text-ink-3">Click or drag to grade flat pad · Shift+Scroll=Size</div>
+              </div>
+            </>
+          ) : isBulldozeTool ? (
             <div
               className="-translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-danger bg-danger/20"
               style={{
@@ -630,7 +733,9 @@ export function DirectTerrainEditView({
               />
               <div className="ml-6 -mt-8 px-2 py-1 rounded-sm border border-rim bg-[rgb(6_10_18/0.92)] font-mono text-[9.5px] whitespace-nowrap shadow-zk-2">
                 <div className="text-amber-300 font-semibold">
-                  Road ({activeRoadSpec.label})
+                  {activeRoadSpec.label} ·{' '}
+                  {roadElevationMode === 'bridge' ? 'Bridge' : roadElevationMode === 'tunnel' ? 'Tunnel' : 'Ground'} ·{' '}
+                  {roadCurveMode === 'curved' ? 'Curved' : 'Straight'}
                   {snappedCursor.snappedLabel && <span className="text-accent ml-1.5">· Snap: {snappedCursor.snappedLabel}</span>}
                 </div>
                 <div className="text-[8.5px] text-ink-3 mt-0.5">
@@ -791,7 +896,9 @@ export function DirectTerrainEditView({
               }}
               className="h-6 rounded-xs border border-danger/45 bg-danger/15 hover:bg-danger/25 text-danger text-[9px] uppercase cursor-pointer"
             >
-              Bulldoze (100% Refund)
+              {inspectedBuilding.id.startsWith('pregen-') && !inspectedBuilding.districtType
+                ? 'Demolish Building'
+                : 'Bulldoze (100% Refund)'}
             </button>
           )}
         </div>
@@ -818,6 +925,7 @@ export function DirectTerrainEditView({
           if (!next) {
             stopDragAction();
             setCursorInfo(null);
+            setCustomizeOpen(false);
             setDraftRoadPoints([]);
           }
           setEditMode(next);
@@ -852,21 +960,46 @@ export function DirectTerrainEditView({
           brushMult={brushMult}
           activeAreaKm2={activeAreaKm2}
           bulldozeRadiusM={bulldozeRadiusM}
+          terraformRadiusM={terraformRadiusM}
+          terraformCost={terraformCost}
+          playerResources={player.resources}
+          sitingSummary={`Output ×${cityOverview.outputMultiplier.toFixed(2)} · Flat ${cityOverview.buildableLandPct}% · ${cityOverview.settlementStyle}`}
           isCoastalOrOcean={isCoastalOrOcean}
           hasPlanetaryCapital={hasPlanetaryCapital}
           roadKind={roadKind}
+          roadCurveMode={roadCurveMode}
+          roadElevationMode={roadElevationMode}
+          subVariant={subVariant}
+          densityCap={densityCap}
+          archTheme={archTheme}
+          specialization={specialization}
+          customizeOpen={customizeOpen}
           draftRoadPointCount={draftRoadPoints.length}
           isOwner={isOwner}
           unlockedTechs={player.unlockedTechs}
           activeToolLabel={activeSpec.label}
           onSelectTab={setPaletteTab}
           onSelectTool={(tool) => {
+            if (tool !== activeTool) {
+              setSubVariant('default');
+              setSpecialization('balanced');
+            }
             setActiveTool(tool);
             if (tool !== 'road_tool') setDraftRoadPoints([]);
             setEditMode(true);
           }}
           onSetBrushMult={setBrushMult}
           onSetRoadKind={setRoadKind}
+          onSetRoadCurveMode={setRoadCurveMode}
+          onSetRoadElevationMode={setRoadElevationMode}
+          onSetSubVariant={setSubVariant}
+          onSetDensityCap={(d) => {
+            setDensityCap(d);
+            setDensityCapTouched(true);
+          }}
+          onSetArchTheme={setArchTheme}
+          onSetSpecialization={setSpecialization}
+          onSetCustomizeOpen={setCustomizeOpen}
           onFinishRoad={() => commitRoadPoints(draftRoadPoints, false)}
           onPlaceHere={() => {
             const centerDir =

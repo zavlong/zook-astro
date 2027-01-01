@@ -12,8 +12,10 @@ import type { CityLandmarkType, CityPoint } from '../../core/rendering/webgpu/pl
 import {
   MAX_ROAD_SEGMENTS,
   ROAD_TYPE_ARTERIAL,
+  ROAD_TYPE_CAUSEWAY,
   ROAD_TYPE_DOMED_CORRIDOR,
   ROAD_TYPE_HIGHWAY,
+  ROAD_TYPE_TUNNEL,
   type RoadSegment,
 } from '../../core/rendering/webgpu/planetGen/planetCityRoads';
 import { compressSurfaceRadiusM } from '../../core/rendering/webgpu/planetGen/terrainFloatingOrigin';
@@ -31,6 +33,9 @@ import type {
   GameState,
   SurfacePin,
   SurfacePinKind,
+  SurfacePinSubVariant,
+  SurfaceRoadCurveMode,
+  SurfaceRoadElevationMode,
   SurfaceRoadKind,
   SurfaceRoadStroke,
   VoronoiCell,
@@ -279,9 +284,81 @@ export const SURFACE_PIN_CATALOG: Record<SurfacePinKind, SurfacePinSpec> = {
     baseUpkeep: 3.2,
     accentHex: '#38bdf8',
   },
+  floating_farm: {
+    id: 'floating_farm',
+    label: 'Floating Aqua-Farm',
+    shortLabel: 'Float Farm',
+    category: 'hub',
+    defaultRadiusRad: 0.020,
+    defaultRadiusM: 205,
+    baseMW: -6,
+    basePopCap: 0,
+    baseUpkeep: 1.8,
+    accentHex: '#34d399',
+  },
+  floating_residence: {
+    id: 'floating_residence',
+    label: 'Floating Habitat',
+    shortLabel: 'Float Hab',
+    category: 'hub',
+    defaultRadiusRad: 0.021,
+    defaultRadiusM: 215,
+    baseMW: -10,
+    basePopCap: 180_000,
+    baseUpkeep: 2.8,
+    accentHex: '#38bdf8',
+  },
+  floating_factory: {
+    id: 'floating_factory',
+    label: 'Floating Factory',
+    shortLabel: 'Float Fab',
+    category: 'hub',
+    defaultRadiusRad: 0.022,
+    defaultRadiusM: 220,
+    baseMW: -16,
+    basePopCap: 0,
+    baseUpkeep: 3.4,
+    accentHex: '#f59e0b',
+  },
+  oil_rig: {
+    id: 'oil_rig',
+    label: 'Offshore Oil Rig',
+    shortLabel: 'Oil Rig',
+    category: 'hub',
+    defaultRadiusRad: 0.018,
+    defaultRadiusM: 175,
+    baseMW: -10,
+    basePopCap: 0,
+    baseUpkeep: 2.6,
+    accentHex: '#fb923c',
+  },
+  tidal_platform: {
+    id: 'tidal_platform',
+    label: 'Tidal Power Platform',
+    shortLabel: 'Tidal Gen',
+    category: 'hub',
+    defaultRadiusRad: 0.019,
+    defaultRadiusM: 190,
+    baseMW: 95,
+    basePopCap: 0,
+    baseUpkeep: 1.6,
+    accentHex: '#22d3ee',
+  },
 };
 
 export const SURFACE_PIN_LIST: readonly SurfacePinSpec[] = Object.values(SURFACE_PIN_CATALOG);
+
+const FLOATING_WATER_PIN_KINDS: ReadonlySet<SurfacePinKind> = new Set([
+  'floating_farm',
+  'floating_residence',
+  'floating_factory',
+  'oil_rig',
+  'tidal_platform',
+]);
+
+export function isFloatingWaterPinKind(kind: SurfacePinKind): boolean {
+  return FLOATING_WATER_PIN_KINDS.has(kind);
+}
 
 export interface PinSuitabilityResult {
   score: number;
@@ -301,18 +378,49 @@ export function scorePinSuitability(
   kind: SurfacePinKind,
   cell: VoronoiCell,
   body: WorldBody,
-  fieldCtx?: FieldContext
+  fieldCtx?: FieldContext,
+  opts?: { subVariant?: SurfacePinSubVariant }
 ): PinSuitabilityResult {
   const ctx = fieldCtx ?? createFieldContext(body, 2000);
   const s = sampleContinuousPlanetField(dirInput, ctx);
   const spec = SURFACE_PIN_CATALOG[kind];
   const hab = Math.max(0.05, cell.habitability ?? 0.25);
+  const nDir = normalizeDir3(dirInput);
+  const subVariant = opts?.subVariant ?? 'default';
+
+  // Manual Terraform / Flatten pads immediately make leveled hills & craters buildable
+  const isFlattened = Boolean(
+    cell.terrainFlattens?.some(
+      (pad) => Math.acos(Math.max(-1, Math.min(1, dot3(nDir, pad.localDir)))) <= pad.radiusRad * 1.1
+    )
+  );
+  const effectiveFlatness = isFlattened ? Math.max(s.flatness, 0.88) : s.flatness;
+  const effectiveSlope = isFlattened ? Math.min(s.slope, 0.08) : s.slope;
 
   let suitable = true;
   let score = 0.5;
-  let reason = 'Suitable terrain';
+  let reason = isFlattened ? 'Flattened pad' : 'Suitable terrain';
+  let upkeepMult = 1.0;
 
-  if (kind === 'seaport' && !cell.isCoastal && !cell.isOcean) {
+  if (isFloatingWaterPinKind(kind)) {
+    if (s.isIce) {
+      suitable = false;
+      score = 0;
+      reason = 'Blocked: frozen ice (requires liquid water)';
+    } else if (cell.isOcean || s.isWater) {
+      suitable = true;
+      score = 0.9;
+      reason = 'Open liquid water';
+    } else if (cell.isCoastal && ctx.hasOcean) {
+      suitable = true;
+      score = 0.78;
+      reason = 'Coastal marine waters';
+    } else {
+      suitable = false;
+      score = 0;
+      reason = 'Requires coastal or ocean water';
+    }
+  } else if (kind === 'seaport' && !cell.isCoastal && !cell.isOcean) {
     suitable = false;
     score = 0;
     reason = 'Requires coastal or ocean tile';
@@ -330,9 +438,19 @@ export function scorePinSuitability(
     suitable = false;
     score = 0;
     reason = 'Blocked: open water';
+  } else if (kind === 'dome_core' && subVariant === 'crater_dome') {
+    if (effectiveFlatness < 0.04) {
+      suitable = false;
+      score = 0.1;
+      reason = 'Vertical cliff — flatten first';
+    } else {
+      score = Math.min(1, 0.55 + effectiveSlope * 0.45);
+      reason = 'Crater Dome spans rim & basin';
+      upkeepMult = 0.85;
+    }
   } else if (kind === 'mining_rig' || kind === 'deep_mine') {
-    score = Math.min(1, 0.35 + s.slope * 0.7 + (cell.potentials?.ore ?? 0.4) * 0.4);
-    reason = s.slope > 0.14 ? 'High-grade ridge ore' : 'Standard regolith deposit';
+    score = Math.min(1, 0.35 + effectiveSlope * 0.7 + (cell.potentials?.ore ?? 0.4) * 0.4);
+    reason = effectiveSlope > 0.14 ? 'High-grade ridge ore' : 'Standard regolith deposit';
   } else if (
     kind === 'dome_core' ||
     kind === 'spaceport' ||
@@ -348,54 +466,63 @@ export function scorePinSuitability(
     kind === 'fission_plant' ||
     kind === 'fusion_plant'
   ) {
-    if (s.flatness < 0.22) {
+    if (effectiveFlatness < 0.22) {
       suitable = false;
-      score = s.flatness * 0.5;
-      reason = `Too steep (flat ${Math.round(s.flatness * 100)}%)`;
+      score = effectiveFlatness * 0.5;
+      reason = `Too steep (flat ${Math.round(effectiveFlatness * 100)}%) — flatten or use Crater Dome`;
     } else {
-      score = s.flatness * 0.7 + (s.isIce ? 0.05 : 0.3);
-      reason = s.isIce ? 'Flat icecap foundation' : 'Firm ground';
+      score = effectiveFlatness * 0.7 + (s.isIce ? 0.05 : 0.3);
+      reason = isFlattened ? 'Flattened pad' : s.isIce ? 'Flat icecap foundation' : 'Firm ground';
     }
   } else if (kind === 'agriculture_brush') {
-    if (s.isIce) {
+    if (subVariant === 'hydroponic') {
+      if (effectiveFlatness < 0.16) {
+        suitable = false;
+        score = 0.1;
+        reason = 'Too steep for greenhouses — flatten first';
+      } else {
+        score = Math.min(1, 0.65 + effectiveFlatness * 0.3);
+        reason = isFlattened ? 'Flattened hydroponics' : 'Enclosed hydroponic greenhouses';
+      }
+    } else if (s.isIce) {
       suitable = false;
       score = 0;
-      reason = 'Blocked: frozen ground';
-    } else if (s.flatness < 0.20) {
+      reason = 'Blocked: frozen ground (use Hydroponic)';
+    } else if (effectiveFlatness < 0.20) {
       suitable = false;
       score = 0.1;
       reason = 'Too steep for fields';
     } else {
-      score = Math.min(1, s.moisture * 0.5 + hab * 0.4 + s.flatness * 0.2);
-      reason = s.moisture > 0.45 ? 'Irrigable fertile basin' : 'Arid — needs hydroponics';
+      score = Math.min(1, s.moisture * 0.5 + hab * 0.4 + effectiveFlatness * 0.2);
+      reason = isFlattened ? 'Flattened field' : s.moisture > 0.45 ? 'Irrigable fertile basin' : 'Arid — needs hydroponics';
     }
   } else if (kind === 'solar_brush') {
-    if (s.flatness < 0.20) {
+    if (effectiveFlatness < 0.20) {
       suitable = false;
       score = 0.1;
       reason = 'Too rugged for arrays';
     } else {
-      score = Math.min(1, s.solarFlux * 0.55 + s.flatness * 0.35 + 0.1);
+      score = Math.min(1, s.solarFlux * 0.55 + effectiveFlatness * 0.35 + 0.1);
       reason = `Solar flux ${s.solarFlux.toFixed(2)}×`;
     }
   } else if (kind === 'industrial_brush') {
-    if (s.flatness < 0.20) {
+    if (effectiveFlatness < 0.20) {
       suitable = false;
       score = 0.1;
       reason = 'Too steep for factories';
     } else {
-      score = Math.min(1, s.flatness * 0.7 + (cell.potentials?.ore ?? 0.35) * 0.3);
-      reason = 'Flat industrial yard grade';
+      score = Math.min(1, effectiveFlatness * 0.7 + (cell.potentials?.ore ?? 0.35) * 0.3);
+      reason = isFlattened ? 'Flattened industrial yard' : 'Flat industrial yard grade';
     }
   } else {
     // residential_brush
-    if (s.flatness < 0.20) {
+    if (effectiveFlatness < 0.20) {
       suitable = false;
       score = 0.1;
       reason = 'Too steep for sprawl';
     } else {
-      score = Math.min(1, s.flatness * 0.65 + hab * 0.35);
-      reason = 'Buildable residential grade';
+      score = Math.min(1, effectiveFlatness * 0.65 + hab * 0.35);
+      reason = isFlattened ? 'Flattened residential grade' : 'Buildable residential grade';
     }
   }
 
@@ -404,7 +531,7 @@ export function scorePinSuitability(
       ? Math.round(spec.baseMW * Math.max(0.25, Math.min(2.0, s.solarFlux * 0.85)))
       : spec.baseMW;
   const deltaPopCap = Math.round(spec.basePopCap * (0.65 + hab * 0.7));
-  const deltaUpkeep = Math.round(spec.baseUpkeep * (1 + (1 - hab) * 0.8) * 10) / 10;
+  const deltaUpkeep = Math.round(spec.baseUpkeep * (1 + (1 - hab) * 0.8) * upkeepMult * 10) / 10;
 
   return { score, suitable, reason, deltaMW, deltaPopCap, deltaUpkeep };
 }
@@ -669,6 +796,10 @@ export function buildPregeneratedCityPins(
     }
   }
 
+  if (cell.deletedPregenIds && cell.deletedPregenIds.length > 0) {
+    const deleted = new Set(cell.deletedPregenIds);
+    return generated.filter((p) => !deleted.has(p.id));
+  }
   return generated;
 }
 
@@ -845,6 +976,11 @@ export function surfacePinsToCityPoints(
       case 'planetary_capital': return 9;
       case 'fission_plant': return 10;
       case 'fusion_plant': return 11;
+      case 'floating_farm': return 12;
+      case 'floating_residence': return 13;
+      case 'floating_factory': return 14;
+      case 'oil_rig': return 15;
+      case 'tidal_platform': return 16;
       default: return 0;
     }
   };
@@ -881,7 +1017,7 @@ export function surfacePinsToCityPoints(
           suburbRadius: padR,
           radiusRad: padR,
           seed,
-          isFloating: isFloatingTile,
+          isFloating: isFloatingTile || isFloatingWaterPinKind(p.kind),
           isDomed: Boolean(cell.isIce),
           landmarkType: lmType,
           buildState,
@@ -1059,10 +1195,78 @@ function slerpCurvePoints(
   return pts;
 }
 
-function mapSurfaceRoadKind(kind: SurfaceRoadKind) {
+function mapSurfaceRoadKind(kind: SurfaceRoadKind, elevationMode?: SurfaceRoadElevationMode) {
+  const mode: SurfaceRoadElevationMode = elevationMode ?? (kind === 'bridge' ? 'bridge' : 'ground');
+  if (mode === 'bridge') return ROAD_TYPE_CAUSEWAY;
+  if (mode === 'tunnel') return ROAD_TYPE_TUNNEL;
   if (kind === 'arterial') return ROAD_TYPE_ARTERIAL;
   if (kind === 'corridor') return ROAD_TYPE_DOMED_CORRIDOR;
   return ROAD_TYPE_HIGHWAY;
+}
+
+function lerp3(
+  a: readonly [number, number, number],
+  b: readonly [number, number, number],
+  t: number
+): [number, number, number] {
+  return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+}
+
+function chordDist3(
+  a: readonly [number, number, number],
+  b: readonly [number, number, number]
+): number {
+  return Math.max(1e-5, Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]));
+}
+
+/**
+ * Centripetal Catmull-Rom spline (`alpha = 0.5`, Barry-Goldman algorithm) on the unit sphere.
+ * Passes cleanly through every control waypoint without cusps or overshoot even with unequal spacing.
+ * 2-point strokes auto-curve smoothly via spherical arc slerp.
+ */
+export function catmullRomSplineSphere(
+  points: readonly [number, number, number][],
+  subdivisionsPerSpan = 12
+): [number, number, number][] {
+  const n = points.length;
+  if (n < 2) return points.map((p) => normalizeDir3(p));
+  if (n === 2) {
+    return slerpCurvePoints(normalizeDir3(points[0]), normalizeDir3(points[1]), subdivisionsPerSpan, 0.18);
+  }
+  const out: [number, number, number][] = [];
+  for (let i = 0; i < n - 1; i++) {
+    const p1 = normalizeDir3(points[i]);
+    const p2 = normalizeDir3(points[i + 1]);
+    const p0 =
+      i === 0
+        ? normalizeDir3([2 * p1[0] - p2[0], 2 * p1[1] - p2[1], 2 * p1[2] - p2[2]])
+        : normalizeDir3(points[i - 1]);
+    const p3 =
+      i === n - 2
+        ? normalizeDir3([2 * p2[0] - p1[0], 2 * p2[1] - p1[1], 2 * p2[2] - p1[2]])
+        : normalizeDir3(points[i + 2]);
+
+    const d01 = chordDist3(p0, p1);
+    const d12 = chordDist3(p1, p2);
+    const d23 = chordDist3(p2, p3);
+    const t0 = 0;
+    const t1 = Math.sqrt(d01);
+    const t2 = t1 + Math.sqrt(d12);
+    const t3 = t2 + Math.sqrt(d23);
+
+    for (let s = 0; s < subdivisionsPerSpan; s++) {
+      const t = t1 + (s / subdivisionsPerSpan) * (t2 - t1);
+      const A1 = lerp3(p0, p1, (t - t0) / (t1 - t0));
+      const A2 = lerp3(p1, p2, (t - t1) / (t2 - t1));
+      const A3 = lerp3(p2, p3, (t - t2) / (t3 - t2));
+      const B1 = lerp3(A1, A2, (t - t0) / (t2 - t0));
+      const B2 = lerp3(A2, A3, (t - t1) / (t3 - t1));
+      const C = lerp3(B1, B2, (t - t1) / (t2 - t1));
+      out.push(normalizeDir3(C));
+    }
+  }
+  out.push(normalizeDir3(points[n - 1]));
+  return out;
 }
 
 export function addManualSurfaceRoad(
@@ -1140,14 +1344,41 @@ export function surfaceRoadStrokeToSegments(
     points: readonly [number, number, number][];
     roadType: SurfaceRoadKind;
     widthM: number;
+    curveMode?: SurfaceRoadCurveMode;
+    elevationMode?: SurfaceRoadElevationMode;
   },
   resolvedRadiusM: number,
   maxSegments = MAX_ROAD_SEGMENTS - 1
 ): RoadSegment[] {
   const R = Math.max(1000, resolvedRadiusM);
   const segs: RoadSegment[] = [];
-  const roadType = mapSurfaceRoadKind(stroke.roadType);
+  const mode: SurfaceRoadElevationMode =
+    stroke.elevationMode ?? (stroke.roadType === 'bridge' ? 'bridge' : 'ground');
+  const roadType = mapSurfaceRoadKind(stroke.roadType, mode);
   const widthRad = stroke.widthM / R;
+
+  if (stroke.curveMode === 'curved' && stroke.points.length >= 2) {
+    const pts = catmullRomSplineSphere(stroke.points, 12);
+    for (let s = 0; s < pts.length - 1; s++) {
+      if (segs.length >= maxSegments) return segs;
+      segs.push({ a: pts[s], b: pts[s + 1], widthRad, roadType });
+    }
+    return segs;
+  }
+
+  // Straight bridges & tunnels emit 1 continuous segment per waypoint pair so slopes & portals stay unbroken
+  if (mode === 'bridge' || mode === 'tunnel') {
+    for (let k = 0; k < stroke.points.length - 1; k++) {
+      if (segs.length >= maxSegments) return segs;
+      segs.push({
+        a: normalizeDir3(stroke.points[k]),
+        b: normalizeDir3(stroke.points[k + 1]),
+        widthRad,
+        roadType,
+      });
+    }
+    return segs;
+  }
 
   for (let k = 0; k < stroke.points.length - 1; k++) {
     const a = normalizeDir3(stroke.points[k]);
@@ -1177,6 +1408,8 @@ export function buildSurfacePinRoadNetwork(
     points: readonly [number, number, number][];
     roadType: SurfaceRoadKind;
     widthM: number;
+    curveMode?: SurfaceRoadCurveMode;
+    elevationMode?: SurfaceRoadElevationMode;
   } | null
 ): {
   citySites: CityPoint[];

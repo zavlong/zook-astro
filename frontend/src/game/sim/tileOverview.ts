@@ -616,32 +616,30 @@ export function computeTileOverview(
     for (const [dKey, cnt] of Object.entries(rollup.completedHubsByDistrict)) {
       if (cnt && cnt > 0) addScaledDistrict(dKey as DistrictType, cnt);
     }
-    const addPlantOverview = (kind: 'fission_plant' | 'fusion_plant', cnt: number) => {
-      if (cnt <= 0) return;
-      const spec = POWER_PLANT_BUILDING_SPECS[kind];
-      if (!spec) return;
+    for (const [kRaw, cnt] of Object.entries(rollup.completedStandaloneByKind)) {
+      if (!cnt || cnt <= 0) continue;
+      const spec = POWER_PLANT_BUILDING_SPECS[kRaw as keyof typeof POWER_PLANT_BUILDING_SPECS];
+      if (!spec) continue;
       simCityHasActive = true;
-      for (const [kRaw, v] of Object.entries(spec.inputs)) {
-        const k = kRaw as GameResourceKey;
+      for (const [ik, v] of Object.entries(spec.inputs)) {
+        const k = ik as GameResourceKey;
         if (typeof v === 'number' && v > 0) {
           effectiveInputs[k] = Math.round(((effectiveInputs[k] ?? 0) + v * cnt) * 100) / 100;
         }
       }
-      for (const [kRaw, v] of Object.entries(spec.outputs)) {
-        const k = kRaw as GameResourceKey;
+      for (const [ok, v] of Object.entries(spec.outputs)) {
+        const k = ok as GameResourceKey;
         if (typeof v === 'number' && v > 0) {
-          effectiveOutputs[k] = Math.round(((effectiveOutputs[k] ?? 0) + v * cnt) * 10) / 10;
+          effectiveOutputs[k] = Math.round(((effectiveOutputs[k] ?? 0) + v * cnt) * 100) / 100;
         }
       }
       for (const [rKey, rVal] of Object.entries(spec.research)) {
         const rk = rKey as keyof ResearchMap;
         if (typeof rVal === 'number' && rVal > 0) {
-          effectiveResearch[rk] = Math.round(((effectiveResearch[rk] ?? 0) + rVal * cnt) * 10) / 10;
+          effectiveResearch[rk] = Math.round(((effectiveResearch[rk] ?? 0) + rVal * cnt) * 100) / 100;
         }
       }
-    };
-    addPlantOverview('fission_plant', rollup.completedFissionCount);
-    addPlantOverview('fusion_plant', rollup.completedFusionCount);
+    }
   }
 
   population += simCityExtraPop;

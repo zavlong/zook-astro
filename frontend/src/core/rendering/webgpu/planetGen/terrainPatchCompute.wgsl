@@ -25,8 +25,10 @@ struct TerrainBakeUniforms {
   anchorFrac: vec4<f32>,
   // 160..175 (.x = camOffsetEastM, .y = camOffsetNorthM, .z = 0.0, .w = 0.0)
   camProbeXZ: vec4<f32>,
-  // 176..191 (.x = climateBaseLayer, .y = hasClimate [0/1], .z = hasCustomHeightmap [0/1], .w = 0)
+  // 176..191 (.x = climateBaseLayer, .y = hasClimate [0/1], .z = hasCustomHeightmap [0/1], .w = flattenPadCount)
   climateMeta: vec4<u32>,
+  // 192..703 (up to 32 auto-leveling hub skirts & manual Terraform flatten pads: .xyz = unit dir, .w = radiusRad)
+  flattenPads: array<vec4<f32>, 32>,
 };
 
 struct ClipmapRingMeta {
@@ -398,6 +400,26 @@ fn evalTerrainFromDetail(
     let landFinalH = groundedIceBase + safeLandH * shoreEntry;
     let seaFinalH = select(bedH, max(bedH, shelfWallH), hasActiveShelf);
     heightM = select(landFinalH, seaFinalH, finalIsSea);
+
+    // Auto-leveling hub foundation skirts & manual Terraform / Flatten pads
+    let padCount = min(bake.climateMeta.w, 32u);
+    if (padCount > 0u && !finalIsSea) {
+      var padFlatW: f32 = 0.0;
+      for (var pi: u32 = 0u; pi < padCount; pi = pi + 1u) {
+        let pad = bake.flattenPads[pi];
+        if (pad.w > 0.00001) {
+          let dPad = length(dir3D - pad.xyz);
+          let rOuter = pad.w * 1.65;
+          let w = 1.0 - smootherstep(pad.w * 0.72, rOuter, dPad);
+          padFlatW = max(padFlatW, w);
+        }
+      }
+      if (padFlatW > 0.001) {
+        // Blend terrain toward the smoothed macro shelf/terrace height (flattens hills & craters)
+        let terraceTarget = select(macroH, max(1.8, macroH), hasSea);
+        heightM = mix(heightM, terraceTarget, padFlatW * 0.92);
+      }
+    }
 
     // Exosphere-clamped incremental atmospheric lapse cooling (no cooling on airless worlds)
     let gravityScale = clamp(bake.planet.gravity, 0.25, 3.0);

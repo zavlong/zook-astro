@@ -465,14 +465,16 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
       let cConstr = (cFlags & CITY_FLAG_UNDER_CONSTRUCTION) != 0u;
       let cBlue = (cFlags & CITY_FLAG_BLUEPRINT) != 0u;
       if (cityPointLandmarkType(cp) > 0u) {
-        let padR = max(cp.radiiAndMeta.x, 0.00028);
-        let lmDist = length(dCity - cp.dirAndCore.xyz);
-        if (lmDist < padR * 1.25) {
-          let lmPad = 1.0 - citySmooth01(padR * 0.72, padR * 1.05, lmDist);
-          bestSpaceport = max(bestSpaceport, lmPad);
-          bestSpClear = max(bestSpClear, lmPad);
-          if (cConstr) { constructingMask = max(constructingMask, lmPad); }
-          if (cBlue) { blueprintMask = max(blueprintMask, lmPad); }
+        if ((cFlags & CITY_FLAG_FLOATING) == 0u) {
+          let padR = max(cp.radiiAndMeta.x, 0.00028);
+          let lmDist = length(dCity - cp.dirAndCore.xyz);
+          if (lmDist < padR * 1.25) {
+            let lmPad = 1.0 - citySmooth01(padR * 0.72, padR * 1.05, lmDist);
+            bestSpaceport = max(bestSpaceport, lmPad);
+            bestSpClear = max(bestSpClear, lmPad);
+            if (cConstr) { constructingMask = max(constructingMask, lmPad); }
+            if (cBlue) { blueprintMask = max(blueprintMask, lmPad); }
+          }
         }
         continue;
       }
@@ -927,6 +929,16 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
       roadAlb = mix(roadAlb, vec3<f32>(0.42, 0.50, 0.56), rail * 0.78);
       paintMask = (1.0 - smoothstep(0.09, 0.13, roadDistM)) * markFade * 0.62;
       paintCol = vec3<f32>(0.68, 0.86, 0.92);
+    } else if (roadTypeOut == ROAD_TYPE_TUNNEL) {
+      let dash = 1.0 - step(0.48, fract(roadAlongM / 22.0));
+      let rail = 1.0 - smoothstep(0.18, 0.34, abs(roadDistM - (roadHalfM - 0.9)));
+      let centerTick = (1.0 - smoothstep(0.12, 0.24, roadDistM)) * dash;
+      roadAlb = mix(vec3<f32>(0.08, 0.24, 0.30), vec3<f32>(0.28, 0.84, 0.96), max(rail * 0.72, centerTick));
+      rRough = 0.28;
+      rSpec = 0.45;
+      rGlowCol = vec3<f32>(0.28, 0.84, 0.96);
+      paintMask = max(rail * 0.55, centerTick);
+      paintCol = vec3<f32>(0.28, 0.84, 0.96);
     } else if (roadTypeOut == ROAD_TYPE_CANAL) {
       let quayWallStart = max(3.0, roadHalfM - 2.4);
       if (roadDistM < quayWallStart) {
@@ -978,7 +990,12 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
     let outerLip = (1.0 - smoothstep(0.0, 0.16, abs(roadDistM - curbOuterM))) * select(0.0, 1.0, isSurfaceRoad);
     N = normalize(N + vec3<f32>(aggGrain * 0.16 + innerLip * 0.22 - outerLip * 0.18, 0.0, nAsph1 * gritFade * 0.12));
 
-    let rBlend = select(roadMask * 0.97, roadMask * 0.56, roadTypeOut == ROAD_TYPE_UNDERWATER_TUBE);
+    let tunnelDash = select(1.0, 0.22 + 0.44 * (1.0 - step(0.48, fract(roadAlongM / 22.0))), roadTypeOut == ROAD_TYPE_TUNNEL);
+    let rBlend = select(
+      select(roadMask * 0.97, roadMask * 0.56, roadTypeOut == ROAD_TYPE_UNDERWATER_TUBE),
+      roadMask * tunnelDash,
+      roadTypeOut == ROAD_TYPE_TUNNEL
+    );
     biomeCol = mix(biomeCol, roadAlb, rBlend);
     matRough = mix(matRough, rRough, rBlend);
     matSpec = mix(matSpec, rSpec, rBlend);

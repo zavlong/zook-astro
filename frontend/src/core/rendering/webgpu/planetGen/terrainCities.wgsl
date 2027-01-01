@@ -61,7 +61,7 @@ struct ClipmapRingMeta {
   flags: vec4<u32>,
 };
 
-const CITY_VARIANT_COUNT: u32 = 39u;
+const CITY_VARIANT_COUNT: u32 = 47u;
 const CITY_MAX_PER_VAR: u32 = 65536u;
 const DOME_MAX_INSTANCES: u32 = 128u;
 const CITY_SCATTER_RADIUS_M: f32 = 3550.0;
@@ -193,8 +193,8 @@ fn emitCityInst(variantId: u32, posE: f32, baseY: f32, posN: f32, bldgH: f32, fo
   inst.posAndHeight = vec4<f32>(posE, baseY, posN, bldgH);
   inst.scaleYawSeedVar = vec4<f32>(footM, yaw, seedJ, f32(variantId) + 1.0);
   cityPlaceOut[variantId * CITY_MAX_PER_VAR + slot] = inst;
-  // Record building/rural-prop occupancy for exact tree/shrub/rock clearance (skip giant skirts)
-  if (variantId != 23u) {
+  // Record building/rural-prop occupancy for exact tree/shrub/rock clearance (skip giant skirts, bridges & tunnels)
+  if (variantId != 23u && variantId < 44u) {
     let prev = cityFootprintGrid[g_cityGridIdx];
     let radM = footM * 0.65 + 4.0;
     cityFootprintGrid[g_cityGridIdx] = vec4<f32>(posE, posN, max(prev.z, radM), 1.0);
@@ -319,7 +319,8 @@ fn cs_place_cities(@builtin(global_invocation_id) gid: vec3<u32>) {
       }
       let lAvgH = lSumH / lCnt;
       let lGroundH = min(lSample.w, mix(lMinH, lAvgH, 0.55) + 4.0);
-      let lBaseY = select(lGroundH, select(3.0 - lCurDrop, 240.0 - lCurDrop, floatingMode >= 1.5), lFloat);
+      let lFloatY = select(max(lGroundH, 3.0 - lCurDrop), 240.0 - lCurDrop, floatingMode >= 1.5);
+      let lBaseY = select(lGroundH, lFloatY, lFloat);
       let lSinkM = select(max(3.0, lSlope * 24.0), 0.0, lFloat || floatingMode >= 1.5);
       let lBaseSeed = fract(abs(lcp.radiiAndMeta.y));
       let lYaw = lBaseSeed * 6.2831853;
@@ -338,7 +339,139 @@ fn cs_place_cities(@builtin(global_invocation_id) gid: vec3<u32>) {
       else if (lmType == 9u) { lmFootM = 250.0; lmHeightM = 295.0; } // Planetary Capital supertall admin skyscraper
       else if (lmType == 10u) { lmFootM = 215.0; lmHeightM = 132.0; } // Nuclear Fission Plant
       else if (lmType == 11u) { lmFootM = 235.0; lmHeightM = 118.0; } // Fusion Power Plant
+      else if (lmType == 12u) { lmFootM = 205.0; lmHeightM = 74.0; }  // Floating Farm
+      else if (lmType == 13u) { lmFootM = 215.0; lmHeightM = 112.0; } // Floating Residence / Habitat
+      else if (lmType == 14u) { lmFootM = 220.0; lmHeightM = 96.0; }  // Floating Factory
+      else if (lmType == 15u) { lmFootM = 175.0; lmHeightM = 138.0; } // Offshore Oil Rig
+      else if (lmType == 16u) { lmFootM = 190.0; lmHeightM = 84.0; }  // Tidal Power Platform
       emitCityInst(27u + lmType, lPosE, lBaseY - lSinkM, lPosN, lmHeightM * lHScale, lmFootM, lYaw, lSeedMod);
+    }
+
+    // Spawn 3D Modular Steel-Truss Bridge Spans (44u) & Cable-Stayed Pylons (45u) along ROAD_TYPE_CAUSEWAY segments
+    let hdrInterB = min(u32(max(0.0, settlement.roads[0].aAndWidth.x) + 0.5), MAX_ROAD_SEGMENTS - 1u);
+    let hasOceanB = u.flags.y > 0.5 && u.planet.seaLevel > 0.001;
+    for (var bri: u32 = 1u; bri <= hdrInterB; bri = bri + 1u) {
+      let bSeg = settlement.roads[bri];
+      if (roadSegmentType(bSeg) != ROAD_TYPE_CAUSEWAY) { continue; }
+      let aDiffB = bSeg.aAndWidth.xyz - u.anchorDir.xyz;
+      let bDiffB = bSeg.bAndType.xyz - u.anchorDir.xyz;
+      let aE = dot(aDiffB, u.east.xyz) * Rsp;
+      let aN = dot(aDiffB, u.north.xyz) * Rsp;
+      let bE = dot(bDiffB, u.east.xyz) * Rsp;
+      let bN = dot(bDiffB, u.north.xyz) * Rsp;
+      let midE = 0.5 * (aE + bE);
+      let midN = 0.5 * (aN + bN);
+      if (length(vec2<f32>(midE - camE, midN - camN)) > 24000.0) { continue; }
+      let segLenM = length(vec2<f32>(bE - aE, bN - aN));
+      if (segLenM < 6.0) { continue; }
+      let dE = (bE - aE) / segLenM;
+      let dN = (bN - aN) / segLenM;
+      let bYaw = atan2(-dE, -dN);
+
+      var hA: f32 = 0.0;
+      let ringA = findClipmapRing(aE, aN);
+      if (ringA.x >= 0.0) {
+        let arb = u32(ringA.x) * 4489u;
+        let aix = clamp(u32(floor(ringA.y)), 0u, 65u);
+        let aiz = clamp(u32(floor(ringA.z)), 0u, 65u);
+        hA = bakedSamples[arb + aiz * 67u + aix].w;
+      }
+      var hB: f32 = 0.0;
+      let ringB = findClipmapRing(bE, bN);
+      if (ringB.x >= 0.0) {
+        let brb = u32(ringB.x) * 4489u;
+        let bix = clamp(u32(floor(ringB.y)), 0u, 65u);
+        let biz = clamp(u32(floor(ringB.z)), 0u, 65u);
+        hB = bakedSamples[brb + biz * 67u + bix].w;
+      }
+
+      let numSpans = clamp(u32(ceil(segLenM / 68.0)), 1u, 32u);
+      let spanLenM = segLenM / f32(numSpans);
+      let footM = max(spanLenM, 44.0);
+      let curDropA = (aE * aE + aN * aN) * (0.5 / Rsp);
+      let curDropB = (bE * bE + bN * bN) * (0.5 / Rsp);
+      let isWaterA = hasOceanB && ((hA + curDropA) <= 0.5);
+      let isWaterB = hasOceanB && ((hB + curDropB) <= 0.5);
+      let yA = select(hA + 2.5, 18.0 - curDropA, isWaterA);
+      let yB = select(hB + 2.5, 18.0 - curDropB, isWaterB);
+      var archLift: f32 = 0.0;
+      let ringMidC = findClipmapRing(midE, midN);
+      if (ringMidC.x >= 0.0) {
+        let mcrb = u32(ringMidC.x) * 4489u;
+        let mcix = clamp(u32(floor(ringMidC.y)), 0u, 65u);
+        let mciz = clamp(u32(floor(ringMidC.z)), 0u, 65u);
+        let hMidC = bakedSamples[mcrb + mciz * 67u + mcix].w;
+        let curDropMidC = (midE * midE + midN * midN) * (0.5 / Rsp);
+        let midIsWater = hasOceanB && ((hMidC + curDropMidC) <= 0.5);
+        archLift = select(0.0, max(0.0, (18.0 - curDropMidC) - 0.5 * (yA + yB)), midIsWater);
+      }
+      for (var si: u32 = 0u; si < numSpans; si = si + 1u) {
+        let t0 = f32(si) / f32(numSpans);
+        let t1 = f32(si + 1u) / f32(numSpans);
+        let tMid = 0.5 * (t0 + t1);
+        let y0 = mix(yA, yB, t0) + archLift * sin(3.14159265 * t0);
+        let y1 = mix(yA, yB, t1) + archLift * sin(3.14159265 * t1);
+        let yMid = 0.5 * (y0 + y1);
+        let slopeTan = clamp((y1 - y0) / max(spanLenM, 1.0), -0.65, 0.65);
+        let sE = mix(aE, bE, tMid);
+        let sN = mix(aN, bN, tMid);
+        if (findClipmapRing(sE, sN).x < 0.0) { continue; }
+        emitCityInst(44u, sE, yMid, sN, 44.0, footM, bYaw, slopeTan);
+        let isInterior = numSpans < 3u || (si > 0u && si + 1u < numSpans);
+        if (isInterior && (bri + si) % 5u == 2u) {
+          emitCityInst(45u, sE, yMid, sN, 74.0, max(spanLenM * 1.15, 58.0), bYaw, 0.35);
+        }
+      }
+    }
+
+    // Spawn 3D Reinforced-Concrete Tunnel Portals (46u) at exposed entrances & exits of ROAD_TYPE_TUNNEL strokes
+    for (var tri: u32 = 1u; tri <= hdrInterB; tri = tri + 1u) {
+      let tSeg = settlement.roads[tri];
+      if (roadSegmentType(tSeg) != ROAD_TYPE_TUNNEL) { continue; }
+      let aDiffT = tSeg.aAndWidth.xyz - u.anchorDir.xyz;
+      let bDiffT = tSeg.bAndType.xyz - u.anchorDir.xyz;
+      let aE = dot(aDiffT, u.east.xyz) * Rsp;
+      let aN = dot(aDiffT, u.north.xyz) * Rsp;
+      let bE = dot(bDiffT, u.east.xyz) * Rsp;
+      let bN = dot(bDiffT, u.north.xyz) * Rsp;
+      if (length(vec2<f32>(0.5 * (aE + bE) - camE, 0.5 * (aN + bN) - camN)) > 24000.0) { continue; }
+      let segLenM = length(vec2<f32>(bE - aE, bN - aN));
+      if (segLenM < 6.0) { continue; }
+      let dE = (bE - aE) / segLenM;
+      let dN = (bN - aN) / segLenM;
+      let portalFoot = clamp(tSeg.aAndWidth.w * Rsp * 3.8, 36.0, 68.0);
+
+      var isStartExposed = tri == 1u;
+      if (!isStartExposed) {
+        let prevSeg = settlement.roads[tri - 1u];
+        isStartExposed = roadSegmentType(prevSeg) != ROAD_TYPE_TUNNEL || length(prevSeg.bAndType.xyz - tSeg.aAndWidth.xyz) > 0.0001;
+      }
+      if (isStartExposed) {
+        let ringA = findClipmapRing(aE, aN);
+        if (ringA.x >= 0.0) {
+          let arb = u32(ringA.x) * 4489u;
+          let aix = clamp(u32(floor(ringA.y)), 0u, 65u);
+          let aiz = clamp(u32(floor(ringA.z)), 0u, 65u);
+          let hA = bakedSamples[arb + aiz * 67u + aix].w;
+          emitCityInst(46u, aE, hA, aN, 28.0, portalFoot, atan2(-dE, -dN), 0.25);
+        }
+      }
+
+      var isEndExposed = tri == hdrInterB;
+      if (!isEndExposed) {
+        let nextSeg = settlement.roads[tri + 1u];
+        isEndExposed = roadSegmentType(nextSeg) != ROAD_TYPE_TUNNEL || length(nextSeg.aAndWidth.xyz - tSeg.bAndType.xyz) > 0.0001;
+      }
+      if (isEndExposed) {
+        let ringB = findClipmapRing(bE, bN);
+        if (ringB.x >= 0.0) {
+          let brb = u32(ringB.x) * 4489u;
+          let bix = clamp(u32(floor(ringB.y)), 0u, 65u);
+          let biz = clamp(u32(floor(ringB.z)), 0u, 65u);
+          let hB = bakedSamples[brb + biz * 67u + bix].w;
+          emitCityInst(46u, bE, hB, bN, 28.0, portalFoot, atan2(dE, dN), 0.25);
+        }
+      }
     }
   }
 
@@ -878,9 +1011,12 @@ fn evalCityVS(in: CityVSIn, iid: u32, isLod1: bool) -> CityVSOut {
   let cy = cos(yaw);
   let sy = sin(yaw);
 
-  let lp = vec3<f32>(in.pos.x * footM, in.pos.y * bldgH, in.pos.z * footM);
+  let isBridgeSpan = abs((inst.scaleYawSeedVar.w - 1.0) - 44.0) < 0.5;
+  let slopeTan = select(0.0, clamp(inst.scaleYawSeedVar.z, -0.65, 0.65), isBridgeSpan);
+  let lp = vec3<f32>(in.pos.x * footM, in.pos.y * bldgH + (in.pos.z * footM) * slopeTan, in.pos.z * footM);
+  let nSheared = select(in.normal, normalize(vec3<f32>(in.normal.x, in.normal.y, in.normal.z - in.normal.y * slopeTan)), isBridgeSpan);
   let rotPos = vec3<f32>(lp.x * cy - lp.z * sy, lp.y, lp.x * sy + lp.z * cy);
-  let rotN = normalize(vec3<f32>(in.normal.x * cy - in.normal.z * sy, in.normal.y, in.normal.x * sy + in.normal.z * cy));
+  let rotN = normalize(vec3<f32>(nSheared.x * cy - nSheared.z * sy, nSheared.y, nSheared.x * sy + nSheared.z * cy));
   let relPos = baseRel + rotPos;
 
   out.pos = u.viewProj * vec4<f32>(relPos, 1.0);
@@ -888,7 +1024,7 @@ fn evalCityVS(in: CityVSIn, iid: u32, isLod1: bool) -> CityVSOut {
   out.normalLocal = rotN;
   out.uv = in.uv;
   out.localPosM = lp;
-  out.cMeta = vec4<f32>(inst.scaleYawSeedVar.z, inst.scaleYawSeedVar.w - 1.0, camDist, bldgH);
+  out.cMeta = vec4<f32>(select(inst.scaleYawSeedVar.z, 0.25, isBridgeSpan), inst.scaleYawSeedVar.w - 1.0, camDist, bldgH);
   return out;
 }
 
@@ -924,7 +1060,7 @@ fn fs_city(in: CityVSOut) -> @location(0) vec4<f32> {
   let techGlowCol = mix(warmSodium, crispLed, techLevel);
   let isSpaceport = abs(varIdF - 19.0) < 0.5;
   let lmVarId = u32(varIdF + 0.5);
-  let isLandmark = lmVarId >= 28u && lmVarId <= 34u;
+  let isLandmark = lmVarId >= 28u && lmVarId <= 46u;
   let isRoof = abs(baseN.y) > 0.72;
   let sideAxis = select(in.localPosM.x, in.localPosM.z, abs(baseN.x) > abs(baseN.z));
   let sideT = select(vec3<f32>(1.0, 0.0, 0.0), vec3<f32>(0.0, 0.0, 1.0), abs(baseN.x) > abs(baseN.z));
@@ -1156,6 +1292,78 @@ fn fs_city(in: CityVSOut) -> @location(0) vec4<f32> {
       // Deep Core Mine: heavy safety-yellow / oxidized steel drill derrick
       if (matTag >= 0.68 && matTag < 0.81) { albedo = mix(albedo, vec3<f32>(0.86, 0.68, 0.22), 0.42); }
       else if (matTag >= 0.95) { albedo = vec3<f32>(0.76, 0.96, 0.28); emissive = vec3<f32>(0.68, 0.94, 0.22) * 1.25; }
+    } else if (lmVarId == 39u) {
+      // Floating Farm: aqua-teal pontoons, emerald-tinted biodomes, warm greenhouse night glow
+      if (matTag >= 0.43 && matTag < 0.56) {
+        albedo = mix(albedo, vec3<f32>(0.30, 0.78, 0.54), 0.42);
+        emissive = vec3<f32>(0.38, 0.95, 0.58) * mix(0.06, 0.52, nightFactor);
+      } else if (matTag >= 0.95) {
+        albedo = vec3<f32>(0.36, 0.92, 0.64);
+        emissive = vec3<f32>(0.34, 0.90, 0.62) * 1.15;
+      }
+    } else if (lmVarId == 40u) {
+      // Floating Residence: crisp coastal white/azure terraces & warm residential glow
+      if (matTag < 0.06) { albedo = mix(albedo, vec3<f32>(0.86, 0.90, 0.95), 0.48); }
+      else if (matTag >= 0.43 && matTag < 0.56) { albedo = mix(albedo, vec3<f32>(0.34, 0.72, 0.94), 0.35); }
+      else if (matTag >= 0.95) { emissive = vec3<f32>(1.0, 0.84, 0.46) * 0.95; }
+    } else if (lmVarId == 41u) {
+      // Floating Factory: maritime gunmetal hull + industrial safety-amber crane steel
+      if (matTag >= 0.68 && matTag < 0.81) { albedo = mix(albedo, vec3<f32>(0.86, 0.60, 0.18), 0.38); }
+      else if (matTag >= 0.95) { albedo = vec3<f32>(1.0, 0.62, 0.16); emissive = vec3<f32>(1.0, 0.58, 0.12) * 1.45; }
+    } else if (lmVarId == 42u) {
+      // Offshore Oil Rig: red-orange/gunmetal rig steel & fiery orange flare beacon
+      if (matTag >= 0.68 && matTag < 0.81) { albedo = mix(albedo, vec3<f32>(0.76, 0.30, 0.16), 0.44); }
+      else if (matTag >= 0.95) {
+        albedo = vec3<f32>(1.0, 0.44, 0.10);
+        emissive = vec3<f32>(1.0, 0.44, 0.10) * 2.10;
+      }
+    } else if (lmVarId == 43u) {
+      // Tidal Power Platform: clean marine white/teal turbines & cyan grid beacon
+      if (matTag >= 0.68 && matTag < 0.81) { albedo = mix(albedo, vec3<f32>(0.72, 0.86, 0.90), 0.45); }
+      else if (matTag >= 0.43 && matTag < 0.56) { albedo = mix(albedo, vec3<f32>(0.22, 0.82, 0.88), 0.40); }
+      else if (matTag >= 0.95) { albedo = vec3<f32>(0.22, 0.94, 1.0); emissive = vec3<f32>(0.22, 0.94, 1.0) * 1.40; }
+    } else if (lmVarId == 44u) {
+      // Modular Bridge Span: dark asphalt top roadway w/ dashed yellow centerline + galvanized steel trusses
+      if (isRoof && matTag < 0.06 && abs(in.localPosM.x) < 10.0 && in.localPosM.y >= -0.6) {
+        var deckCol = vec3<f32>(0.15, 0.16, 0.18);
+        let dash = step(0.45, fract(in.localPosM.z * 0.08));
+        if (abs(in.localPosM.x) < 0.48 && dash > 0.5) {
+          deckCol = vec3<f32>(0.92, 0.74, 0.22);
+        } else if (abs(abs(in.localPosM.x) - 8.2) < 0.36) {
+          deckCol = vec3<f32>(0.88, 0.90, 0.92);
+        }
+        albedo = deckCol;
+      } else if (matTag >= 0.68 && matTag < 0.81) {
+        albedo = mix(albedo, vec3<f32>(0.62, 0.66, 0.70), 0.55);
+      } else if (matTag >= 0.95) {
+        albedo = vec3<f32>(1.0, 0.86, 0.56);
+        emissive = vec3<f32>(1.0, 0.84, 0.50) * mix(0.25, 1.35, nightFactor);
+      }
+    } else if (lmVarId == 45u) {
+      // Cable-Stayed Bridge Pylon: architectural light-grey concrete, bright steel cables, pulsing red-orange beacons
+      if (matTag < 0.06) {
+        albedo = mix(albedo, vec3<f32>(0.78, 0.80, 0.82), 0.45);
+      } else if (matTag >= 0.68 && matTag < 0.81) {
+        albedo = mix(albedo, vec3<f32>(0.82, 0.85, 0.88), 0.60);
+      } else if (matTag >= 0.95) {
+        let blink = 0.45 + 0.55 * sin(u.cameraMeta.w * 4.2);
+        albedo = vec3<f32>(1.0, 0.28, 0.14);
+        emissive = vec3<f32>(1.0, 0.26, 0.10) * (1.5 * blink);
+      }
+    } else if (lmVarId == 46u) {
+      // Reinforced-Concrete Tunnel Portal: light concrete headwall, pitch-dark bore interior, steel vent louvers, clearance beacons
+      if (matTag >= 0.56 && matTag < 0.68) {
+        albedo = vec3<f32>(0.015, 0.018, 0.024);
+        specGain = 0.0;
+        emissive = vec3<f32>(0.0);
+      } else if (matTag < 0.06) {
+        albedo = mix(albedo, vec3<f32>(0.72, 0.74, 0.76), 0.45);
+      } else if (matTag >= 0.68 && matTag < 0.81) {
+        albedo = mix(albedo, vec3<f32>(0.30, 0.34, 0.38), 0.45);
+      } else if (matTag >= 0.95) {
+        albedo = vec3<f32>(1.0, 0.80, 0.28);
+        emissive = vec3<f32>(1.0, 0.78, 0.26) * 1.45;
+      }
     }
   }
   var lit = albedo * (skyAmbient * (0.36 + 0.28 * max(0.0, N.y)) + starTint * ndl * 1.18) + starTint * spec + emissive;
