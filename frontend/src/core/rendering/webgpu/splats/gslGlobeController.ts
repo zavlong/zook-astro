@@ -72,6 +72,8 @@ export class GslGlobeController {
   private readonly lightDir = new THREE.Vector3(24, 10, 14);
   private readonly lightDir2 = new THREE.Vector3(0, 1, 0);
   private readonly starColor2 = new THREE.Vector3(0, 0, 0);
+  private readonly ringShadowParams = new THREE.Vector4(0, 0, 0, 0);
+  private readonly ringAxis = new THREE.Vector3(0, 1, 0);
   private readonly starColor = new THREE.Color('#fff4e6');
   private readonly oceanDeep = new THREE.Color('#072452');
   private readonly oceanShallow = new THREE.Color('#1d7db8');
@@ -221,6 +223,8 @@ export class GslGlobeController {
     this.lightDir.copy(cfg.lightDir);
     if (cfg.lightDir2) this.lightDir2.copy(cfg.lightDir2);
     if (cfg.starColor2) this.starColor2.copy(cfg.starColor2);
+    if (cfg.ringShadowParams) this.ringShadowParams.copy(cfg.ringShadowParams);
+    if (cfg.ringAxis) this.ringAxis.copy(cfg.ringAxis);
     if (cfg.colonyIntensity !== undefined) this.flagsA.w = cfg.colonyIntensity;
     if (cfg.cityColor) this.cityColor.copy(cfg.cityColor);
     this.applyBody(cfg.params, cfg.palette);
@@ -293,14 +297,24 @@ export class GslGlobeController {
     this.auroraLayer.mesh?.setParameter('lightDir', this.lightDir);
   }
 
-  setSecondaryLighting(dir2: THREE.Vector3, color2: THREE.Vector3): void {
+  setSecondaryLighting(
+    dir2: THREE.Vector3,
+    color2: THREE.Vector3,
+    ringParams?: THREE.Vector4,
+    ringAxis?: THREE.Vector3
+  ): void {
     if (this.disposed) return;
     this.lightDir2.copy(dir2);
     this.starColor2.copy(color2);
-    this.surfaceLayer.mesh?.setParameter('lightDir2', this.lightDir2);
-    this.surfaceLayer.mesh?.setParameter('starColor2', this.starColor2);
-    this.cloudLayer.mesh?.setParameter('lightDir2', this.lightDir2);
-    this.cloudLayer.mesh?.setParameter('starColor2', this.starColor2);
+    if (ringParams) this.ringShadowParams.copy(ringParams);
+    if (ringAxis) this.ringAxis.copy(ringAxis);
+    for (const m of [this.surfaceLayer.mesh, this.cloudLayer.mesh]) {
+      if (!m) continue;
+      m.setParameter('lightDir2', this.lightDir2);
+      m.setParameter('starColor2', this.starColor2);
+      m.setParameter('ringShadowParams', this.ringShadowParams);
+      m.setParameter('ringAxis', this.ringAxis);
+    }
   }
 
   resetCloudDrift(): void {
@@ -436,6 +450,7 @@ export class GslGlobeController {
     m.setParameter('hasAtlas', this.hasAtlas && this.atlasTexture ? 1.0 : 0.0);
     m.setParameter('lightDir', this.lightDir); m.setParameter('starColor', this.starColor);
     m.setParameter('lightDir2', this.lightDir2); m.setParameter('starColor2', this.starColor2);
+    m.setParameter('ringShadowParams', this.ringShadowParams); m.setParameter('ringAxis', this.ringAxis);
     m.setParameter('oceanDeep', this.oceanDeep); m.setParameter('oceanShallow', this.oceanShallow);
     m.setParameter('landLow', this.landLow); m.setParameter('landHigh', this.landHigh);
     m.setParameter('flora', this.flora); m.setParameter('ice', this.ice);
@@ -450,6 +465,7 @@ export class GslGlobeController {
     m.setParameter('layers0', this.layers0); m.setParameter('layers1', this.layers1);
     m.setParameter('lightDir', this.lightDir); m.setParameter('starColor', this.starColor);
     m.setParameter('lightDir2', this.lightDir2); m.setParameter('starColor2', this.starColor2);
+    m.setParameter('ringShadowParams', this.ringShadowParams); m.setParameter('ringAxis', this.ringAxis);
     m.setParameter('cloudColor', this.cloudColor); m.setParameter('atmoColor', this.atmo);
     m.setParameter('cloudParams', this.cloudParams); m.setParameter('motionParams', this.motionParams);
   }

@@ -497,6 +497,15 @@ export const PlanetNode3D: React.FC<{
           } else {
             atlasHandle.uniforms.starColor2.value.set(0, 0, 0);
           }
+          if (spec.hasRings && spec.visualRadius > 1e-4) {
+            const innerRp = spec.ringInnerRadius / spec.visualRadius;
+            const outerRp = spec.ringOuterRadius / spec.visualRadius;
+            const tau = spec.planet.ringSystem?.opticalDepth ?? 0.65;
+            atlasHandle.uniforms.ringShadowParams.value.set(innerRp, outerRp, tau, 1.0);
+            atlasHandle.uniforms.ringAxis.value.set(-Math.sin(spec.axialTiltRad), Math.cos(spec.axialTiltRad), 0);
+          } else {
+            atlasHandle.uniforms.ringShadowParams.value.set(0, 0, 0, 0);
+          }
         }
         if (spec.isTidallyLocked && spinRef.current) {
           // `samplePlanet.wgsl` places the substellar dayside at local +Z; under Three.js rotation.y = θ, +Z -> (sin θ, 0, cos θ).

@@ -23,6 +23,7 @@ import {
   vec2, vec3, vec4,
 } from 'three/tsl';
 import { TILE_ALLOC_SIZE, TILE_INTERIOR_SIZE } from '../planetGen/tileAtlasAllocator';
+import { evalOrbitalRingShadow } from './gslGlobeRingShadow';
 
 function hash3(p: Node<'vec3'>): Node<'float'> {
   return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))).mul(43758.5453123));
@@ -145,6 +146,8 @@ export function createGslGlobeSurfaceModifier(
       lightDir: { type: 'vec3', value: new THREE.Vector3(24, 10, 14) },
       lightDir2: { type: 'vec3', value: new THREE.Vector3(0, 1, 0) },
       starColor2: { type: 'vec3', value: new THREE.Vector3(0, 0, 0) },
+      ringShadowParams: { type: 'vec4', value: new THREE.Vector4(0, 0, 0, 0) },
+      ringAxis: { type: 'vec3', value: new THREE.Vector3(0, 1, 0) },
       starColor: { type: 'vec3', value: new THREE.Color('#fff4e6') },
       oceanDeep: { type: 'vec3', value: new THREE.Color('#072452') },
       oceanShallow: { type: 'vec3', value: new THREE.Color('#1d7db8') },
@@ -287,8 +290,10 @@ export function createGslGlobeSurfaceModifier(
           }
         );
 
+        const ringMul = evalOrbitalRingShadow(worldN, L, u.ringAxis, u.ringShadowParams);
+        const effSunMul = cloudShadowMul.mul(ringMul);
         const oceanSpec = isOcean.mul(float(1.0).sub(seaIce)).mul(float(1.0).sub(isMolten))
-          .mul(pow(max(float(0.0), dot(worldN, H)), 36.0)).mul(0.68).mul(ndl).mul(cloudShadowMul);
+          .mul(pow(max(float(0.0), dot(worldN, H)), 36.0)).mul(0.68).mul(ndl).mul(effSunMul);
 
         const termBand = smoothstep(float(-0.18), float(0.04), rawNdl)
           .mul(float(1.0).sub(smoothstep(float(0.04), float(0.28), rawNdl)))
@@ -325,8 +330,8 @@ export function createGslGlobeSurfaceModifier(
         const compLit = jittered.mul(ndl2.mul(1.12)).mul(u.starColor2)
           .add(u.starColor2.mul(spec2)).add(u.atmo.mul(u.starColor2).mul(rim2));
 
-        const directLit = float(0.012).add(ndl.mul(1.24).mul(cloudShadowMul));
-        const shadowBounce = u.atmo.mul(float(1.0).sub(cloudShadowMul)).mul(ndl).mul(0.09);
+        const directLit = float(0.012).add(ndl.mul(1.24).mul(effSunMul));
+        const shadowBounce = u.atmo.mul(float(1.0).sub(effSunMul)).mul(ndl).mul(0.09);
         const lit = jittered.mul(directLit).mul(starTint).mul(termTint)
           .add(shadowBounce).add(vec3(oceanSpec)).add(atmoRim).add(magmaGlow).add(cityGlow).add(compLit);
 
@@ -356,6 +361,8 @@ export function createGslGlobeCloudModifier(
       lightDir: { type: 'vec3', value: new THREE.Vector3(24, 10, 14) },
       lightDir2: { type: 'vec3', value: new THREE.Vector3(0, 1, 0) },
       starColor2: { type: 'vec3', value: new THREE.Vector3(0, 0, 0) },
+      ringShadowParams: { type: 'vec4', value: new THREE.Vector4(0, 0, 0, 0) },
+      ringAxis: { type: 'vec3', value: new THREE.Vector3(0, 1, 0) },
       starColor: { type: 'vec3', value: new THREE.Color('#fff4e6') },
       cloudColor: { type: 'vec3', value: new THREE.Color('#f1f5f9') },
       atmoColor: { type: 'vec3', value: new THREE.Color('#60a5fa') },
@@ -463,11 +470,12 @@ export function createGslGlobeCloudModifier(
             .mul(silverLining.mul(dayLit.mul(0.50).add(termRimBoost)).add(termBand.mul(transmittance).mul(0.36)))
             .mul(float(0.34).add(transmittance.mul(0.66)));
 
+          const ringMulC = evalOrbitalRingShadow(worldN.mul(rLen.div(radius)), L, u.ringAxis, u.ringShadowParams);
           const L2c = normalize(u.lightDir2);
           const ndl2c = max(float(0.0), dot(worldN, L2c));
           const mie2 = pow(max(float(0.0), dot(rayFromCam, L2c)), 10.0).mul(1.10);
           const compCloud = u.cloudColor.mul(u.starColor2).mul(ndl2c.mul(0.88).add(mie2.mul(transmittance.mul(0.55).add(0.15))));
-          const finalRgb = mix(nightCol, mix(dayCol, sunsetCol, termBand.mul(0.68)), dayLit).add(forwardGlow).add(compCloud);
+          const finalRgb = mix(nightCol, mix(dayCol, sunsetCol, termBand.mul(0.68)), dayLit.mul(ringMulC)).add(forwardGlow.mul(ringMulC)).add(compCloud);
 
           // Ultra-soft Gaussian kernel (`0.02..0.09`) + silky low per-splat opacity (`0.08..0.17`)
           splat.shapeAmount.assign(mix(float(0.09), float(0.02), shellT));

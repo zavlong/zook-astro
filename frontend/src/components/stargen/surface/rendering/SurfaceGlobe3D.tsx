@@ -251,6 +251,8 @@ const SurfaceGlobeScene: React.FC<GlobeSceneProps> = ({
   const gslLightDirRef = useRef(LIGHTING_SUN_POSITIONS.dayside.clone());
   const gslLightDir2Ref = useRef(new THREE.Vector3(0, 1, 0));
   const gslStarCol2Ref = useRef(new THREE.Vector3(0, 0, 0));
+  const gslRingParamsRef = useRef(new THREE.Vector4(0, 0, 0, 0));
+  const gslRingAxisRef = useRef(new THREE.Vector3(0, 1, 0));
   const gslCityColorRef = useRef(new THREE.Color('#ffcf75'));
   const lastAtlasLayersRef = useRef<readonly [number, number, number, number, number, number] | null>(null);
   const [gslSurfaceReady, setGslSurfaceReady] = useState(false);
@@ -654,7 +656,12 @@ const SurfaceGlobeScene: React.FC<GlobeSceneProps> = ({
       atlasHandle.uniforms.lightDir2.value.copy(gslLightDir2Ref.current);
       atlasHandle.uniforms.starColor2.value.copy(gslStarCol2Ref.current);
     }
-    gslControllerRef.current?.setSecondaryLighting(gslLightDir2Ref.current, gslStarCol2Ref.current);
+    gslControllerRef.current?.setSecondaryLighting(
+      gslLightDir2Ref.current,
+      gslStarCol2Ref.current,
+      gslRingParamsRef.current,
+      gslRingAxisRef.current
+    );
   }, [atlasHandle, fallbackHandle, cloudAtlasHandle, cloudFallbackHandle, voronoiHandle, sunPos, isTidallyLocked, lockedBaseRotY, planetParams.planetSeed, stars, lightingScenario]);
 
   // Persistent Rayleigh atmosphere shell — updated in-place.
@@ -679,19 +686,24 @@ const SurfaceGlobeScene: React.FC<GlobeSceneProps> = ({
   }, [atmoHandle, sunPos, isTidallyLocked, lockedBaseRotY, planetParams.planetSeed]);
 
   const hasRings = Boolean(!moon && (planet.rings || planet.ringSystem));
+  const effectiveHasRings = hasRings || (!moon && lightingScenario === 'ringed-moon');
   const ringBundle = useMemo(() => {
-    if (!hasRings) return null;
-    const innerR = Math.max(1.15, Math.min(2.20, planet.ringSystem?.innerRadiusRp ?? 1.28));
-    const outerR = Math.max(innerR + 0.20, Math.min(3.10, planet.ringSystem?.outerRadiusRp ?? 2.05));
-    const tau = planet.ringSystem?.opticalDepth ?? 0.55;
+    if (!effectiveHasRings) return null;
+    const isShowcase = !hasRings && lightingScenario === 'ringed-moon';
+    const innerR = isShowcase ? 1.38 : Math.max(1.15, Math.min(2.20, planet.ringSystem?.innerRadiusRp ?? 1.28));
+    const outerR = isShowcase ? 2.45 : Math.max(innerR + 0.20, Math.min(3.10, planet.ringSystem?.outerRadiusRp ?? 2.05));
+    const tau = isShowcase ? 0.82 : (planet.ringSystem?.opticalDepth ?? 0.55);
     const opacity = Math.max(0.14, Math.min(0.92, 0.14 + Math.sqrt(Math.min(2.2, tau)) * 0.52));
-    const ringIce = planet.ringSystem?.iceFrac ?? 0.6;
+    const ringIce = isShowcase ? 0.52 : (planet.ringSystem?.iceFrac ?? 0.6);
     const ringColor = ringIce > 0.55 ? '#dbeafe' : ringIce > 0.25 ? '#d6c3a5' : '#94a3b8';
     return {
+      innerR,
+      outerR,
+      tau,
       geo: new THREE.RingGeometry(innerR, outerR, 128),
       handle: createTSLPlanetRingMaterial(ringColor, opacity, innerR, outerR),
     };
-  }, [hasRings, planet.ringSystem]);
+  }, [effectiveHasRings, hasRings, lightingScenario, planet.ringSystem]);
   useEffect(() => () => { ringBundle?.geo.dispose(); ringBundle?.handle.dispose(); }, [ringBundle]);
 
   const atmoGeo = useMemo(() => new THREE.SphereGeometry(PLANET_RADIUS * 1.048, 48, 48), []);
@@ -702,9 +714,31 @@ const SurfaceGlobeScene: React.FC<GlobeSceneProps> = ({
 
   const axialTiltRad = useMemo(() => {
     const rawDeg = (moon ? moon.axialTiltDeg : planet.axialTiltDeg) ?? 0;
-    const clamped = hasRings ? Math.max(12, Math.min(32, Math.abs(rawDeg) || 18)) : Math.min(28, Math.abs(rawDeg));
+    const clamped = effectiveHasRings
+      ? Math.max(lightingScenario === 'ringed-moon' ? 22 : 14, Math.min(32, Math.abs(rawDeg) || 20))
+      : Math.min(28, Math.abs(rawDeg));
     return (clamped * Math.PI) / 180;
-  }, [planet.axialTiltDeg, moon, hasRings]);
+  }, [planet.axialTiltDeg, moon, effectiveHasRings, lightingScenario]);
+
+  useEffect(() => {
+    if (ringBundle) {
+      gslRingParamsRef.current.set(ringBundle.innerR, ringBundle.outerR, ringBundle.tau, 1.0);
+      gslRingAxisRef.current.set(-Math.sin(axialTiltRad), Math.cos(axialTiltRad), 0);
+    } else {
+      gslRingParamsRef.current.set(0, 0, 0, 0);
+      gslRingAxisRef.current.set(0, 1, 0);
+    }
+    if (atlasHandle) {
+      atlasHandle.uniforms.ringShadowParams.value.copy(gslRingParamsRef.current);
+      atlasHandle.uniforms.ringAxis.value.copy(gslRingAxisRef.current);
+    }
+    gslControllerRef.current?.setSecondaryLighting(
+      gslLightDir2Ref.current,
+      gslStarCol2Ref.current,
+      gslRingParamsRef.current,
+      gslRingAxisRef.current
+    );
+  }, [ringBundle, axialTiltRad, atlasHandle]);
 
   useFrame((state, delta) => {
     if (!active) return;

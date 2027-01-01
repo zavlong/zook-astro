@@ -285,6 +285,18 @@ fn fs_main(in: SkyVSOut) -> @location(0) vec4<f32> {
   sky = sky + evalCompanionStarSky(ray, envU.star2Dir, envU.star2Col, atmo, atmoDensity, pressureBar, horizonVis);
   sky = sky + evalCompanionStarSky(ray, envU.star3Dir, envU.star3Col, atmo, atmoDensity, pressureBar, horizonVis);
 
+  // Arching planetary rings & phase-lit Moon / giant Host Planet (behind clouds & aurora)
+  let ringSky = evalSkyArchingRings(ray, L, starSoft, atmo, dayFactor, horizonVis);
+  if (ringSky.a > 0.002) {
+    sky = sky * (1.0 - ringSky.a * 0.72) + ringSky.rgb;
+  }
+  let bodySky = evalSkyCelestialBody(ray, L, starSoft, atmo, dayFactor, horizonVis, u32(s.anchorDir.w) + 4129u);
+  if (bodySky.a > 0.002) {
+    sky = mix(sky, bodySky.rgb, bodySky.a);
+  } else {
+    sky = sky + bodySky.rgb;
+  }
+
   // Curved-thermosphere polychromatic volumetric aurora (additive over stars, behind volumetric clouds)
   let auroraInt = s.cloudShellParams.w;
   if (auroraInt > 0.01 && elev > 0.012) {

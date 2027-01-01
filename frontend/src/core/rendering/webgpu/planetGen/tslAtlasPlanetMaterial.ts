@@ -54,6 +54,7 @@ import {
 import type Node from 'three/src/nodes/core/Node.js';
 import { matRef } from '../tslCompat';
 import { TILE_ALLOC_SIZE, TILE_INTERIOR_SIZE } from './tileAtlasAllocator';
+import { evalOrbitalRingShadow } from '../splats/gslGlobeRingShadow';
 import type { PlanetParams } from './planetParams';
 import type { PlanetVisualPalette } from './planetParamsBuilder';
 import {
@@ -176,6 +177,8 @@ export interface TSLAtlasPlanetHandle {
     lightDir: ValueRef<THREE.Vector3>;
     lightDir2: ValueRef<THREE.Vector3>;
     starColor2: ValueRef<THREE.Vector3>;
+    ringShadowParams: ValueRef<THREE.Vector4>;
+    ringAxis: ValueRef<THREE.Vector3>;
     starColor: ValueRef<THREE.Color>;
     colonyIntensity: ValueRef<number>;
     cityColor: ValueRef<THREE.Color>;
@@ -250,6 +253,8 @@ function buildAtlasColorNode(
     const uLightDir = matRef('userData.lightDir', 'vec3');
     const uLightDir2 = matRef('userData.lightDir2', 'vec3');
     const uStarColor2 = matRef('userData.starColor2', 'vec3');
+    const uRingShadowParams = matRef('userData.ringShadowParams', 'vec4');
+    const uRingAxis = matRef('userData.ringAxis', 'vec3');
     const uStarColor = matRef('userData.starColor', 'color');
     const uBaseColor = matRef('userData.baseColor', 'color');
     const uOceanDeep = matRef('userData.oceanDeep', 'color');
@@ -574,13 +579,16 @@ function buildAtlasColorNode(
         const cloudShadeCol = vec3(uCloud).mul(mix(stormTopTone, shroudTone, shroudW));
         const shadowedBiome = biomeCol.mul(float(1.0).sub(cloudAlpha.mul(float(1.0).sub(shroudW)).mul(0.18)));
         const surfCol = mix(shadowedBiome, cloudShadeCol, cloudAlpha);
+        const worldP = normalize(modelNormalMatrix.mul(p));
+        const worldL = normalize(mix(uLightDir, uLightDir.sub(positionWorld), uIsWorldLight));
+        const ringTrans = evalOrbitalRingShadow(worldP, worldL, uRingAxis, uRingShadowParams);
         ndl.assign(max(float(0.0), dot(N, L)));
         const dayGate = smoothstep(-0.04, 0.14, geomNdl);
         const H = normalize(L.add(V));
         const solarMask = max(float(0.0), ruralEnc.sub(4.0)).mul(step(4.05, ruralEnc));
         const spec = oceanMask.mul(float(1.0).sub(cloudAlpha)).mul(float(1.0).sub(seaIceMask))
-          .mul(float(1.0).sub(uIsMolten)).mul(pow(max(float(0.0), dot(N, H)), 36.0)).mul(0.65).mul(ndl).mul(dayGate)
-          .add(solarMask.mul(float(1.0).sub(cloudAlpha)).mul(pow(max(float(0.0), dot(N, H)), 56.0)).mul(0.85).mul(ndl).mul(dayGate));
+          .mul(float(1.0).sub(uIsMolten)).mul(pow(max(float(0.0), dot(N, H)), 36.0)).mul(0.65).mul(ndl).mul(dayGate).mul(ringTrans)
+          .add(solarMask.mul(float(1.0).sub(cloudAlpha)).mul(pow(max(float(0.0), dot(N, H)), 56.0)).mul(0.85).mul(ndl).mul(dayGate).mul(ringTrans));
 
         const em = vec3(0.0).toVar();
         If(uIsMolten.greaterThan(0.5), () => {
@@ -609,7 +617,7 @@ function buildAtlasColorNode(
           .mul(uAtmoOpacity).mul(0.42).mul(smoothstep(-0.22, 0.45, geomNdl2));
         const compLit = surfCol.mul(ndl2.mul(1.12)).mul(uStarColor2)
           .add(uStarColor2.mul(spec2)).add(vec3(uAtmo).mul(uStarColor2).mul(rim2));
-        outRgb.assign(surfCol.mul(float(0.03).add(ndl.mul(1.26))).mul(starTint).add(vec3(spec)).add(em).add(compLit));
+        outRgb.assign(surfCol.mul(float(0.03).add(ndl.mul(1.26).mul(ringTrans))).mul(starTint).add(vec3(spec)).add(em).add(compLit));
       }).ElseIf(uDisplayLayer.equal(uint(1)), () => {
         outRgb.assign(biomeCol.mul(float(0.62).add(max(float(0.0), geomNdl).mul(0.42))));
       }).Else(() => {
@@ -654,6 +662,8 @@ export function createTSLAtlasPlanetMaterial(
   ud.lightDir = options.lightDir?.clone() ?? new THREE.Vector3(1, 0.2, 0).normalize();
   ud.lightDir2 = new THREE.Vector3(0, 1, 0);
   ud.starColor2 = new THREE.Vector3(0, 0, 0);
+  ud.ringShadowParams = new THREE.Vector4(0, 0, 0, 0);
+  ud.ringAxis = new THREE.Vector3(0, 1, 0);
   ud.starColor = new THREE.Color(options.starColorHex || pal?.starColorHex || '#fff4e6');
   ud.baseColor = new THREE.Color(options.baseColorHex || pal?.landLowHex || '#64748b');
   ud.oceanDeep = new THREE.Color(pal?.oceanDeepHex || '#072452');
@@ -755,6 +765,8 @@ export function createTSLAtlasPlanetMaterial(
       lightDir: makePropRef<THREE.Vector3>(ud, 'lightDir'),
       lightDir2: makePropRef<THREE.Vector3>(ud, 'lightDir2'),
       starColor2: makePropRef<THREE.Vector3>(ud, 'starColor2'),
+      ringShadowParams: makePropRef<THREE.Vector4>(ud, 'ringShadowParams'),
+      ringAxis: makePropRef<THREE.Vector3>(ud, 'ringAxis'),
       starColor: makePropRef<THREE.Color>(ud, 'starColor'),
       colonyIntensity: makePropRef<number>(ud, 'colonyIntensity'),
       cityColor: makePropRef<THREE.Color>(ud, 'cityColor'),
