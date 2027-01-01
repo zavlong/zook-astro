@@ -287,15 +287,37 @@ export function acquireSharedWebGPUDevice(
       }
     }
 
+    const requiredLimits: Record<string, number> = {
+      maxStorageBufferBindingSize: Math.min(
+        adapter.limits?.maxStorageBufferBindingSize ?? 134_217_728,
+        1_073_741_824
+      ),
+      maxBufferSize: Math.min(
+        adapter.limits?.maxBufferSize ?? 268_435_456,
+        2_147_483_648
+      ),
+    };
+
     let device: GPUDevice;
     try {
-      device = await adapter.requestDevice({ requiredFeatures });
-    } catch (featErr) {
+      device = await adapter.requestDevice({ requiredFeatures, requiredLimits });
+    } catch (limErr) {
       console.warn(
-        '[WebGPU] requestDevice with optional features failed; retrying with defaults:',
-        featErr
+        '[WebGPU] requestDevice with requiredLimits/features failed; retrying without requiredLimits:',
+        limErr
       );
-      device = await adapter.requestDevice();
+      try {
+        device =
+          requiredFeatures.length > 0
+            ? await adapter.requestDevice({ requiredFeatures })
+            : await adapter.requestDevice();
+      } catch (featErr) {
+        console.warn(
+          '[WebGPU] requestDevice with optional features failed; retrying with defaults:',
+          featErr
+        );
+        device = await adapter.requestDevice();
+      }
     }
 
     sharedWebGPUDeviceError = null;

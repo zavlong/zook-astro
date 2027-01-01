@@ -125,6 +125,16 @@ import {
   type CanvasGroundSplatState,
   type SharedGroundSplatResources,
 } from '../splats';
+import {
+  HDR_COLOR_FORMAT,
+  createCanvasHdrPostState,
+  createSharedHdrPostResources,
+  destroyCanvasHdrPostState,
+  encodeHdrPostPasses,
+  resizeCanvasHdrPostState,
+  type CanvasHdrPostState,
+  type SharedHdrPostResources,
+} from '../splats/terrainHdrPost';
 import { recordGpuFrame } from '../createWebGPURenderer';
 
 export interface TerrainViewportCanvasHandle {
@@ -171,6 +181,7 @@ interface SharedTerrainCoreResources {
   bakePipeline: GPUComputePipeline;
   bakeNormalsPipeline: GPUComputePipeline;
   terrainPipeline: GPURenderPipeline;
+  terrainBaseFloorPipeline: GPURenderPipeline;
   waterPipeline: GPURenderPipeline;
   ringVertsBuf: GPUBuffer;
   solidIndexBuf: GPUBuffer;
@@ -205,7 +216,8 @@ function getOrCreateSharedPropResources(
   ctx: SharedPlanetGpuDevice
 ): Promise<SharedPropResources | null> {
   if (cachedPropResourcesPromise) return cachedPropResourcesPromise;
-  cachedPropResourcesPromise = createSharedPropResources(ctx, compileShaderOrThrow).catch((err) => {
+  const hdrCtx: SharedPlanetGpuDevice = { device: ctx.device, format: HDR_COLOR_FORMAT };
+  cachedPropResourcesPromise = createSharedPropResources(hdrCtx, compileShaderOrThrow).catch((err) => {
     console.error('[Stage 5] Failed to compile terrain prop pipelines:', err);
     cachedPropResourcesPromise = null;
     return null;
@@ -241,12 +253,19 @@ function getOrCreateSharedTerrainCoreResources(
       ),
     ]);
 
-    const [skyPipeline, bakePipeline, bakeNormalsPipeline, terrainPipeline, waterPipeline] = await Promise.all([
+    const [
+      skyPipeline,
+      bakePipeline,
+      bakeNormalsPipeline,
+      terrainPipeline,
+      terrainBaseFloorPipeline,
+      waterPipeline,
+    ] = await Promise.all([
       ctx.device.createRenderPipelineAsync({
         label: 'terrainSkyDomePipeline',
         layout: 'auto',
         vertex: { module: skyMod, entryPoint: 'vs_main' },
-        fragment: { module: skyMod, entryPoint: 'fs_main', targets: [{ format: ctx.format }] },
+        fragment: { module: skyMod, entryPoint: 'fs_main', targets: [{ format: HDR_COLOR_FORMAT }] },
         primitive: { topology: 'triangle-list', cullMode: 'none' },
         depthStencil: {
           format: 'depth32float',
@@ -268,12 +287,24 @@ function getOrCreateSharedTerrainCoreResources(
         label: 'terrainPatchPipeline',
         layout: 'auto',
         vertex: { module: terrainMod, entryPoint: 'vs_main' },
-        fragment: { module: terrainMod, entryPoint: 'fs_main', targets: [{ format: ctx.format }] },
+        fragment: { module: terrainMod, entryPoint: 'fs_main', targets: [{ format: HDR_COLOR_FORMAT }] },
         primitive: { topology: 'triangle-list', frontFace: 'ccw', cullMode: 'back' },
         depthStencil: {
           format: 'depth32float',
           depthWriteEnabled: true,
           depthCompare: 'greater',
+        },
+      }),
+      ctx.device.createRenderPipelineAsync({
+        label: 'terrainBaseFloorPipeline',
+        layout: 'auto',
+        vertex: { module: terrainMod, entryPoint: 'vs_main' },
+        fragment: { module: terrainMod, entryPoint: 'fs_main', targets: [{ format: HDR_COLOR_FORMAT }] },
+        primitive: { topology: 'triangle-list', frontFace: 'ccw', cullMode: 'back' },
+        depthStencil: {
+          format: 'depth32float',
+          depthWriteEnabled: false,
+          depthCompare: 'greater-equal',
         },
       }),
       ctx.device.createRenderPipelineAsync({
@@ -285,7 +316,7 @@ function getOrCreateSharedTerrainCoreResources(
           entryPoint: 'fs_water',
           targets: [
             {
-              format: ctx.format,
+              format: HDR_COLOR_FORMAT,
               blend: {
                 color: {
                   srcFactor: 'src-alpha',
@@ -337,6 +368,7 @@ function getOrCreateSharedTerrainCoreResources(
       bakePipeline,
       bakeNormalsPipeline,
       terrainPipeline,
+      terrainBaseFloorPipeline,
       waterPipeline,
       ringVertsBuf,
       solidIndexBuf,
@@ -356,14 +388,17 @@ function getOrCreateSharedTerrainCoreResources(
 }
 
 /**
- * Warms up WebGPU terrain core and prop pipelines in the background while the
+ * Warms up WebGPU terrain core, HDR post, and prop pipelines in the background while the
  * user is inspecting the Globe/Map so switching to Overview/First-Person is instant.
  */
 export function prewarmTerrainResources(): void {
   void getSharedPlanetGpuDevice()
     .then(async (dev) => {
       if (!dev) return;
-      await getOrCreateSharedTerrainCoreResources(dev);
+      await Promise.all([
+        getOrCreateSharedTerrainCoreResources(dev),
+        createSharedHdrPostResources(dev.device, dev.format),
+      ]);
       void getOrCreateSharedPropResources(dev);
     })
     .catch(() => {});
@@ -627,6 +662,8 @@ export const TerrainViewportCanvas = React.forwardRef<
       climateSim: PlanetClimateSim;
       canvasCtx: GPUCanvasContext;
       res: SharedTerrainCoreResources;
+      hdrRes: SharedHdrPostResources;
+      hdrState: CanvasHdrPostState;
       propRes: SharedPropResources | null;
       splatRes: SharedGroundSplatResources | null;
       skyBuf: GPUBuffer;
@@ -661,6 +698,7 @@ export const TerrainViewportCanvas = React.forwardRef<
       bakeBG: GPUBindGroup;
       bakeNormalsBG: GPUBindGroup;
       terrainBG: GPUBindGroup;
+      terrainBaseFloorBG: GPUBindGroup;
       waterBG: GPUBindGroup;
       depthTex: GPUTexture | null;
       depthW: number;
@@ -843,10 +881,13 @@ export const TerrainViewportCanvas = React.forwardRef<
           getSharedPlanetAtlas(),
         ]);
         if (!ctx || !atlas || cancelled) return;
-        // Start core terrain AND prop pipeline compilation in parallel immediately
+        // Start core terrain, HDR post, AND prop pipeline compilation in parallel immediately
         const propsPromise = getOrCreateSharedPropResources(ctx);
-        const res = await getOrCreateSharedTerrainCoreResources(ctx);
-        if (!res || cancelled) return;
+        const [res, hdrRes] = await Promise.all([
+          getOrCreateSharedTerrainCoreResources(ctx),
+          createSharedHdrPostResources(ctx.device, ctx.format),
+        ]);
+        if (!res || !hdrRes || cancelled) return;
 
         const canvasCtx = canvas.getContext('webgpu');
         if (!canvasCtx) return;
@@ -954,6 +995,24 @@ export const TerrainViewportCanvas = React.forwardRef<
             { binding: 6, resource: { buffer: cityPointsBuf } },
           ],
         });
+        const terrainBaseFloorBG = ctx.device.createBindGroup({
+          layout: res.terrainBaseFloorPipeline.getBindGroupLayout(0),
+          entries: [
+            { binding: 0, resource: { buffer: terrainBuf } },
+            { binding: 1, resource: { buffer: res.ringVertsBuf } },
+            { binding: 2, resource: { buffer: bakedSamplesBuf } },
+            { binding: 3, resource: { buffer: bakedLandformsBuf } },
+            { binding: 4, resource: { buffer: bakedNormalsBuf } },
+            { binding: 5, resource: { buffer: ringMetaBuf } },
+            { binding: 6, resource: { buffer: cityPointsBuf } },
+          ],
+        });
+        const hdrState = createCanvasHdrPostState(
+          ctx.device,
+          hdrRes,
+          Math.max(2, canvas.width || 640),
+          Math.max(2, canvas.height || 360)
+        );
         const waterBG = ctx.device.createBindGroup({
           layout: res.waterPipeline.getBindGroupLayout(0),
           entries: [
@@ -974,6 +1033,8 @@ export const TerrainViewportCanvas = React.forwardRef<
           climateSim: atlas.climateSim,
           canvasCtx,
           res,
+          hdrRes,
+          hdrState,
           propRes: null as SharedPropResources | null,
           splatRes: null as SharedGroundSplatResources | null,
           skyBuf,
@@ -1002,6 +1063,7 @@ export const TerrainViewportCanvas = React.forwardRef<
           bakeBG,
           bakeNormalsBG,
           terrainBG,
+          terrainBaseFloorBG,
           waterBG,
           depthTex: null,
           depthW: 0,
@@ -1031,8 +1093,8 @@ export const TerrainViewportCanvas = React.forwardRef<
         setGpuReady(true);
         sampleGroundHeight(true);
 
-        // Attach props asynchronously as soon as they finish compiling — zero delay to first terrain frame
-        const splatsPromise = createSharedGroundSplatResources(ctx.device, ctx.format);
+        // Attach props & linear HDR 3DGS splats asynchronously — zero delay to first terrain frame
+        const splatsPromise = createSharedGroundSplatResources(ctx.device, HDR_COLOR_FORMAT);
         void Promise.all([propsPromise, splatsPromise]).then(([propRes, splatRes]) => {
           if (!propRes || cancelled || curGpu.destroyed) return;
           curGpu.propRes = propRes;
@@ -1076,6 +1138,7 @@ export const TerrainViewportCanvas = React.forwardRef<
           try { g.centerHeightsReadBuf.unmap(); } catch {}
           try { g.groundProbeReadBuf.unmap(); } catch {}
           g.depthTex?.destroy();
+          destroyCanvasHdrPostState(g.hdrState);
           g.skyBuf.destroy();
           g.bakeBuf.destroy();
           g.ringMetaBuf.destroy();
@@ -1326,6 +1389,9 @@ export const TerrainViewportCanvas = React.forwardRef<
           g.depthW = w;
           g.depthH = h;
         }
+        if (g.hdrState.width !== w || g.hdrState.height !== h) {
+          resizeCanvasHdrPostState(g.ctx.device, g.hdrRes, g.hdrState, w, h);
+        }
 
         // Zero-latency bilinear sampling from the widened 25×25 Ring 0 window (atomic origin!)
         if (s.centerHeights) {
@@ -1519,10 +1585,8 @@ export const TerrainViewportCanvas = React.forwardRef<
         const splatBudget = useHybridSplats ? resolveSplatBudget(gfx, 'webgpu') : null;
         sf[68] = p.resolvedRadiusM * 0.001;
         sf[69] = p.palette.isNoSurface ? 1 : 0;
-        sf[70] =
-          useHybridSplats && splatBudget && splatBudget.groundSkyCloudSplats > 0
-            ? 0
-            : cloudsQualityToInt(gfx.cloudsQuality);
+        // Keep continuous raymarched volumetric clouds active even when splat cloud fringes are enabled
+        sf[70] = cloudsQualityToInt(gfx.cloudsQuality);
         sf[71] = 0;
         g.skyU32.set(g.paramsStaging.u32, 72); // bytes 288..351
         g.ctx.device.queue.writeBuffer(g.skyBuf, 0, g.skyStaging);
@@ -1856,6 +1920,7 @@ export const TerrainViewportCanvas = React.forwardRef<
             camPos: [s.frame.camOffsetEastM, camState.camHeightM, -s.frame.camOffsetNorthM],
             camFwd: camState.lookDirLocal,
             tileRelCam: camState.tileRelCam,
+            sunDir: sunLocal,
             viewMat: g.viewMat,
             projMat: g.projMat,
             viewport: [w, h],
@@ -1872,7 +1937,7 @@ export const TerrainViewportCanvas = React.forwardRef<
         const pass = enc.beginRenderPass({
           colorAttachments: [
             {
-              view: g.canvasCtx.getCurrentTexture().createView(),
+              view: g.hdrState.hdrColorView,
               loadOp: 'clear',
               storeOp: 'store',
               clearValue: { r: 0.012, g: 0.018, b: 0.036, a: 1 },
@@ -1910,7 +1975,8 @@ export const TerrainViewportCanvas = React.forwardRef<
           );
         }
 
-        // Draw 12 nested geo-clipmap rings (in Full Splat mode, Rings 0..5 are replaced by 2DGS terrain surfels)
+        // Draw 12 nested geo-clipmap rings (in Full Splat mode, Rings 0..5 also paint a depth-write-off base floor
+        // back-to-front so 0.00% black void can leak between surfels while every 3DGS surfel renders on top!)
         const maxActiveRing =
           isFp && gfx.terrainDetail === 'low' ? CLIPMAP_RING_COUNT - 2 : CLIPMAP_RING_COUNT;
         const startRing = isFullSplats ? 6 : 1;
@@ -1924,6 +1990,20 @@ export const TerrainViewportCanvas = React.forwardRef<
         for (let L = startRing; L < maxActiveRing; L++) {
           if (visibleRings[L]) {
             pass.drawIndexed(g.res.hollowIndexCount, 1, 0, 0, L);
+          }
+        }
+        if (isFullSplats) {
+          pass.setPipeline(g.res.terrainBaseFloorPipeline);
+          pass.setBindGroup(0, g.terrainBaseFloorBG);
+          pass.setIndexBuffer(g.res.hollowIndexBuf, 'uint32');
+          for (let L = 5; L >= 1; L--) {
+            if (visibleRings[L]) {
+              pass.drawIndexed(g.res.hollowIndexCount, 1, 0, 0, L);
+            }
+          }
+          if (visibleRings[0]) {
+            pass.setIndexBuffer(g.res.solidIndexBuf, 'uint32');
+            pass.drawIndexed(g.res.solidIndexCount, 1, 0, 0, 0);
           }
         }
 
@@ -1970,6 +2050,37 @@ export const TerrainViewportCanvas = React.forwardRef<
         }
 
         pass.end();
+
+        // Linear HDR -> Half-Res Soft-Knee Bloom -> Sun-Shafts -> ACES Filmic Tone Mapping -> Swapchain
+        const vp = g.vpMat;
+        const sunClipX = vp[0] * sunLocal[0] + vp[4] * sunLocal[1] + vp[8] * sunLocal[2];
+        const sunClipY = vp[1] * sunLocal[0] + vp[5] * sunLocal[1] + vp[9] * sunLocal[2];
+        const sunClipW = vp[3] * sunLocal[0] + vp[7] * sunLocal[1] + vp[11] * sunLocal[2];
+        const sunInFront = sunClipW > 0.01;
+        const sunNdcX = sunInFront ? clamp(sunClipX / sunClipW, -2.5, 2.5) : 0;
+        const sunNdcY = sunInFront ? clamp(sunClipY / sunClipW, -2.5, 2.5) : 0;
+        const sunLookDot =
+          camState.lookDirLocal[0] * sunLocal[0] +
+          camState.lookDirLocal[1] * sunLocal[1] +
+          camState.lookDirLocal[2] * sunLocal[2];
+        const sunDay = clamp((sunLocal[1] + 0.06) / 0.24, 0, 1);
+        const sunShaftStrength =
+          sunInFront && underwaterDepthM <= 0.1
+            ? clamp((sunLookDot - 0.15) / 0.75, 0, 1) * sunDay * clamp(localSkyOpacity * 0.85 + 0.15, 0, 1)
+            : 0;
+        encodeHdrPostPasses(
+          g.ctx.device,
+          enc,
+          g.hdrRes,
+          g.hdrState,
+          g.canvasCtx.getCurrentTexture().createView(),
+          {
+            sunScreenNdc: [sunNdcX, sunNdcY],
+            sunShaftStrength,
+            starTintRgb: hexToRgb01(p.palette.starColorHex),
+          }
+        );
+
         g.ctx.device.queue.submit([enc.finish()]);
 
         if (shouldMapCenter) {

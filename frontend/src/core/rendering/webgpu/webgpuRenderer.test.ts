@@ -113,7 +113,7 @@ describe('GPU Backend Telemetry Store', () => {
     resetGpuFps();
   });
 
-  it('shares a single GPUDevice, retries bare requestDevice, and resets on device.lost', async () => {
+  it('shares a single GPUDevice, requests clamped high limits, retries gracefully, and resets on device.lost', async () => {
     resetSharedWebGPUDevice();
     const origNav = (globalThis as { navigator?: unknown }).navigator;
     const makeFakeDevice = () => {
@@ -129,11 +129,16 @@ describe('GPU Backend Telemetry Store', () => {
     const dev2 = fake2.device;
     const requestDevice = vi
       .fn()
+      .mockRejectedValueOnce(new Error('limits unsupported'))
       .mockRejectedValueOnce(new Error('feature unsupported'))
       .mockResolvedValueOnce(dev1)
       .mockResolvedValueOnce(dev2);
     const requestAdapter = vi.fn().mockResolvedValue({
       features: new Set(['shader-f16']),
+      limits: {
+        maxStorageBufferBindingSize: 2_147_483_648,
+        maxBufferSize: 4_294_967_296,
+      },
       requestDevice,
     });
     Object.defineProperty(globalThis, 'navigator', {
@@ -150,9 +155,16 @@ describe('GPU Backend Telemetry Store', () => {
       expect(b).toBe(dev1);
       expect(c).toBe(dev1);
       expect(requestAdapter).toHaveBeenCalledTimes(1);
-      expect(requestDevice).toHaveBeenCalledTimes(2);
-      expect(requestDevice).toHaveBeenNthCalledWith(1, { requiredFeatures: ['shader-f16'] });
-      expect(requestDevice).toHaveBeenNthCalledWith(2);
+      expect(requestDevice).toHaveBeenCalledTimes(3);
+      expect(requestDevice).toHaveBeenNthCalledWith(1, {
+        requiredFeatures: ['shader-f16'],
+        requiredLimits: {
+          maxStorageBufferBindingSize: 1_073_741_824,
+          maxBufferSize: 2_147_483_648,
+        },
+      });
+      expect(requestDevice).toHaveBeenNthCalledWith(2, { requiredFeatures: ['shader-f16'] });
+      expect(requestDevice).toHaveBeenNthCalledWith(3);
 
       fake1.resolveLost({ reason: 'unknown', message: 'simulated loss' });
       await new Promise((r) => setTimeout(r, 0));

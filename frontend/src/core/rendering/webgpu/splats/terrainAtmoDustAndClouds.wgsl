@@ -1,10 +1,11 @@
-// Zook Astro — Procedural 3DGS Atmospheric Ground Mist, Backlit Motes & Fractal Sky Clouds (WGSL)
+// Zook Astro — Procedural 3DGS Sweeping Ground Dust Streamers, Sunlit Motes & Wispy Sky Cloud Fringes (WGSL)
 //
-// Portions adapted from Gaussian-Splat-Lite (`storm-meadow`, `infinite-meadow/clouds.js`,
-// Apache-2.0): windward crest mist wisps, backlit airborne pollen/ash motes, multi-scale
-// fractal cumulus towers (80 puffs/bank) + sheared cirrus streaks, and 6-step optical-depth
-// (`tau`) sun-marching with dual-lobe Henyey-Greenstein forward scattering.
-// Concatenated after `samplePlanet.wgsl` + `planetCellNoise.wgsl`. Uses `atmoEmitBGL`.
+// Portions adapted from Gaussian-Splat-Lite (`storm-meadow/dust.js`, `infinite-meadow/clouds.js`,
+// Apache-2.0): wind-stretched atmospheric dust veils & mist ribbons lifting off windward ridges
+// and sweeping across grass with canopy shadow darkening + HDR backlit gold glow, low-skimming
+// backlit seed/pollen flecks, and ultra-soft wispy cloud-edge fringes blending seamlessly onto
+// `terrainSkyDome.wgsl`'s continuous volumetric raymarched cloud deck.
+// Concatenated after `samplePlanet.wgsl` + `planetCellNoise.wgsl`. Uses `terrainEmitBGL`.
 
 struct TerrainUniforms {
   viewProj: mat4x4<f32>, planet: PlanetParams, anchorDir: vec4<f32>, east: vec4<f32>, north: vec4<f32>,
@@ -20,16 +21,18 @@ struct ClipmapRingMeta {
 
 struct SplatAttr { scaleAlpha: vec4<f32>, quatColor: vec4<u32> };
 
+// Locked 192-byte cross-worker `SplatEmitUniforms` layout (`shadowOriginSpan` at bytes 176..191).
 struct SplatEmitUniforms {
-  counts: vec4<u32>,      // .x = maxSplats, .y = nearCanopyCap, .z = terrainSubDiv, .w = grassBladeBudget
-  treeCfg: vec4<u32>,     // .x = lod0Puffs, .y = lod1Puffs, .z = fullTerrainMode, .w = ringCount
-  env: vec4<f32>,         // .x = cloudCov, .y = timeSec, .z = sizeScale, .w = lodScale
-  camMeta: vec4<f32>,     // .x = hasBio, .y = hasLiquid, .z = isMolten, .w = isNoSurface
-  windMeta: vec4<f32>,    // .x = windStrength, .y = pixelRad, .z = skyCloudCount, .w = cloudQualityInt
-  gustTimes: vec4<f32>,   // last 4 manual gust timestamps (-99 if inactive)
-  cloudColor: vec4<f32>,  // .rgb = cloud albedo, .w = planetRadiusM
+  counts: vec4<u32>,           // .x = maxSplats, .y = nearCanopyCap, .z = terrainSubDiv, .w = grassBladeBudget
+  treeCfg: vec4<u32>,          // .x = lod0Puffs, .y = lod1Puffs, .z = fullTerrainMode, .w = ringCount
+  env: vec4<f32>,              // .x = cloudCov, .y = timeSec, .z = sizeScale, .w = lodScale
+  camMeta: vec4<f32>,          // .x = hasBio, .y = hasLiquid, .z = isMolten, .w = isNoSurface
+  windMeta: vec4<f32>,         // .x = windStrength, .y = pixelRad, .z = skyCloudCount, .w = cloudQualityInt
+  gustTimes: vec4<f32>,        // last 4 manual gust timestamps (-99 if inactive)
+  cloudColor: vec4<f32>,       // .rgb = cloud albedo, .w = planetRadiusM
   wake0: vec4<f32>, wake1: vec4<f32>, wake2: vec4<f32>,
-  extraCounts: vec4<u32>, // .x = atmoDustSplats, .y = skyCloudSplats, .z = grassMaxCap, .w = 0u
+  extraCounts: vec4<u32>,      // .x = atmoDustSplats, .y = skyCloudSplats, .z = grassMaxCap, .w = packedCamFwdEN
+  shadowOriginSpan: vec4<f32>, // .x = camAnchorEast, .y = camAnchorNorth, .z = shadowSpanM, .w = 1/max(0.24, sunDir.y)
 };
 
 @group(0) @binding(0) var<uniform> u: TerrainUniforms;
@@ -41,6 +44,8 @@ struct SplatEmitUniforms {
 @group(0) @binding(6) var<storage, read_write> splatPosShape: array<vec4<f32>>;
 @group(0) @binding(7) var<storage, read_write> splatAttrs: array<SplatAttr>;
 @group(0) @binding(8) var<storage, read_write> emittedCount: atomic<u32>;
+@group(0) @binding(9) var canopyShadowTex: texture_2d<f32>;
+@group(0) @binding(10) var canopyShadowSampler: sampler;
 
 fn adHash1(n: u32) -> f32 {
   var x = ((n >> 16u) ^ n) * 0x45d9f3bu;
@@ -61,23 +66,24 @@ fn adQuatFromBasis(c0: vec3<f32>, c1: vec3<f32>, c2: vec3<f32>) -> vec4<f32> {
   let tr = c0.x + c1.y + c2.z;
   var q: vec4<f32>;
   if (tr > 0.0) {
-    let s = sqrt(max(1e-8, tr + 1.0)) * 2.0;
-    q = vec4<f32>((c1.z - c2.y) / s, (c2.x - c0.z) / s, (c0.y - c1.x) / s, 0.25 * s);
+    let sc = sqrt(max(1e-8, tr + 1.0)) * 2.0;
+    q = vec4<f32>((c1.z - c2.y) / sc, (c2.x - c0.z) / sc, (c0.y - c1.x) / sc, 0.25 * sc);
   } else if (c0.x > c1.y && c0.x > c2.z) {
-    let s = sqrt(max(1e-8, 1.0 + c0.x - c1.y - c2.z)) * 2.0;
-    q = vec4<f32>(0.25 * s, (c1.x + c0.y) / s, (c2.x + c0.z) / s, (c1.z - c2.y) / s);
+    let sc = sqrt(max(1e-8, 1.0 + c0.x - c1.y - c2.z)) * 2.0;
+    q = vec4<f32>(0.25 * sc, (c1.x + c0.y) / sc, (c2.x + c0.z) / sc, (c1.z - c2.y) / sc);
   } else if (c1.y > c2.z) {
-    let s = sqrt(max(1e-8, 1.0 + c1.y - c0.x - c2.z)) * 2.0;
-    q = vec4<f32>((c1.x + c0.y) / s, 0.25 * s, (c2.y + c1.z) / s, (c2.x - c0.z) / s);
+    let sc = sqrt(max(1e-8, 1.0 + c1.y - c0.x - c2.z)) * 2.0;
+    q = vec4<f32>((c1.x + c0.y) / sc, 0.25 * sc, (c2.y + c1.z) / sc, (c2.x - c0.z) / sc);
   } else {
-    let s = sqrt(max(1e-8, 1.0 + c2.z - c0.x - c1.y)) * 2.0;
-    q = vec4<f32>((c2.x + c0.z) / s, (c2.y + c1.z) / s, 0.25 * s, (c0.y - c1.x) / s);
+    let sc = sqrt(max(1e-8, 1.0 + c2.z - c0.x - c1.y)) * 2.0;
+    q = vec4<f32>((c2.x + c0.z) / sc, (c2.y + c1.z) / sc, 0.25 * sc, (c0.y - c1.x) / sc);
   }
   return normalize(q);
 }
 
 fn adWriteSplat(slot: u32, pos: vec3<f32>, shapeAmt: f32, scaleV: vec3<f32>, alphaV: f32, qIn: vec4<f32>, rgbIn: vec3<f32>, flagsF: f32) {
   let q = normalize(qIn);
+  // Linear HDR radiance clamped safely to 16.0 for IEEE-754 f16 packing
   let rgb = clamp(rgbIn, vec3<f32>(0.0), vec3<f32>(16.0));
   splatPosShape[slot] = vec4<f32>(pos, shapeAmt);
   splatAttrs[slot] = SplatAttr(
@@ -91,9 +97,9 @@ fn adWindDir() -> vec2<f32> {
   return vec2<f32>(cos(ang), sin(ang));
 }
 
-fn adWrapEN(raw: vec2<f32>, camEN: vec2<f32>, spanM: f32) -> vec2<f32> {
+fn adWrapEN(raw: vec2<f32>, anchorEN: vec2<f32>, spanM: f32) -> vec2<f32> {
   let boxW = spanM * 2.0;
-  return camEN + (fract((raw - camEN) / boxW + vec2<f32>(0.5)) - vec2<f32>(0.5)) * boxW;
+  return anchorEN + (fract((raw - anchorEN) / boxW + vec2<f32>(0.5)) - vec2<f32>(0.5)) * boxW;
 }
 
 fn adGustBoost(posEN: vec2<f32>, camEN: vec2<f32>, windDir: vec2<f32>, timeSec: f32) -> f32 {
@@ -105,10 +111,33 @@ fn adGustBoost(posEN: vec2<f32>, camEN: vec2<f32>, windDir: vec2<f32>, timeSec: 
     let dt = timeSec - tTrig;
     if (dt > 0.0 && dt < 12.0) {
       let dFront = alongCam - (dt * 19.0 - 28.0);
-      boost = boost + exp(-dFront * dFront * 0.0065) * exp(-dt * 0.22) * 1.4;
+      boost = boost + exp(-dFront * dFront * 0.0065) * exp(-dt * 0.22) * 1.45;
     }
   }
   return boost;
+}
+
+// 4-layer volumetric canopy transmittance lookup (matches `terrainCanopyShadow.wgsl`).
+fn adSampleCanopyShadow(eastM: f32, northM: f32, heightAboveGroundM: f32) -> f32 {
+  if (se.shadowOriginSpan.z <= 1.0) { return 1.0; }
+  let sunSlope = vec2<f32>(u.sunDir.x, -u.sunDir.z) * se.shadowOriginSpan.w;
+  let shearedEN = vec2<f32>(eastM, northM) - sunSlope * clamp(heightAboveGroundM, 0.0, 26.0);
+  let suv = (shearedEN - se.shadowOriginSpan.xy) / max(se.shadowOriginSpan.z, 1.0) + vec2<f32>(0.5);
+  let inEdge = smoothstep(0.01, 0.07, suv.x) * smoothstep(0.01, 0.07, suv.y)
+             * (1.0 - smoothstep(0.93, 0.99, suv.x)) * (1.0 - smoothstep(0.93, 0.99, suv.y));
+  let sh = textureSampleLevel(canopyShadowTex, canopyShadowSampler, clamp(suv, vec2<f32>(0.01), vec2<f32>(0.99)), 0.0);
+  let h = max(0.0, heightAboveGroundM);
+  var bandVal: f32 = 1.0;
+  if (h < 3.0) {
+    bandVal = mix(sh.r, sh.g, h / 3.0);
+  } else if (h < 8.0) {
+    bandVal = mix(sh.g, sh.b, (h - 3.0) / 5.0);
+  } else if (h < 15.0) {
+    bandVal = mix(sh.b, sh.a, (h - 8.0) / 7.0);
+  } else {
+    bandVal = mix(sh.a, 1.0, clamp((h - 15.0) / 7.0, 0.0, 1.0));
+  }
+  return mix(1.0, bandVal, inEdge);
 }
 
 struct AdGroundSample { valid: bool, heightM: f32, moist: f32, normalV: vec3<f32>, slope: f32 };
@@ -140,19 +169,19 @@ fn adSampleGround(eastM: f32, northM: f32) -> AdGroundSample {
 fn adCloudDensitySample(sp: vec3<f32>, baseAlt: f32, deckThick: f32, thresh: f32, seed: u32, isCirrus: bool) -> f32 {
   let altRel = (sp.y - baseAlt) / max(120.0, deckThick);
   let vEnv = select(
-    smoothstep(-0.08, 0.12, altRel) * (1.0 - smoothstep(0.60, 1.08, altRel)),
+    smoothstep(-0.08, 0.14, altRel) * (1.0 - smoothstep(0.55, 1.06, altRel)),
     smoothstep(-0.22, 0.25, altRel) * (1.0 - smoothstep(0.55, 1.15, altRel)),
     isCirrus
   );
   if (vEnv <= 0.005) { return 0.0; }
-  let macroFreq = select(0.00017, 0.00011, isCirrus);
+  let macroFreq = select(0.00016, 0.00010, isCirrus);
   let macroN = fbm3D(vec3<f32>(sp.x * macroFreq, sp.y * 0.00008, -sp.z * macroFreq), seed + 911u, 3);
-  let billowN = fbm3D(vec3<f32>(sp.x * 0.00052, sp.y * 0.00034, -sp.z * 0.00052), seed + 2311u, 2);
+  let billowN = fbm3D(vec3<f32>(sp.x * 0.00048, sp.y * 0.00032, -sp.z * 0.00048), seed + 2311u, 2);
   let combined = macroN - (1.0 - billowN) * select(0.18, 0.10, isCirrus);
   return smoothstep(thresh - 0.07, thresh + 0.22, combined) * vEnv;
 }
 
-// ── Entrypoint 1: Ground Mist Wisps & Backlit Pollen / Seed / Ash Motes ───────
+// ── Entrypoint 1: Dramatic `#storm-meadow/dust.js` Sweeping Ground Dust Streamers & Sunlit Flecks ──
 @compute @workgroup_size(64, 1, 1)
 fn cs_emit_atmo_dust_splats(@builtin(global_invocation_id) gid: vec3<u32>) {
   let maxDust = se.extraCounts.x;
@@ -161,12 +190,18 @@ fn cs_emit_atmo_dust_splats(@builtin(global_invocation_id) gid: vec3<u32>) {
   if (gid.x >= maxDust || maxDust == 0u || se.camMeta.w > 0.5 || (pressureBar < 0.002 && !isMolten) || atomicLoad(&emittedCount) >= se.counts.x) { return; }
 
   let idx = gid.x;
-  let isMist = (idx % 12u) == 0u;
+  let lane = idx % 8u;
+  let isStreamer = lane < 5u;
+  // Cap overlapping sweeping ribbons (~320 total) so high splat budgets never form an opaque fog wall
+  if (isStreamer && idx >= 512u) { return; }
   let seed = u.planet.planetSeed;
   let h = adHash3(idx * 1664525u + seed * 1013904223u + 733u);
   let h2 = adHash3(idx * 2246822519u + seed * 3266489917u + 2917u);
 
   let camEN = vec2<f32>(-u.tileRelCam.x, u.tileRelCam.z);
+  let camFwdRaw = unpack2x16float(se.extraCounts.w);
+  let fwdLen = length(camFwdRaw);
+  let camFwdEN = select(vec2<f32>(0.0, 1.0), camFwdRaw / max(fwdLen, 1e-4), fwdLen > 0.1);
   let timeSec = se.env.y;
   let windStr = clamp(se.windMeta.x, 0.0, 1.8);
   let windDir = adWindDir();
@@ -174,53 +209,94 @@ fn cs_emit_atmo_dust_splats(@builtin(global_invocation_id) gid: vec3<u32>) {
 
   let L = normalize(u.sunDir.xyz);
   let dayFactor = smoothstep(-0.14, 0.28, L.y);
+  let twilight = smoothstep(-0.18, 0.04, L.y) * (1.0 - smoothstep(0.04, 0.32, L.y));
   let atmo = clamp(u.cameraMeta.y, 0.0, 1.0);
-  let starTint = mix(vec3<f32>(1.0), u.starColor.rgb, 0.34);
-  let skyTint = mix(vec3<f32>(0.05, 0.07, 0.12), mix(u.skyHorizon.rgb, se.cloudColor.rgb, 0.45), dayFactor);
+  let starTint = mix(vec3<f32>(1.0), u.starColor.rgb, 0.36);
+  let skyTint = mix(vec3<f32>(0.04, 0.06, 0.11), mix(u.skyHorizon.rgb, se.cloudColor.rgb, 0.42), dayFactor);
   let sizeMul = clamp(se.env.z, 0.6, 1.6);
 
-  if (isMist) {
-    let spanM = 160.0;
-    let posEN = adWrapEN((h.xy - vec2<f32>(0.5)) * spanM * 2.0 + windDir * (timeSec * (2.8 + windStr * 5.2)), camEN, spanM);
+  if (isStreamer) {
+    // Two distance bands: near sweeping grass ribbons (8..58 m) + ridge/valley mist veils (35..145 m)
+    let isNearRibbon = lane < 3u;
+    let spanM = select(140.0, 58.0, isNearRibbon);
+    let anchorEN = camEN + camFwdEN * (spanM * 0.34);
+    let speedMps = select(4.5 + windStr * 7.8, 3.2 + windStr * 6.4, isNearRibbon) * (0.78 + h2.x * 0.44);
+    let swirlCross = sin(timeSec * (0.55 + h2.y * 0.50) + h.z * 6.28318) * select(6.5, 2.8, isNearRibbon);
+    let rawEN = (h.xy - vec2<f32>(0.5)) * spanM * 2.0 + windDir * (timeSec * speedMps) + windPerp * swirlCross;
+    let posEN = adWrapEN(rawEN, anchorEN, spanM);
     let horizDist = length(posEN - camEN);
-    if (horizDist < 7.0 || horizDist > spanM * 0.94) { return; }
+    let minD = select(22.0, 4.5, isNearRibbon);
+    let maxD = select(145.0, 68.0, isNearRibbon);
+    if (horizDist < minD || horizDist > maxD) { return; }
+
     let gs = adSampleGround(posEN.x, posEN.y);
     if (!gs.valid) { return; }
+
     let gustB = adGustBoost(posEN, camEN, windDir, timeSec);
     let slopeDot = dot(vec2<f32>(gs.normalV.x, -gs.normalV.z), -windDir);
-    let crestFactor = clamp(0.45 + gs.slope * 1.4 + max(0.0, slopeDot) * 0.75, 0.0, 1.0);
-    let anchorPos = vec3<f32>(posEN.x, gs.heightM + 0.45 + h.z * 1.85 + max(0.0, -slopeDot) * 1.2 + gustB * 0.7, -posEN.y);
-    let sight = anchorPos + u.tileRelCam.xyz;
-    if (length(sight) > 180.0) { return; }
-    let clip = u.viewProj * vec4<f32>(sight, 1.0);
-    if (clip.w <= 0.5) { return; }
-    let ndc = clip.xy / clip.w;
-    if (abs(ndc.x) > 1.38 || abs(ndc.y) > 1.38) { return; }
+    let windwardLift = max(0.0, slopeDot);
+    let crestFactor = clamp(0.42 + gs.slope * 1.45 + windwardLift * 0.85, 0.0, 1.0);
 
-    let edgeFade = smoothstep(7.0, 18.0, horizDist) * (1.0 - smoothstep(spanM * 0.65, spanM * 0.94, horizDist));
-    let atmoWeight = clamp(atmo * (0.45 + 0.55 * max(gs.moist, se.env.x)), 0.15, 1.0);
-    let alpha = clamp(mix(0.012, 0.038, crestFactor * atmoWeight * (0.72 + 0.28 * h2.x)) * edgeFade, 0.0, 0.04);
+    // Sweeping low across grass tops (0.28..1.85 m) and lifting off windward ridges (up to 3.4 m)
+    let liftH = select(
+      0.85 + h.z * 2.15 + windwardLift * 1.45 + gustB * 0.85,
+      0.24 + h.z * 1.15 + windwardLift * 0.72 + gustB * 0.42,
+      isNearRibbon
+    );
+    let anchorPos = vec3<f32>(posEN.x, gs.heightM + liftH, -posEN.y);
+    let sight = anchorPos + u.tileRelCam.xyz;
+    let camDist = length(sight);
+    if (camDist < minD || camDist > maxD + 18.0) { return; }
+    let clip = u.viewProj * vec4<f32>(sight, 1.0);
+    if (clip.w <= 0.4) { return; }
+    let ndc = clip.xy / clip.w;
+    if (abs(ndc.x) > 1.36 || abs(ndc.y) > 1.36) { return; }
+
+    // Ultra-low-opacity (0.014..0.036) silky sweeping veil alpha with smooth range fades
+    let edgeFade = smoothstep(minD, minD + select(16.0, 7.5, isNearRibbon), horizDist)
+                 * (1.0 - smoothstep(maxD * 0.66, maxD, horizDist));
+    let atmoWeight = clamp(atmo * (0.48 + 0.52 * max(gs.moist, se.env.x)), 0.22, 1.0);
+    let baseAlpha = mix(0.014, 0.036, clamp(crestFactor * atmoWeight * (0.62 + 0.38 * h2.x) + gustB * 0.16, 0.0, 1.0));
+    let alpha = clamp(baseAlpha * edgeFade, 0.0, 0.038);
     if (alpha < 0.004) { return; }
+
     let slot = atomicAdd(&emittedCount, 1u);
     if (slot >= se.counts.x) { return; }
 
-    let wAxis3 = normalize(vec3<f32>(windDir.x, clamp(-slopeDot * 0.24, -0.25, 0.35), -windDir.y));
+    // Wind-stretched ribbon aspect 3.2..5.5 oriented smoothly along terrain-following airflow
+    let pitchSlope = clamp(-slopeDot * 0.26 + windwardLift * 0.16, -0.28, 0.36);
+    let wAxis3 = normalize(vec3<f32>(windDir.x, pitchSlope, -windDir.y));
     let wSide3 = normalize(cross(wAxis3, vec3<f32>(0.0, 1.0, 0.0)));
-    let q = adQuatFromBasis(wAxis3, normalize(cross(wSide3, wAxis3)), wSide3);
-    let lenM = mix(5.5, 15.5, h2.y) * (1.0 + windStr * 0.25 + gustB * 0.20) * sizeMul;
-    let fwdGlow = pow(max(0.0, dot(normalize(sight), L)), 4.0) * 0.72 * dayFactor;
-    var mistCol = mix(skyTint, se.cloudColor.rgb * starTint, 0.45 + 0.35 * dayFactor) + starTint * fwdGlow;
-    if (isMolten) { mistCol = mix(mistCol, vec3<f32>(1.15, 0.44, 0.16), 0.72); }
-    mistCol = mistCol / (vec3<f32>(0.88) + mistCol * 0.30);
-    adWriteSplat(slot, anchorPos, 0.0, vec3<f32>(lenM, mix(1.1, 3.0, h2.z) * sizeMul, mix(3.2, 8.2, h.z) * sizeMul), alpha, q, mistCol, 0.0);
+    let wUp3 = normalize(cross(wSide3, wAxis3));
+    let q = adQuatFromBasis(wAxis3, wUp3, wSide3);
+
+    let aspect = mix(3.2, 5.5, h2.y);
+    let widM = select(mix(1.8, 3.4, h2.z), mix(0.75, 1.55, h2.z), isNearRibbon) * sizeMul;
+    let lenM = widM * aspect * (1.0 + windStr * 0.22 + gustB * 0.18);
+    let thickM = widM * mix(0.22, 0.38, h.z);
+
+    // Real canopy tree-shade darkening + vivid linear HDR backlit sunlit gold glow (1.5..2.8)
+    let canopySh = adSampleCanopyShadow(posEN.x, posEN.y, liftH);
+    let cosSun = max(0.0, dot(normalize(sight), L));
+    let fwdGold = pow(cosSun, 6.0) * 1.65 + pow(cosSun, 2.2) * 0.48;
+    let dustTint = mix(u.landLow.rgb * 1.15 + vec3<f32>(0.22, 0.18, 0.10), se.cloudColor.rgb, 0.42 + gs.moist * 0.35);
+    let shadeAmb = skyTint * (0.34 + 0.30 * canopySh);
+    let litBase = mix(shadeAmb, dustTint * starTint * (0.78 + 0.34 * dayFactor), canopySh * (0.38 + 0.62 * dayFactor));
+    let goldRimCol = mix(vec3<f32>(1.48, 1.12, 0.62), vec3<f32>(1.95, 0.92, 0.36), twilight * 0.85) * starTint;
+    var mistCol = litBase + goldRimCol * fwdGold * canopySh * (dayFactor + twilight * 1.15);
+    if (isMolten) {
+      mistCol = mix(mistCol, vec3<f32>(2.45, 0.72, 0.22) * (0.65 + 0.60 * h2.x), 0.76);
+    }
+
+    adWriteSplat(slot, anchorPos, 0.0, vec3<f32>(lenM, thickM, widM), alpha, q, mistCol, 0.0);
     return;
   }
 
-  // Subtle low-altitude backlit pollen / seed / ash motes (strictly bobY <= 1.85 m, zero sky snow dots)
-  if ((idx % 3u) != 0u) { return; }
-  let moteSpan = 28.0;
-  let swirlPh = timeSec * (1.2 + h2.x * 1.4) + h.z * 6.28318;
-  let driftEN = windDir * (timeSec * (1.6 + windStr * 4.4) * (0.75 + h2.y * 0.5)) + windPerp * (sin(swirlPh) * 1.8);
+  // Subtle low-skimming sunlit seed / pollen flecks (strictly bobY <= 1.6 m, zero sky snow dots)
+  if (lane > 6u) { return; }
+  let moteSpan = 26.0;
+  let swirlPh = timeSec * (1.25 + h2.x * 1.45) + h.z * 6.28318;
+  let driftEN = windDir * (timeSec * (1.8 + windStr * 4.6) * (0.75 + h2.y * 0.5)) + windPerp * (sin(swirlPh) * 1.6);
   let posEN = adWrapEN((h.xy - vec2<f32>(0.5)) * moteSpan * 2.0 + driftEN, camEN, moteSpan);
   let horizDist = length(posEN - camEN);
   if (horizDist < 1.8 || horizDist > moteSpan * 0.94) { return; }
@@ -228,44 +304,50 @@ fn cs_emit_atmo_dust_splats(@builtin(global_invocation_id) gid: vec3<u32>) {
   if (!gs.valid) { return; }
 
   let gustB = adGustBoost(posEN, camEN, windDir, timeSec);
-  let bobY = clamp(0.18 + h.z * 1.32 + sin(swirlPh * 1.35 + h2.z * 6.28) * 0.18 + gustB * 0.17, 0.14, 1.85);
+  let bobY = clamp(0.14 + h.z * 1.18 + sin(swirlPh * 1.35 + h2.z * 6.28) * 0.14 + gustB * 0.14, 0.12, 1.60);
   let anchorPos = vec3<f32>(posEN.x, gs.heightM + bobY, -posEN.y);
   let sight = anchorPos + u.tileRelCam.xyz;
   let camDist = length(sight);
-  if (camDist < 1.8 || camDist > 26.0) { return; }
+  if (camDist < 1.8 || camDist > 24.0) { return; }
   let clip = u.viewProj * vec4<f32>(sight, 1.0);
   if (clip.w <= 0.1) { return; }
   let ndc = clip.xy / clip.w;
-  if (abs(ndc.x) > 1.18 || abs(ndc.y) > 1.18) { return; }
+  if (abs(ndc.x) > 1.16 || abs(ndc.y) > 1.16) { return; }
 
   let viewDir = normalize(sight);
-  let skyFade = 1.0 - smoothstep(0.06, 0.24, viewDir.y);
+  let skyFade = 1.0 - smoothstep(0.05, 0.22, viewDir.y);
   if (skyFade <= 0.01) { return; }
   let slot = atomicAdd(&emittedCount, 1u);
   if (slot >= se.counts.x) { return; }
 
   let aaFloor = camDist * max(max(se.windMeta.y, 0.0007) * 0.42, 0.00032);
   let velEN = windDir * (1.0 + windStr + gustB) + windPerp * cos(swirlPh) * 0.35;
-  let vel3 = normalize(vec3<f32>(velEN.x, cos(swirlPh * 1.35) * 0.22 + gustB * 0.15, -velEN.y));
+  let vel3 = normalize(vec3<f32>(velEN.x, cos(swirlPh * 1.35) * 0.20 + gustB * 0.14, -velEN.y));
   let side3 = normalize(cross(vel3, vec3<f32>(0.0, 1.0, 0.0)));
   let q = adQuatFromBasis(vel3, normalize(cross(side3, vel3)), side3);
-  let moteLen = max((0.014 + (windStr + gustB) * 0.018) * sizeMul, aaFloor * 1.15);
-  let moteRad = max((0.006 + h2.z * 0.006) * sizeMul, aaFloor * 0.65);
+  let moteLen = max((0.014 + (windStr + gustB) * 0.016) * sizeMul, aaFloor * 1.10);
+  let moteRad = max((0.005 + h2.z * 0.005) * sizeMul, aaFloor * 0.60);
 
+  let canopySh = adSampleCanopyShadow(posEN.x, posEN.y, bobY);
   let sparkle = 0.50 + 0.50 * sin(timeSec * (4.2 + h2.x * 5.5) + h.x * 62.83);
-  let fwdSpark = pow(max(0.0, dot(viewDir, L)), 6.0) * 1.35 * dayFactor;
-  let rangeFade = smoothstep(1.8, 3.8, camDist) * (1.0 - smoothstep(16.0, 26.0, camDist)) * skyFade;
-  let alpha = clamp(mix(0.14, 0.34, sparkle * (0.38 + 0.62 * min(1.0, fwdSpark))) * rangeFade, 0.0, 0.34);
+  let fwdSpark = pow(max(0.0, dot(viewDir, L)), 6.0) * 1.85 * (dayFactor + twilight * 0.9) * canopySh;
+  let rangeFade = smoothstep(1.8, 3.8, camDist) * (1.0 - smoothstep(15.0, 24.0, camDist)) * skyFade;
+  let alpha = clamp(mix(0.10, 0.28, sparkle * (0.36 + 0.64 * min(1.0, fwdSpark))) * rangeFade, 0.0, 0.28);
 
-  var baseCol = mix(vec3<f32>(1.05, 0.96, 0.72), u.flora.rgb * vec3<f32>(1.25, 1.32, 0.82), 0.38);
+  var baseCol = mix(vec3<f32>(1.18, 1.02, 0.66), u.flora.rgb * vec3<f32>(1.30, 1.35, 0.80), 0.34);
   if (se.camMeta.x < 0.5) { baseCol = mix(u.landLow.rgb * 1.25, se.cloudColor.rgb, 0.45); }
-  if (isMolten) { baseCol = vec3<f32>(2.2, 0.62, 0.14); }
-  var lit = select(baseCol * (0.35 + 0.75 * dayFactor + fwdSpark) * starTint, baseCol * (0.95 + sparkle * 1.2), isMolten);
-  lit = lit / (vec3<f32>(0.88) + lit * 0.30);
+  if (isMolten) { baseCol = vec3<f32>(3.2, 0.78, 0.16); }
+  let lit = select(
+    baseCol * (0.24 + (0.78 * dayFactor + fwdSpark) * canopySh) * starTint,
+    baseCol * (0.95 + sparkle * 1.35),
+    isMolten
+  );
   adWriteSplat(slot, anchorPos, 0.0, vec3<f32>(moteLen, moteRad, moteRad), alpha, q, lit, 0.0);
 }
 
-// ── Entrypoint 2: Fractal Cumulus Towers (80 puffs/bank) & Sheared Cirrus (`flagsF = 1.0`) ──
+// ── Entrypoint 2: Ultra-Soft Wispy Cloud-Edge Tendrils (`flagsF = 1.0`) ──────
+// Blends seamlessly onto `terrainSkyDome.wgsl`'s continuous 20-step raymarched cloud deck
+// with wide wind-sheared low-opacity fringes (`alpha 0.025..0.075`) and zero discrete cotton balls.
 @compute @workgroup_size(64, 1, 1)
 fn cs_emit_sky_cloud_splats(@builtin(global_invocation_id) gid: vec3<u32>) {
   let maxClouds = select(u32(se.windMeta.z), se.extraCounts.y, se.extraCounts.y > 0u);
@@ -273,101 +355,67 @@ fn cs_emit_sky_cloud_splats(@builtin(global_invocation_id) gid: vec3<u32>) {
   if (gid.x >= maxClouds || maxClouds == 0u || se.windMeta.w < 0.5 || cov <= 0.02 || se.camMeta.w > 0.5 || atomicLoad(&emittedCount) >= se.counts.x) { return; }
 
   let idx = gid.x;
-  let bankSize: u32 = 80u;
+  let bankSize: u32 = 32u;
   let bankId = idx / bankSize;
   let subId = idx % bankSize;
-  let isCirrus = (bankId % 5u) == 0u;
+  let isCirrus = (bankId % 4u) == 0u;
   let seed = u.planet.planetSeed;
   let hb = adHash3(bankId * 2246822519u + seed * 3266489917u + 131u);
   let hp = adHash3(idx * 1664525u + bankId * 1013904223u + 577u);
   let hp2 = adHash3(idx * 374761393u + seed * 668265263u + 1993u);
 
   let camBaseAltM = max(0.0, u.cameraMeta.x) + max(0.0, -u.tileRelCam.y);
-  let spanM = select(14500.0, 21000.0, isCirrus);
+  let spanM = select(15000.0, 22000.0, isCirrus);
   let windDir = adWindDir();
   let windPerp = vec2<f32>(-windDir.y, windDir.x);
-  let windSpeed = (1.0 + clamp(se.windMeta.x, 0.0, 1.8) * 0.85) * select(11.0, 28.0, isCirrus);
+  let windSpeed = (1.0 + clamp(se.windMeta.x, 0.0, 1.8) * 0.85) * select(12.0, 28.0, isCirrus);
   let camEN = vec2<f32>(-u.tileRelCam.x, u.tileRelCam.z);
   let bankEN = adWrapEN((vec2<f32>(hb.x, hb.z) - vec2<f32>(0.5)) * spanM * 2.0 + windDir * (se.env.y * windSpeed), camEN, spanM);
 
-  // Flat cumulus condensation base 2.1–2.5 km; sweeping sheared cirrus 6.0–8.0 km
-  let bankBaseAlt = camBaseAltM + select(2100.0 + hb.y * 400.0, 6000.0 + hb.y * 2000.0, isCirrus);
-  let macroFreq = select(0.00017, 0.00011, isCirrus);
+  // Aligned to `terrainSkyDome.wgsl`: 2.0–4.4 km cumulus fringes + 7.2 km streaky cirrus wisps
+  let bankBaseAlt = camBaseAltM + select(2050.0 + hb.y * 450.0, 6800.0 + hb.y * 850.0, isCirrus);
+  let macroFreq = select(0.00016, 0.00010, isCirrus);
   let macroDens = fbm3D(vec3<f32>(bankEN.x * macroFreq, bankBaseAlt * 0.00008, bankEN.y * macroFreq), seed + 911u, 3);
-  let thresh = mix(0.68, 0.24, cov);
-  let bankMask = smoothstep(thresh - 0.06, thresh + 0.22, macroDens);
-  if (bankMask <= 0.05) { return; }
+  let thresh = mix(0.66, 0.22, cov);
+  let bankMask = smoothstep(thresh - 0.07, thresh + 0.22, macroDens);
+  if (bankMask <= 0.04) { return; }
 
-  let bankScale = (0.78 + hb.x * 0.52) * (0.72 + bankMask * 0.55);
-  let towerHeight = select((1320.0 + bankMask * 620.0) * (0.85 + hb.z * 0.30), 210.0, isCirrus);
+  let bankScale = (0.85 + hb.x * 0.55) * (0.78 + bankMask * 0.50);
+  let towerHeight = select((1350.0 + bankMask * 750.0) * (0.85 + hb.z * 0.30), 260.0, isCirrus);
   let sizeMul = clamp(se.env.z, 0.6, 1.6);
 
   var offEN = vec2<f32>(0.0);
   var liftY: f32 = 0.0;
   var heightFrac: f32 = 0.5;
-  var scaleV = vec3<f32>(160.0, 90.0, 120.0);
-  var puffAlphaBase: f32 = 0.48;
-  var fringeBoost: f32 = 0.0;
+  var scaleV = vec3<f32>(420.0, 95.0, 175.0);
+  var fringeAlpha: f32 = 0.045;
 
   if (isCirrus) {
+    // Wide wind-sheared high cirrus ribbons at ~7.2 km
     let ribbonId = f32(subId % 4u) - 1.5;
-    let alongT = f32(subId / 4u) / 19.0 - 0.5;
-    let streakLen = (2600.0 + hb.z * 1800.0) * bankScale;
-    let waveCross = sin(alongT * 5.2 + hb.x * 6.283 + ribbonId * 0.9) * 340.0 + ribbonId * 280.0;
-    offEN = windDir * (alongT * streakLen + (hp.x - 0.5) * 240.0) + windPerp * (waveCross + (hp.y - 0.5) * 190.0);
-    liftY = (hp.z - 0.25) * 180.0 + alongT * 140.0;
-    heightFrac = clamp(0.65 + hp.z * 0.35, 0.5, 1.0);
-    let endTaper = 1.0 - smoothstep(0.32, 0.52, abs(alongT));
-    let puffRad = (190.0 + bankMask * 210.0) * (0.65 + 0.35 * endTaper) * sizeMul;
-    scaleV = puffRad * vec3<f32>(3.1 + hp.x * 1.35, 0.15 + hp.z * 0.07, 0.58 + hp.y * 0.24);
-    puffAlphaBase = mix(0.11, 0.25, endTaper * (0.6 + 0.4 * hp2.x));
-    fringeBoost = 0.65;
+    let alongT = f32(subId / 4u) / 7.0 - 0.5;
+    let streakLen = (3200.0 + hb.z * 2100.0) * bankScale;
+    let waveCross = sin(alongT * 4.8 + hb.x * 6.283 + ribbonId * 0.85) * 420.0 + ribbonId * 340.0;
+    offEN = windDir * (alongT * streakLen + (hp.x - 0.5) * 320.0) + windPerp * (waveCross + (hp.y - 0.5) * 240.0);
+    liftY = (hp.z - 0.35) * 210.0 + alongT * 120.0;
+    heightFrac = clamp(0.68 + hp.z * 0.32, 0.5, 1.0);
+    let endTaper = 1.0 - smoothstep(0.28, 0.52, abs(alongT));
+    let wRad = (280.0 + bankMask * 240.0) * (0.72 + 0.28 * endTaper) * sizeMul;
+    scaleV = wRad * vec3<f32>(3.8 + hp.x * 1.4, 0.14 + hp.z * 0.06, 0.82 + hp.y * 0.32);
+    fringeAlpha = mix(0.025, 0.058, endTaper * (0.55 + 0.45 * hp2.x));
   } else {
-    let goldenAng = f32(subId) * 2.3999632 + hp.x * 0.48;
+    // Broad wind-sheared wispy cloud-edge fringes hugging cumulus tops & flanks (zero cotton balls!)
+    let goldenAng = f32(subId) * 2.3999632 + hp.x * 0.55;
     let gDir = vec2<f32>(cos(goldenAng), sin(goldenAng));
-    if (subId < 24u) {
-      // Layer 0: Flat cool-shadowed condensation cloud base (2.1–2.5 km)
-      offEN = gDir * ((75.0 + sqrt((f32(subId) + hp.y) / 24.0) * 620.0) * bankScale);
-      liftY = hp.z * 115.0;
-      heightFrac = clamp(liftY / max(300.0, towerHeight), 0.0, 0.14);
-      let puffRad = (155.0 + bankMask * 125.0) * (0.82 + hp2.x * 0.36) * sizeMul;
-      scaleV = puffRad * vec3<f32>(1.58 + hp.x * 0.46, 0.36 + hp.z * 0.12, 1.24 + hp.y * 0.32);
-      puffAlphaBase = 0.56;
-    } else if (subId < 54u) {
-      // Layer 1: Mid-tower billowing core lobes clustered around 4 sub-turrets
-      let lIdx = subId - 24u;
-      let ht = adHash3(bankId * 919u + (lIdx % 4u) * 4177u + seed);
-      let tAng = ht.x * 6.2831853;
-      let climb = (f32(lIdx / 4u) + hp.z) / 8.0;
-      offEN = vec2<f32>(cos(tAng), sin(tAng)) * ((85.0 + ht.y * 280.0) * bankScale) + gDir * ((55.0 + sqrt(hp.y) * 255.0) * bankScale * (1.05 - climb * 0.35));
-      liftY = 135.0 + climb * towerHeight * (0.58 + ht.z * 0.16);
-      heightFrac = clamp(liftY / max(300.0, towerHeight), 0.12, 0.72);
-      let puffRad = (118.0 + bankMask * 105.0) * (1.08 - climb * 0.24) * sizeMul;
-      scaleV = puffRad * vec3<f32>(1.24 + hp.x * 0.32, 0.72 + hp.z * 0.22, 1.04 + hp.y * 0.28);
-      puffAlphaBase = 0.52;
-    } else if (subId < 70u) {
-      // Layer 2: Upper billowing stacked cauliflower turrets rising to 3.6–4.4 km
-      let uIdx = subId - 54u;
-      let ht = adHash3(bankId * 1361u + (uIdx % 3u) * 6151u + seed + 17u);
-      let tAng = ht.x * 6.2831853;
-      let tierT = (f32(uIdx / 3u) + hp.z) / 5.5;
-      offEN = vec2<f32>(cos(tAng), sin(tAng)) * ((40.0 + ht.y * 195.0) * bankScale) + gDir * ((30.0 + sqrt(hp.y) * 148.0) * bankScale * (1.0 - tierT * 0.42)) + windDir * (tierT * 110.0);
-      liftY = towerHeight * (0.54 + tierT * 0.46) * (0.88 + ht.z * 0.22);
-      heightFrac = clamp(liftY / max(300.0, towerHeight), 0.54, 1.0);
-      let puffRad = (84.0 + bankMask * 78.0) * (1.02 - tierT * 0.28) * sizeMul;
-      scaleV = puffRad * vec3<f32>(1.06 + hp.x * 0.24, 0.86 + hp.z * 0.24, 0.98 + hp.y * 0.22);
-      puffAlphaBase = 0.48;
-      fringeBoost = 0.28;
-    } else {
-      // Layer 3: Ragged wispy sunlit fringes & wind-sheared edge scud
-      offEN = gDir * ((420.0 + hp.y * 420.0) * bankScale) + windDir * (140.0 + hp2.y * 220.0);
-      liftY = 120.0 + hp.z * towerHeight * 0.78;
-      heightFrac = clamp(liftY / max(300.0, towerHeight), 0.14, 0.92);
-      let puffRad = (62.0 + bankMask * 68.0) * (0.75 + hp2.x * 0.50) * sizeMul;
-      scaleV = puffRad * vec3<f32>(1.85 + hp.x * 0.75, 0.42 + hp.z * 0.20, 0.78 + hp.y * 0.30);
-      puffAlphaBase = mix(0.16, 0.32, hp2.z);
-      fringeBoost = 0.85;
-    }
+    let isUpperVeil = subId >= 18u;
+    let ringRad = select(360.0 + sqrt(hp.y) * 680.0, 180.0 + sqrt(hp.y) * 520.0, isUpperVeil) * bankScale;
+    offEN = gDir * ringRad + windDir * ((hp2.y - 0.30) * 460.0 * bankScale);
+    liftY = select(hp.z * towerHeight * 0.52, towerHeight * (0.48 + hp.z * 0.52), isUpperVeil);
+    heightFrac = clamp(liftY / max(320.0, towerHeight), 0.05, 1.0);
+    let wRad = (230.0 + bankMask * 220.0) * (0.78 + hp2.x * 0.48) * sizeMul;
+    let stretch = mix(2.4, 4.2, hp.x);
+    scaleV = wRad * vec3<f32>(stretch, 0.28 + hp.z * 0.18, 0.88 + hp.y * 0.36);
+    fringeAlpha = mix(0.028, 0.075, bankMask * (0.48 + 0.52 * hp2.z));
   }
 
   let posEN = bankEN + offEN;
@@ -376,62 +424,60 @@ fn cs_emit_sky_cloud_splats(@builtin(global_invocation_id) gid: vec3<u32>) {
   let clip = u.viewProj * vec4<f32>(sight, 1.0);
   if (clip.w <= 1.0) { return; }
   let ndc = clip.xy / clip.w;
-  if (abs(ndc.x) > 1.48 || abs(ndc.y) > 1.48) { return; }
+  if (abs(ndc.x) > 1.50 || abs(ndc.y) > 1.50) { return; }
 
   let distHoriz = length(posEN - camEN);
-  let alpha = clamp(bankMask * (1.0 - smoothstep(spanM * 0.66, spanM * 0.96, distHoriz)) * puffAlphaBase, 0.0, 0.78);
-  if (alpha < 0.008) { return; }
+  let alpha = clamp(bankMask * (1.0 - smoothstep(spanM * 0.62, spanM * 0.96, distHoriz)) * fringeAlpha, 0.0, 0.075);
+  if (alpha < 0.006) { return; }
   let slot = atomicAdd(&emittedCount, 1u);
   if (slot >= se.counts.x) { return; }
 
-  let shearAng = atan2(windDir.y, windDir.x) + select((hp.x - 0.5) * 1.45, (hp.x - 0.5) * 0.28, isCirrus);
+  let shearAng = atan2(windDir.y, windDir.x) + select((hp.x - 0.5) * 0.72, (hp.x - 0.5) * 0.22, isCirrus);
   let axisX = vec3<f32>(cos(shearAng), 0.0, -sin(shearAng));
   let q = adQuatFromBasis(axisX, vec3<f32>(0.0, 1.0, 0.0), normalize(cross(axisX, vec3<f32>(0.0, 1.0, 0.0))));
 
-  // 6-step exponentially-spaced optical-depth (`tau`) sun-marching
+  // 5-step sun-marching optical depth (`tau`) matching `terrainSkyDome.wgsl`
   let L = normalize(u.sunDir.xyz);
   let rayDir = normalize(sight);
-  let baseStep = select(105.0, 210.0, isCirrus);
-  let stepMults = array<f32, 6>(0.55, 1.15, 2.0, 3.1, 4.5, 6.2);
-  let stepWeights = array<f32, 6>(0.95, 0.90, 0.82, 0.72, 0.60, 0.48);
-  var tau: f32 = select((1.0 - heightFrac) * (0.62 * bankMask + 0.16), 0.08, isCirrus);
-  let extMul = select(0.58, 0.22, isCirrus);
-  for (var s: u32 = 0u; s < 6u; s = s + 1u) {
-    let sp = anchorPos + L * (stepMults[s] * baseStep);
-    tau = tau + adCloudDensitySample(sp, bankBaseAlt, towerHeight, thresh, seed, isCirrus) * stepWeights[s] * extMul;
+  let baseStep = select(125.0, 220.0, isCirrus);
+  var stepMults = array<f32, 5>(0.6, 1.35, 2.4, 3.8, 5.6);
+  var stepWeights = array<f32, 5>(0.90, 0.85, 0.76, 0.66, 0.54);
+  var tau: f32 = select((1.0 - heightFrac) * (0.55 * bankMask + 0.14), 0.08, isCirrus);
+  let extMul = select(0.54, 0.20, isCirrus);
+  for (var sIdx: u32 = 0u; sIdx < 5u; sIdx = sIdx + 1u) {
+    let sp = anchorPos + L * (stepMults[sIdx] * baseStep);
+    tau = tau + adCloudDensitySample(sp, bankBaseAlt, towerHeight, thresh, seed, isCirrus) * stepWeights[sIdx] * extMul;
   }
 
-  let directTrans = exp(-tau * 1.42);
-  let multiScatter = exp(-tau * 0.42) * 0.46;
-  let powder = 1.0 - exp(-tau * 2.35) * 0.44;
+  let directTrans = exp(-tau * 1.45);
+  let multiScatter = exp(-tau * 0.38) * 0.45;
+  let powder = 1.0 - exp(-tau * 2.40) * 0.44;
   let dayFactor = smoothstep(-0.14, 0.28, L.y);
-  let termBand = smoothstep(-0.18, 0.03, L.y) * (1.0 - smoothstep(0.03, 0.30, L.y));
-  let starTint = mix(vec3<f32>(1.0), u.starColor.rgb, 0.34);
-  let heightLift = mix(0.36, 1.24, smoothstep(0.0, 0.88, heightFrac));
+  let termBand = smoothstep(-0.18, 0.04, L.y) * (1.0 - smoothstep(0.04, 0.34, L.y));
+  let starTint = mix(vec3<f32>(1.0), u.starColor.rgb, 0.36);
+  let heightLift = mix(0.42, 1.26, smoothstep(0.0, 0.88, heightFrac));
 
-  // Deep cool storm-base contrast vs bright sunlit cauliflower tops + warm golden-orange/crimson sunset rim
-  let coolAmbient = mix(vec3<f32>(0.035, 0.052, 0.095), mix(u.skyHorizon.rgb, vec3<f32>(0.34, 0.44, 0.58), 0.48) * 0.46, dayFactor);
-  let stormBaseTint = mix(coolAmbient * 0.66, coolAmbient, smoothstep(0.0, 0.32, heightFrac));
-  let sunCol = se.cloudColor.rgb * starTint * 1.32;
-  let scatterW = clamp((directTrans * 0.78 + multiScatter) * powder * heightLift, 0.0, 1.35);
-  var lit = mix(stormBaseTint, sunCol, smoothstep(0.14, 0.96, scatterW));
+  // True linear HDR cloud-fringe radiance (no SDR crush; ACES tone maps in `terrainHdrPost.wgsl`)
+  let coolAmbient = mix(vec3<f32>(0.032, 0.048, 0.090), mix(u.skyHorizon.rgb, vec3<f32>(0.28, 0.38, 0.54), 0.48) * 0.46, dayFactor);
+  let sunCol = se.cloudColor.rgb * starTint * 1.58;
+  let scatterW = clamp((directTrans * 0.80 + multiScatter) * powder * heightLift, 0.0, 1.45);
+  var lit = mix(coolAmbient, sunCol, smoothstep(0.12, 0.96, scatterW));
 
-  let sunsetRimCol = mix(vec3<f32>(0.92, 0.28, 0.22), vec3<f32>(1.32, 0.66, 0.24), smoothstep(0.12, 0.85, heightFrac + directTrans * 0.4));
-  lit = mix(lit, sunsetRimCol * starTint, termBand * (0.48 + 0.34 * (directTrans + fringeBoost * 0.35)));
+  let sunsetCol = mix(vec3<f32>(1.35, 0.34, 0.24), vec3<f32>(2.05, 0.92, 0.36), smoothstep(0.12, 0.85, heightFrac + directTrans * 0.4));
+  lit = mix(lit, sunsetCol * starTint, termBand * (0.50 + 0.34 * directTrans));
 
-  // Dual-lobe Henyey-Greenstein forward scattering: crisp silver-lining rim (`pow(..., 16)`) + broad Mie halo (`pow(..., 3)`)
+  // Dual-lobe Henyey-Greenstein HDR silver-lining rim (`1.5..3.6`) + Mie halo
   let cosTheta = max(0.0, dot(rayDir, L));
-  let edgeTrans = 0.36 + 0.94 * exp(-tau * 0.68) + fringeBoost * 0.45;
-  let silverRim = pow(cosTheta, 16.0) * edgeTrans * (dayFactor + termBand * 1.15);
-  let mieHalo = pow(cosTheta, 3.0) * (0.28 * directTrans + 0.14 * multiScatter) * (dayFactor + termBand * 0.75);
-  let rimTint = mix(sunCol, vec3<f32>(1.38, 0.74, 0.32) * starTint, termBand * 0.75);
-  lit = mix(vec3<f32>(0.020, 0.032, 0.062), lit, dayFactor) + rimTint * (silverRim * 1.25 + mieHalo);
+  let edgeTrans = 0.44 + 0.96 * exp(-tau * 0.62);
+  let silverRim = pow(cosTheta, 15.0) * edgeTrans * (dayFactor + termBand * 1.25);
+  let mieHalo = pow(cosTheta, 3.0) * (0.34 * directTrans + 0.16 * multiScatter) * (dayFactor + termBand * 0.80);
+  let rimTint = mix(sunCol, vec3<f32>(2.15, 0.98, 0.42) * starTint, termBand * 0.78);
+  lit = mix(vec3<f32>(0.018, 0.028, 0.056), lit, dayFactor) + rimTint * (silverRim * 1.45 + mieHalo);
 
   // Smooth horizon aerial perspective blend
-  let horizHaze = smoothstep(spanM * 0.48, spanM * 0.98, distHoriz) * 0.56;
-  let skyHoriz = mix(vec3<f32>(0.018, 0.028, 0.058), u.skyHorizon.rgb, dayFactor);
+  let horizHaze = smoothstep(spanM * 0.46, spanM * 0.96, distHoriz) * 0.56;
+  let skyHoriz = mix(vec3<f32>(0.016, 0.026, 0.054), u.skyHorizon.rgb, dayFactor);
   lit = mix(lit, skyHoriz, horizHaze);
-  lit = lit / (vec3<f32>(0.88) + lit * 0.26);
 
   adWriteSplat(slot, anchorPos, 0.0, scaleV, alpha, q, lit, 1.0);
 }

@@ -2,15 +2,11 @@
  * Zook Astro — Unified True 3DGS Raw-WebGPU Ground, Flora, Mist & Sky Pipeline
  *
  * Orchestrates the single-pass sorted 3DGS engine inside `TerrainViewportCanvas`:
- *   1. Procedural SoA Biome Emitters (up to `4.0M` splats, `<= 128 MiB`/buffer):
- *      - `terrainHeroTreeWoodSplats.wgsl`: hero bark, root buttresses, limbs, twigs & lianas (<85m)
- *      - `terrainCanopySurfels.wgsl`: 3-tier `#wind-maple` folded leaves, needles & palm leaflets
- *      - `terrainShrubSplats.wgsl`: 6-variant full-splat understory shrubs, ferns & scrub (<85m)
- *      - `terrainAtmoDustAndClouds.wgsl`: windward mist wisps, backlit pollen & cumulus/cirrus clouds
- *      - `terrainGroundSurfels.wgsl`: super-Gaussian terrain surfels (`'full'`) + forward-biased grass
+ *   0. Real-Time 4-Layer Volumetric Canopy Shadow Map (`terrainCanopyShadow.wgsl`)
+ *   1. Procedural SoA Biome Emitters (up to `20M` splats, dynamic capacity bucketing)
  *   2. EWA 3D-to-2D Covariance Projection & Compaction (`terrainSplatEwaProject.wgsl`)
  *   3. 3-Pass 8-Bit LSD GPU Radix Sort (`terrainSplatRadixSort.wgsl`)
- *   4. Soft Premultiplied-Alpha Reverse-Z Rasterizer (`terrainSplatRender.wgsl`)
+ *   4. Exact Flat-Top Super-Gaussian Linear HDR Reverse-Z Rasterizer (`terrainSplatRender.wgsl`)
  */
 
 import samplePlanetWgsl from '../planetGen/samplePlanet.wgsl?raw';
@@ -23,23 +19,27 @@ import terrainAtmoDustAndCloudsWgsl from './terrainAtmoDustAndClouds.wgsl?raw';
 import terrainSplatEwaProjectWgsl from './terrainSplatEwaProject.wgsl?raw';
 import terrainSplatRadixSortWgsl from './terrainSplatRadixSort.wgsl?raw';
 import terrainSplatRenderWgsl from './terrainSplatRender.wgsl?raw';
-import { GROUND_SURFACE_MAX_CAPACITY, reportSplatTelemetry, type SplatTierBudget } from './splatConfig';
+import { reportSplatTelemetry, type SplatTierBudget } from './splatConfig';
 import { createGroundSplatLayouts, type GroundSplatBindGroupLayouts } from './terrainSplatLayouts';
 import {
-  SPLAT_ATTR_BYTES, SPLAT_TOTAL_BYTES_PER_SPLAT, createSplatSortDriverState, destroySplatSortDriverState,
-  encodeEwaProjectAndRadixSort, encodeResetEmitted, resizeSplatSortDriverState, writeEwaAndRenderUniforms,
+  CANOPY_SHADOW_RES, CANOPY_SHADOW_SPAN_M, createCanopyShadowPipelines, createCanopyShadowState,
+  destroyCanopyShadowState, dispatchCanopyShadow, type CanopyShadowPipelines, type CanopyShadowState,
+} from './terrainCanopyShadow';
+import {
+  MAX_SPLAT_DRIVER_CAPACITY, SPLAT_TOTAL_BYTES_PER_SPLAT, computeDeviceMaxSplats,
+  createSplatSortDriverState, destroySplatSortDriverState, encodeEwaProjectAndRadixSort,
+  encodeResetEmitted, quantizeSplatCapacity, resizeSplatSortDriverState, writeEwaAndRenderUniforms,
   type SplatSortDriverState, type SplatSortPipelines,
 } from './terrainSplatSortDriver';
 import { TREE_ARCHETYPE_COUNT, TREE_MAX_PER_ARCHETYPE } from '../planetGen/terrainTreeMesh';
 import { SHRUB_MAX_PER_VARIANT, SHRUB_VARIANT_COUNT } from '../planetGen/terrainShrubMesh';
 import type { VolumetricSplatsMode } from '../../graphicsSettings';
 
-const SPLAT_EMIT_UNIFORM_BYTES = 176;
-const CAPACITY_BUCKET = 262_144;
+const SPLAT_EMIT_UNIFORM_BYTES = 192;
+const GRASS_WG_X_MAX = 32_768;
 const f16TmpF32 = new Float32Array(1);
 const f16TmpU32 = new Uint32Array(f16TmpF32.buffer);
 
-/** Exact IEEE-754 float32 -> float16 encoder matching WGSL `unpack2x16float`. */
 function f32ToF16(val: number): number {
   f16TmpF32[0] = val;
   const x = f16TmpU32[0];
@@ -63,6 +63,7 @@ function pack2x16Float(x: number, y: number): number {
 
 export interface SharedGroundSplatResources {
   layouts: GroundSplatBindGroupLayouts;
+  shadowPipes: CanopyShadowPipelines;
   sortPipes: SplatSortPipelines;
   emitHeroTreeWoodPipeline: GPUComputePipeline;
   emitLod0CanopyPipeline: GPUComputePipeline;
@@ -89,6 +90,7 @@ export interface CanvasGroundSplatState {
   emitStaging: ArrayBuffer;
   emitU32: Uint32Array;
   emitF32: Float32Array;
+  shadowState: CanopyShadowState;
   canopyEmitBG: GPUBindGroup;
   shrubEmitBG: GPUBindGroup | null;
   terrainEmitBG: GPUBindGroup;
@@ -120,6 +122,7 @@ export interface DispatchGroundSplatsArgs {
   camPos: readonly [number, number, number];
   camFwd: readonly [number, number, number];
   tileRelCam: readonly [number, number, number];
+  sunDir?: readonly [number, number, number];
   viewMat: Float32Array;
   projMat: Float32Array;
   viewport: readonly [number, number];
@@ -132,13 +135,15 @@ export interface DispatchGroundSplatsArgs {
   forceEmit: boolean;
 }
 
-const sharedResCache = new WeakMap<GPUDevice, Promise<SharedGroundSplatResources | null>>();
+const sharedResCache = new WeakMap<GPUDevice, Map<GPUTextureFormat, Promise<SharedGroundSplatResources | null>>>();
 
 export function createSharedGroundSplatResources(
   device: GPUDevice,
-  format: GPUTextureFormat
+  format: GPUTextureFormat = 'rgba16float'
 ): Promise<SharedGroundSplatResources | null> {
-  const existing = sharedResCache.get(device);
+  let byFmt = sharedResCache.get(device);
+  if (!byFmt) { byFmt = new Map(); sharedResCache.set(device, byFmt); }
+  const existing = byFmt.get(format);
   if (existing) return existing;
 
   const promise = (async (): Promise<SharedGroundSplatResources | null> => {
@@ -155,7 +160,10 @@ export function createSharedGroundSplatResources(
         ['splatRender', device.createShaderModule({ label: 'terrainSplatRenderMod', code: terrainSplatRenderWgsl })],
       ];
 
-      const infos = await Promise.all(mods.map(([, m]) => m.getCompilationInfo()));
+      const [infos, shadowPipes] = await Promise.all([
+        Promise.all(mods.map(([, m]) => m.getCompilationInfo())),
+        createCanopyShadowPipelines(device),
+      ]);
       const errs: string[] = [];
       infos.forEach((info, i) => {
         info.messages.filter((m) => m.type === 'error').forEach((m) => {
@@ -224,7 +232,7 @@ export function createSharedGroundSplatResources(
       ]);
 
       return {
-        layouts,
+        layouts, shadowPipes,
         sortPipes: {
           resetEmittedPipeline, prepareProjectPipeline, ewaProjectPipeline, finalizeProjectionPipeline,
           radixHistPipeline, prefixScan512Pipeline, prefixAdd512Pipeline, radixReorderPipeline, splatRenderPipeline,
@@ -234,118 +242,95 @@ export function createSharedGroundSplatResources(
       };
     } catch (err) {
       console.error('[splats] Failed to initialize 3DGS ground splat pipelines:', err);
-      sharedResCache.delete(device);
+      byFmt?.delete(format);
       return null;
     }
   })();
 
-  sharedResCache.set(device, promise);
+  byFmt.set(format, promise);
   return promise;
 }
 
 function buildEmitBindGroups(
   device: GPUDevice,
   layouts: GroundSplatBindGroupLayouts,
-  state: Pick<
+  s: Pick<
     CanvasGroundSplatState,
     | 'terrainUniformBuf' | 'emitUniformBuf' | 'treeInstancesBuf' | 'treeIndirectBuf'
     | 'shrubInstancesBuf' | 'shrubIndirectBuf' | 'ringMetaBuf' | 'bakedSamplesBuf'
-    | 'bakedLandformsBuf' | 'bakedNormalsBuf' | 'driver'
+    | 'bakedLandformsBuf' | 'bakedNormalsBuf' | 'shadowState' | 'driver'
   >
 ) {
-  const { splatPosShapeBuf, splatAttrsBuf, emittedCountBuf } = state.driver;
-  const makeFloraBG = (instBuf: GPUBuffer, indBuf: GPUBuffer) =>
-    device.createBindGroup({
-      layout: layouts.canopyEmitBGL,
-      entries: [
-        { binding: 0, resource: { buffer: state.terrainUniformBuf } },
-        { binding: 1, resource: { buffer: state.emitUniformBuf } },
-        { binding: 2, resource: { buffer: instBuf } },
-        { binding: 3, resource: { buffer: indBuf } },
-        { binding: 4, resource: { buffer: splatPosShapeBuf } },
-        { binding: 5, resource: { buffer: splatAttrsBuf } },
-        { binding: 6, resource: { buffer: emittedCountBuf } },
-      ],
-    });
+  const { splatPosShapeBuf, splatAttrsBuf, emittedCountBuf } = s.driver;
+  const { canopyShadowView, canopyShadowSampler } = s.shadowState;
+  const mkFlora = (instBuf: GPUBuffer, indBuf: GPUBuffer) => device.createBindGroup({
+    layout: layouts.canopyEmitBGL,
+    entries: [
+      { binding: 0, resource: { buffer: s.terrainUniformBuf } }, { binding: 1, resource: { buffer: s.emitUniformBuf } },
+      { binding: 2, resource: { buffer: instBuf } }, { binding: 3, resource: { buffer: indBuf } },
+      { binding: 4, resource: { buffer: splatPosShapeBuf } }, { binding: 5, resource: { buffer: splatAttrsBuf } },
+      { binding: 6, resource: { buffer: emittedCountBuf } },
+      { binding: 7, resource: canopyShadowView }, { binding: 8, resource: canopyShadowSampler },
+    ],
+  });
   return {
-    canopyEmitBG: makeFloraBG(state.treeInstancesBuf, state.treeIndirectBuf),
-    shrubEmitBG: state.shrubInstancesBuf && state.shrubIndirectBuf ? makeFloraBG(state.shrubInstancesBuf, state.shrubIndirectBuf) : null,
+    canopyEmitBG: mkFlora(s.treeInstancesBuf, s.treeIndirectBuf),
+    shrubEmitBG: s.shrubInstancesBuf && s.shrubIndirectBuf ? mkFlora(s.shrubInstancesBuf, s.shrubIndirectBuf) : null,
     terrainEmitBG: device.createBindGroup({
       layout: layouts.terrainEmitBGL,
       entries: [
-        { binding: 0, resource: { buffer: state.terrainUniformBuf } },
-        { binding: 1, resource: { buffer: state.emitUniformBuf } },
-        { binding: 2, resource: { buffer: state.ringMetaBuf } },
-        { binding: 3, resource: { buffer: state.bakedSamplesBuf } },
-        { binding: 4, resource: { buffer: state.bakedLandformsBuf } },
-        { binding: 5, resource: { buffer: state.bakedNormalsBuf } },
-        { binding: 6, resource: { buffer: splatPosShapeBuf } },
-        { binding: 7, resource: { buffer: splatAttrsBuf } },
+        { binding: 0, resource: { buffer: s.terrainUniformBuf } }, { binding: 1, resource: { buffer: s.emitUniformBuf } },
+        { binding: 2, resource: { buffer: s.ringMetaBuf } }, { binding: 3, resource: { buffer: s.bakedSamplesBuf } },
+        { binding: 4, resource: { buffer: s.bakedLandformsBuf } }, { binding: 5, resource: { buffer: s.bakedNormalsBuf } },
+        { binding: 6, resource: { buffer: splatPosShapeBuf } }, { binding: 7, resource: { buffer: splatAttrsBuf } },
         { binding: 8, resource: { buffer: emittedCountBuf } },
+        { binding: 9, resource: canopyShadowView }, { binding: 10, resource: canopyShadowSampler },
       ],
     }),
   };
 }
 
-function quantizeCapacity(requested: number, deviceMaxSplats: number): number {
-  return Math.min(deviceMaxSplats, Math.ceil(Math.max(CAPACITY_BUCKET, requested) / CAPACITY_BUCKET) * CAPACITY_BUCKET);
-}
-
 export function createCanvasGroundSplatState(
-  device: GPUDevice,
-  res: SharedGroundSplatResources,
-  terrainUniformBuf: GPUBuffer,
-  treeInstancesBuf: GPUBuffer,
-  treeIndirectBuf: GPUBuffer,
-  ringMetaBuf: GPUBuffer,
-  bakedSamplesBuf: GPUBuffer,
-  bakedLandformsBuf: GPUBuffer,
-  bakedNormalsBuf: GPUBuffer,
-  shrubInstancesBuf?: GPUBuffer,
-  shrubIndirectBuf?: GPUBuffer
+  device: GPUDevice, res: SharedGroundSplatResources,
+  terrainUniformBuf: GPUBuffer, treeInstancesBuf: GPUBuffer, treeIndirectBuf: GPUBuffer,
+  ringMetaBuf: GPUBuffer, bakedSamplesBuf: GPUBuffer, bakedLandformsBuf: GPUBuffer, bakedNormalsBuf: GPUBuffer,
+  shrubInstancesBuf?: GPUBuffer, shrubIndirectBuf?: GPUBuffer
 ): CanvasGroundSplatState {
-  const maxBindBytes = device.limits?.maxStorageBufferBindingSize ?? 134_217_728;
-  const deviceMaxSplats = Math.min(GROUND_SURFACE_MAX_CAPACITY, Math.floor(maxBindBytes / SPLAT_ATTR_BYTES));
-  const initialCapacity = quantizeCapacity(524_288, deviceMaxSplats);
-
+  const deviceMaxSplats = computeDeviceMaxSplats(device, MAX_SPLAT_DRIVER_CAPACITY);
+  const initialCapacity = quantizeSplatCapacity(524_288, deviceMaxSplats);
   const emitUniformBuf = device.createBuffer({
-    label: 'groundSplatEmitUniformBuf',
-    size: SPLAT_EMIT_UNIFORM_BYTES,
+    label: 'groundSplatEmitUniformBuf', size: SPLAT_EMIT_UNIFORM_BYTES,
     usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
   });
   const emitStaging = new ArrayBuffer(SPLAT_EMIT_UNIFORM_BYTES);
+  const shadowState = createCanopyShadowState(
+    device, res.shadowPipes, treeInstancesBuf, treeIndirectBuf, shrubInstancesBuf, shrubIndirectBuf
+  );
   const driver = createSplatSortDriverState(device, res.layouts, initialCapacity);
   const emitBGs = buildEmitBindGroups(device, res.layouts, {
     terrainUniformBuf, emitUniformBuf, treeInstancesBuf, treeIndirectBuf,
-    shrubInstancesBuf, shrubIndirectBuf, ringMetaBuf, bakedSamplesBuf, bakedLandformsBuf, bakedNormalsBuf, driver,
+    shrubInstancesBuf, shrubIndirectBuf, ringMetaBuf, bakedSamplesBuf, bakedLandformsBuf, bakedNormalsBuf,
+    shadowState, driver,
   });
-
   return {
     deviceMaxSplats, terrainUniformBuf, treeInstancesBuf, treeIndirectBuf,
     shrubInstancesBuf, shrubIndirectBuf, ringMetaBuf, bakedSamplesBuf, bakedLandformsBuf, bakedNormalsBuf,
-    emitUniformBuf, emitStaging,
-    emitU32: new Uint32Array(emitStaging), emitF32: new Float32Array(emitStaging),
-    ...emitBGs, driver,
+    emitUniformBuf, emitStaging, emitU32: new Uint32Array(emitStaging), emitF32: new Float32Array(emitStaging),
+    shadowState, ...emitBGs, driver,
     lastEmitKey: '', lastEmitCamX: Infinity, lastEmitCamY: Infinity, lastEmitCamZ: Infinity,
     lastEmitFwdX: 0, lastEmitFwdY: 0, lastEmitFwdZ: 1,
   };
 }
 
 type ExtendedBudget = SplatTierBudget & {
-  grassBladeBudget?: number;
-  atmoDustSplats?: number;
-  heroWoodCap?: number;
-  shrubSplatCap?: number;
+  grassBladeBudget?: number; atmoDustSplats?: number; heroWoodCap?: number; shrubSplatCap?: number;
 };
 
 export function dispatchGroundSplats(
-  device: GPUDevice,
-  enc: GPUCommandEncoder,
-  res: SharedGroundSplatResources,
-  state: CanvasGroundSplatState,
-  args: DispatchGroundSplatsArgs
+  device: GPUDevice, enc: GPUCommandEncoder, res: SharedGroundSplatResources,
+  state: CanvasGroundSplatState, args: DispatchGroundSplatsArgs
 ): void {
-  const desiredCap = quantizeCapacity(args.budget.surfaceSplatBudget, state.deviceMaxSplats);
+  const desiredCap = quantizeSplatCapacity(args.budget.surfaceSplatBudget, state.deviceMaxSplats);
   let capacityChanged = false;
   if (desiredCap > state.driver.capacity) {
     resizeSplatSortDriverState(device, res.layouts, state.driver, desiredCap);
@@ -358,12 +343,11 @@ export function dispatchGroundSplats(
   const fullTerrain = args.splatMode === 'full' && !args.isNoSurface && args.displayLayer === 0;
   const ringCount = fullTerrain ? 6 : 0;
   const subDiv = args.budget.terrainSubDiv;
-  const heroWoodCap = extBudget.heroWoodCap ?? Math.max(16_384, Math.floor(maxSplats * 0.08));
+  const heroWoodCap = extBudget.heroWoodCap ?? Math.max(16_384, Math.floor(maxSplats * 0.10));
   const shrubSplatCap = extBudget.shrubSplatCap ?? Math.max(24_576, Math.floor(maxSplats * 0.10));
   const baseNearCap = Math.floor(maxSplats * (fullTerrain ? 0.34 : 0.42));
   const nearCanopyCap = Math.min(Math.floor(maxSplats * 0.50), Math.max(baseNearCap, heroWoodCap + shrubSplatCap));
   const grassBladeBudget = extBudget.grassBladeBudget ?? Math.min(262_144, Math.floor((maxSplats * 0.28) / 64) * 64);
-  const grassMaxCap = maxSplats;
   const atmoDustSplats = args.isNoSurface ? 0 : (extBudget.atmoDustSplats ?? Math.min(16_384, Math.floor((maxSplats * 0.015) / 64) * 64));
   const skyCloudSplats = args.cloudQualityInt > 0 && args.cloudCoverage > 0.02 ? args.budget.groundSkyCloudSplats : 0;
 
@@ -374,16 +358,27 @@ export function dispatchGroundSplats(
   const wake2 = args.wakeTrail?.[2] ?? [0, 0, 0, 0];
   const pixelRad = args.fovRad / Math.max(1, args.viewport[1]);
 
+  const sunX = args.sunDir ? args.sunDir[0] : 0.45;
+  const sunY = args.sunDir ? args.sunDir[1] : 0.7;
+  const sunZ = args.sunDir ? args.sunDir[2] : 0.45;
+  const invSunY = 1.0 / Math.max(0.24, sunY);
+  const texelM = CANOPY_SHADOW_SPAN_M / CANOPY_SHADOW_RES;
+  const shOrigE = Math.round(args.camPos[0] / texelM) * texelM;
+  const shOrigN = Math.round(-args.camPos[2] / texelM) * texelM;
+
   const fwdE = args.camFwd[0];
   const fwdN = -args.camFwd[2];
   const fwdLen = Math.hypot(fwdE, fwdN);
   const packedCamFwdEN = fwdLen > 1e-4 ? pack2x16Float(fwdE / fwdLen, fwdN / fwdLen) : 0;
 
-  const hasAnimated = (args.hasBiosphere && !args.isMolten && !args.isNoSurface) || atmoDustSplats > 0 || skyCloudSplats > 0;
+  const floraActive = args.hasBiosphere && !args.isMolten && !args.isNoSurface;
+  const hasAnimated = floraActive || atmoDustSplats > 0 || skyCloudSplats > 0;
   const emitKey = [
     args.planetSeed, args.scatterVersion, args.splatMode, maxSplats, subDiv, grassBladeBudget,
     atmoDustSplats, skyCloudSplats, args.cloudQualityInt, Math.round(args.cloudCoverage * 20),
-    args.splatSizeScale.toFixed(2), fullTerrain ? 1 : 0, Math.floor(args.timeSec * (hasAnimated ? 60 : 2)),
+    args.splatSizeScale.toFixed(2), fullTerrain ? 1 : 0,
+    sunX.toFixed(2), sunY.toFixed(2), sunZ.toFixed(2),
+    Math.floor(args.timeSec * (hasAnimated ? 60 : 2)),
   ].join('|');
 
   const camMove = Number.isFinite(state.lastEmitCamX)
@@ -400,6 +395,11 @@ export function dispatchGroundSplats(
   const tEmit0 = performance.now();
   let lastEmitMs: number | undefined;
   if (needEmit) {
+    dispatchCanopyShadow(device, enc, res.shadowPipes, state.shadowState, {
+      originEast: shOrigE, originNorth: shOrigN, spanM: CANOPY_SHADOW_SPAN_M,
+      sunDir: [sunX, sunY, sunZ], invSunY, floraActive,
+    });
+
     const u32 = state.emitU32;
     const f32 = state.emitF32;
     u32[0] = maxSplats; u32[1] = nearCanopyCap; u32[2] = subDiv; u32[3] = grassBladeBudget;
@@ -414,14 +414,14 @@ export function dispatchGroundSplats(
     f32[28] = wake0[0]; f32[29] = wake0[1]; f32[30] = wake0[2]; f32[31] = wake0[3];
     f32[32] = wake1[0]; f32[33] = wake1[1]; f32[34] = wake1[2]; f32[35] = wake1[3];
     f32[36] = wake2[0]; f32[37] = wake2[1]; f32[38] = wake2[2]; f32[39] = wake2[3];
-    u32[40] = atmoDustSplats; u32[41] = skyCloudSplats; u32[42] = grassMaxCap; u32[43] = packedCamFwdEN;
+    u32[40] = atmoDustSplats; u32[41] = skyCloudSplats; u32[42] = maxSplats; u32[43] = packedCamFwdEN;
+    f32[44] = shOrigE; f32[45] = shOrigN; f32[46] = CANOPY_SHADOW_SPAN_M; f32[47] = invSunY;
     device.queue.writeBuffer(state.emitUniformBuf, 0, state.emitStaging);
 
     encodeResetEmitted(enc, res.sortPipes, state.driver);
 
     const treeWG = Math.ceil(TREE_MAX_PER_ARCHETYPE / 64);
     const shrubWG = Math.ceil(SHRUB_MAX_PER_VARIANT / 64);
-    const floraActive = args.hasBiosphere && !args.isMolten && !args.isNoSurface;
     const pEmit = enc.beginComputePass();
     if (floraActive) {
       pEmit.setPipeline(res.emitHeroTreeWoodPipeline); pEmit.setBindGroup(0, state.canopyEmitBG);
@@ -448,9 +448,10 @@ export function dispatchGroundSplats(
       pEmit.setPipeline(res.emitTerrainPipeline); pEmit.setBindGroup(0, state.terrainEmitBG);
       pEmit.dispatchWorkgroups(axisWG, axisWG, ringCount);
     }
-    if (floraActive && grassBladeBudget > 0) {
+    if (!args.isNoSurface && grassBladeBudget > 0) {
+      const totalGrassWG = Math.ceil(grassBladeBudget / 64);
       pEmit.setPipeline(res.emitGrassPipeline); pEmit.setBindGroup(0, state.terrainEmitBG);
-      pEmit.dispatchWorkgroups(Math.ceil(grassBladeBudget / 64), 1, 1);
+      pEmit.dispatchWorkgroups(Math.min(totalGrassWG, GRASS_WG_X_MAX), Math.ceil(totalGrassWG / GRASS_WG_X_MAX), 1);
     }
     pEmit.end();
 
@@ -466,28 +467,27 @@ export function dispatchGroundSplats(
 
   reportSplatTelemetry({
     groundSurfaceSplats: maxSplats, groundCanopySplats: nearCanopyCap, groundSkySplats: skyCloudSplats,
-    groundSortCapacity: maxSplats,
+    groundSortCapacity: maxSplats, deviceMaxSplats: state.deviceMaxSplats,
+    deviceMaxStorageBindingMiB: Math.round((state.deviceMaxSplats * 32) / (1024 * 1024)),
     vramEstimateMb: Math.max(1, Math.round((state.driver.capacity * SPLAT_TOTAL_BYTES_PER_SPLAT) / (1024 * 1024))),
     ...(lastEmitMs !== undefined ? { lastEmitMs } : {}), lastSortMs,
   });
 }
 
-/** Draws ALL back-to-front sorted 3DGS splats (hero wood, canopy, shrubs, terrain, grass, mist, sky clouds). */
 export function encodeSurfaceSplatDraws(pass: GPURenderPassEncoder, res: SharedGroundSplatResources, state: CanvasGroundSplatState): void {
   pass.setPipeline(res.sortPipes.splatRenderPipeline);
   pass.setBindGroup(0, state.driver.splatRenderBG);
   pass.drawIndirect(state.driver.drawIndirectArgsBuf, 0);
 }
 
-/** Backwards-compatible no-op: sky clouds are unified inside the single sorted 3DGS pass. */
 export function encodeSkyCloudSplatDraws(_pass: GPURenderPassEncoder, _res: SharedGroundSplatResources, _state: CanvasGroundSplatState): void {}
 
-/** Backwards-compatible helper drawing the unified sorted 3DGS pass. */
 export function encodeGroundSplatDraws(pass: GPURenderPassEncoder, res: SharedGroundSplatResources, state: CanvasGroundSplatState): void {
   encodeSurfaceSplatDraws(pass, res, state);
 }
 
 export function destroyCanvasGroundSplatState(state: CanvasGroundSplatState): void {
   state.emitUniformBuf.destroy();
+  destroyCanopyShadowState(state.shadowState);
   destroySplatSortDriverState(state.driver);
 }

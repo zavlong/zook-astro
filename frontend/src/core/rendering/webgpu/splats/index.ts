@@ -85,3 +85,27 @@ export {
   resolveNebulaSplatBudget,
   type GslNebulaControllerOptions,
 } from './gslNebulaController';
+
+export {
+  CANOPY_SHADOW_RES,
+  CANOPY_SHADOW_SPAN_M,
+  createCanopyShadowPipelines,
+  createCanopyShadowState,
+  dispatchCanopyShadow,
+  destroyCanopyShadowState,
+  type CanopyShadowPipelines,
+  type CanopyShadowState,
+  type DispatchCanopyShadowArgs,
+} from './terrainCanopyShadow';
+
+export {
+  HDR_COLOR_FORMAT,
+  createSharedHdrPostResources,
+  createCanvasHdrPostState,
+  resizeCanvasHdrPostState,
+  encodeHdrPostPasses,
+  destroyCanvasHdrPostState,
+  type SharedHdrPostResources,
+  type CanvasHdrPostState,
+  type HdrPostFrameParams,
+} from './terrainHdrPost';

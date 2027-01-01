@@ -8,15 +8,36 @@
 
 import type { GroundSplatBindGroupLayouts } from './terrainSplatLayouts';
 
-export const SPLAT_POS_SHAPE_BYTES = 16;         // vec4<f32> (61.0 MiB @ 4M)
-export const SPLAT_ATTR_BYTES = 32;              // vec4<f32> + vec4<u32> (122.1 MiB @ 4M)
-export const PROJECTED_SPLAT_BYTES = 32;         // 8 x 4 B (122.1 MiB @ 4M)
+export const SPLAT_POS_SHAPE_BYTES = 16;         // vec4<f32>
+export const SPLAT_ATTR_BYTES = 32;              // vec4<f32> + vec4<u32>
+export const PROJECTED_SPLAT_BYTES = 32;         // 8 x 4 B
 export const SPLAT_TOTAL_BYTES_PER_SPLAT = 96;   // 16 + 32 + 32 + 16 (keys/vals ping-pong)
+export const MAX_SPLAT_DRIVER_CAPACITY = 20_000_000;
 
 const EWA_UNIFORM_BYTES = 192;
 const RENDER_UNIFORM_BYTES = 32;
 const RADIX_EPWG = 2048;
 const SCAN_TILE = 512;
+const SMALL_CAPACITY_BUCKET = 262_144;
+const LARGE_CAPACITY_BUCKET = 524_288;
+const LARGE_BUCKET_THRESHOLD = 2_097_152;
+
+export function computeDeviceMaxSplats(
+  device: GPUDevice,
+  cap = MAX_SPLAT_DRIVER_CAPACITY
+): number {
+  const maxBindBytes = device.limits?.maxStorageBufferBindingSize ?? 134_217_728;
+  return Math.max(
+    SMALL_CAPACITY_BUCKET,
+    Math.min(cap, Math.floor(maxBindBytes / SPLAT_ATTR_BYTES))
+  );
+}
+
+export function quantizeSplatCapacity(requested: number, deviceMaxSplats: number): number {
+  const clampedReq = Math.max(SMALL_CAPACITY_BUCKET, requested);
+  const bucket = clampedReq > LARGE_BUCKET_THRESHOLD ? LARGE_CAPACITY_BUCKET : SMALL_CAPACITY_BUCKET;
+  return Math.min(deviceMaxSplats, Math.ceil(clampedReq / bucket) * bucket);
+}
 
 export interface SplatSortPipelines {
   resetEmittedPipeline: GPUComputePipeline;
@@ -270,7 +291,7 @@ export function writeEwaAndRenderUniforms(
   f32[40] = params.dofEnabled ? 1.0 : 0.0;
   f32[41] = params.focusDistM ?? 18.0;
   f32[42] = params.dofStrength ?? 2.2;
-  f32[43] = params.preBlurVar ?? 0.22;
+  f32[43] = params.preBlurVar ?? 0.06;
   u32[44] = params.maxSplats >>> 0;
   u32[45] = 0; u32[46] = 0; u32[47] = 0;
   device.queue.writeBuffer(state.ewaUniformBuf, 0, state.ewaStaging);

@@ -9,10 +9,10 @@
  *  - `'surface'`: Fibonacci unit-sphere super-Gaussian 2DGS surfels oriented
  *    tangent to the outward radial normal (local X/Y in tangent plane, local Z
  *    = outward normal), thin pancake scales, `opacity = 1.0`.
- *  - `'clouds'`: 5 stratified Fibonacci altitude shells (`1.009, 1.014, 1.019,
- *    1.025, 1.032` Rp) with curl-stretched anisotropy and multi-scale radii
- *    (dense low cumulus decks, mid-level cyclone walls, wispy upper cirrus veils)
- *    scaling cleanly up to `260k` puffs.
+ *  - `'clouds'`: Silky satellite-photo 5-deck Fibonacci altitude shells
+ *    (`1.009, 1.014, 1.019, 1.025, 1.032` Rp) scaling cleanly up to `450,000`
+ *    fine overlapping wispy puffs with low per-splat opacity (`0.08..0.17`) and
+ *    tight curl-sheared cyclone / trade-wind filament anisotropy.
  */
 
 import type { ProceduralSplatData } from 'gaussian-splat-lite';
@@ -30,18 +30,18 @@ export const GSL_CLOUD_SHELL_RADII = [1.009, 1.014, 1.019, 1.025, 1.032] as cons
 
 const GOLDEN_ANGLE = Math.PI * (3 - Math.sqrt(5));
 
-/** Per-deck physical cloud geometry profile across the 5 stratified shells. */
+/** Per-deck silky satellite-photo cloud geometry & opacity profile across 5 shells. */
 const SHELL_PROFILES = [
-  // 0: Dense low cumulus deck (`1.009 Rp`)
-  { baseScale: 0.0102, stretchBase: 1.18, stretchLat: 0.14, merid: 0.96, thick: 0.34, yawSpread: 0.82, curlBias: 0.06, altJitter: 0.0018 },
-  // 1: Mid-low trade-wind cumulus deck (`1.014 Rp`)
-  { baseScale: 0.0118, stretchBase: 1.28, stretchLat: 0.20, merid: 0.92, thick: 0.30, yawSpread: 0.88, curlBias: 0.14, altJitter: 0.0020 },
-  // 2: Billowing mid-level cyclone walls (`1.019 Rp`)
-  { baseScale: 0.0134, stretchBase: 1.38, stretchLat: 0.26, merid: 0.86, thick: 0.26, yawSpread: 0.94, curlBias: 0.24, altJitter: 0.0022 },
-  // 3: Upper convective storm tops & anvils (`1.025 Rp`)
-  { baseScale: 0.0154, stretchBase: 1.56, stretchLat: 0.28, merid: 0.78, thick: 0.20, yawSpread: 0.76, curlBias: 0.20, altJitter: 0.0024 },
-  // 4: Wispy upper cirrus veils (`1.032 Rp`)
-  { baseScale: 0.0176, stretchBase: 1.88, stretchLat: 0.28, merid: 0.66, thick: 0.14, yawSpread: 0.56, curlBias: 0.16, altJitter: 0.0026 },
+  // 0: Fine low marine stratocumulus & trade-wind streets (`1.009 Rp`)
+  { baseScale: 0.0082, stretchBase: 1.42, stretchLat: 0.24, merid: 0.84, thick: 0.26, yawSpread: 0.54, curlBias: 0.16, altJitter: 0.0014, baseOpacity: 0.17 },
+  // 1: Mid-low trade-wind & frontal cloud bands (`1.014 Rp`)
+  { baseScale: 0.0094, stretchBase: 1.62, stretchLat: 0.30, merid: 0.78, thick: 0.22, yawSpread: 0.58, curlBias: 0.26, altJitter: 0.0016, baseOpacity: 0.148 },
+  // 2: Tight curl-sheared mid-level cyclone spiral walls (`1.019 Rp`)
+  { baseScale: 0.0106, stretchBase: 1.84, stretchLat: 0.36, merid: 0.70, thick: 0.19, yawSpread: 0.62, curlBias: 0.38, altJitter: 0.0018, baseOpacity: 0.125 },
+  // 3: Upper convective storm anvils & outflow plumes (`1.025 Rp`)
+  { baseScale: 0.0120, stretchBase: 2.15, stretchLat: 0.38, merid: 0.62, thick: 0.15, yawSpread: 0.48, curlBias: 0.32, altJitter: 0.0020, baseOpacity: 0.102 },
+  // 4: Razor-fine wispy upper jet-stream cirrus filaments (`1.032 Rp`)
+  { baseScale: 0.0136, stretchBase: 2.65, stretchLat: 0.42, merid: 0.50, thick: 0.11, yawSpread: 0.36, curlBias: 0.24, altJitter: 0.0022, baseOpacity: 0.08 },
 ] as const;
 
 /** Deterministic Mulberry32 PRNG for reproducible Fibonacci distributions. */
@@ -202,9 +202,10 @@ export function buildGlobeSurfaceProceduralSplats(
 }
 
 /**
- * Generates deterministic 5-deck Fibonacci spherical cloud shells
- * (`1.009, 1.014, 1.019, 1.025, 1.032` Rp) with tighter curl-stretched
- * anisotropy and multi-scale radii up to `260k` puffs.
+ * Generates deterministic 5-deck silky Fibonacci spherical cloud shells
+ * (`1.009, 1.014, 1.019, 1.025, 1.032` Rp) scaling up to `450,000` fine
+ * overlapping wispy puffs (`opacity 0.08..0.17`) aligned to curl-sheared
+ * trade-wind & cyclone streamlines.
  */
 export function buildGlobeCloudProceduralSplats(
   count: number,
@@ -222,8 +223,8 @@ export function buildGlobeCloudProceduralSplats(
 
   const rng = mulberry32((seed ^ 0x9e3779b9) >>> 0);
   const shellCount = GSL_CLOUD_SHELL_RADII.length;
-  // Normalize puff scale relative to 60k total (12k per shell) so 60k..260k stays razor-crisp.
-  const densityScale = Math.sqrt(60_000 / Math.max(3_000, n));
+  // Normalize puff scale relative to 90k total so 80k..450k weaves into silky fine satellite filaments.
+  const densityScale = Math.sqrt(90_000 / Math.max(4_000, n));
   const seedPhase = (seed & 0xfff) * 0.0041;
 
   for (let i = 0; i < n; i++) {
@@ -236,9 +237,9 @@ export function buildGlobeCloudProceduralSplats(
     const radXZ = Math.sqrt(Math.max(0, 1 - y * y));
     const theta = GOLDEN_ANGLE * i + shellIdx * 1.2566371;
 
-    const jx = (rng() - 0.5) * 0.032 * densityScale;
-    const jy = (rng() - 0.5) * 0.022 * densityScale;
-    const jz = (rng() - 0.5) * 0.032 * densityScale;
+    const jx = (rng() - 0.5) * 0.026 * densityScale;
+    const jy = (rng() - 0.5) * 0.018 * densityScale;
+    const jz = (rng() - 0.5) * 0.026 * densityScale;
     let nx = Math.cos(theta) * radXZ + jx;
     let ny = y + jy;
     let nz = Math.sin(theta) * radXZ + jz;
@@ -270,10 +271,13 @@ export function buildGlobeCloudProceduralSplats(
     const m0y = nz * e0x - nx * e0z;
     const m0z = nx * e0y - ny * e0x;
 
-    // Latitude-coherent Coriolis curl yaw + subtle shear variation for tight cyclone spiral walls.
+    // Multi-harmonic Coriolis curl streamline yaw for tight cyclone spiral walls & trade-wind streets.
     const lon = Math.atan2(nz, nx);
-    const curlWave = Math.sin(lon * 3.0 + ny * 5.2 + seedPhase + shellIdx * 0.7) * Math.sign(ny || 1);
-    const shearYaw = curlWave * prof.curlBias * (0.45 + Math.abs(ny) * 0.85) + (rng() - 0.5) * prof.yawSpread;
+    const hemi = ny >= 0 ? 1 : -1;
+    const curlWave =
+      (Math.sin(lon * 3.0 + ny * 5.6 + seedPhase + shellIdx * 0.65) * 0.68 +
+       Math.sin(lon * 6.0 - ny * 8.4 + seedPhase * 1.7) * 0.32) * hemi;
+    const shearYaw = curlWave * prof.curlBias * (0.45 + Math.abs(ny) * 0.95) + (rng() - 0.5) * prof.yawSpread;
     const ca = Math.cos(shearYaw);
     const sa = Math.sin(shearYaw);
     const tx = e0x * ca + m0x * sa;
@@ -285,23 +289,22 @@ export function buildGlobeCloudProceduralSplats(
 
     basisToQuatXYZW(tx, ty, tz, bx, by, bz, nx, ny, nz, quaternions, i * 4);
 
-    // Multi-scale puff distribution: mix dense core billows with finer curl filaments.
-    // Clamp base radius before anisotropy so cirrus streak ratios stay crisp at every count.
-    const microVar = 0.74 + rng() * 0.52;
-    const baseR = Math.min(0.024 * r, Math.max(0.0024 * r, prof.baseScale * densityScale * microVar * r));
+    // Fine overlapping wispy filament sizing with crisp streak anisotropy across all 5 decks.
+    const microVar = 0.72 + rng() * 0.54;
+    const baseR = Math.min(0.020 * r, Math.max(0.0018 * r, prof.baseScale * densityScale * microVar * r));
     const latBand = Math.abs(ny);
-    const zonalStretch = (prof.stretchBase + (1.0 - latBand) * prof.stretchLat) * (0.88 + rng() * 0.26);
-    const meridScale = prof.merid * (0.84 + rng() * 0.30);
+    const zonalStretch = (prof.stretchBase + (1.0 - latBand) * prof.stretchLat) * (0.86 + rng() * 0.28);
+    const meridScale = prof.merid * (0.80 + rng() * 0.34);
 
-    scales[i3] = Math.min(0.072 * r, Math.max(0.0028 * r, baseR * zonalStretch));
-    scales[i3 + 1] = Math.min(0.032 * r, Math.max(0.0020 * r, baseR * meridScale));
-    scales[i3 + 2] = Math.max(0.0008 * r, baseR * prof.thick);
+    scales[i3] = Math.min(0.068 * r, Math.max(0.0024 * r, baseR * zonalStretch));
+    scales[i3 + 1] = Math.min(0.026 * r, Math.max(0.0014 * r, baseR * meridScale));
+    scales[i3 + 2] = Math.max(0.0005 * r, baseR * prof.thick);
 
     colors[i3] = 1.0;
     colors[i3 + 1] = 1.0;
     colors[i3 + 2] = 1.0;
 
-    opacities[i] = 0.85;
+    opacities[i] = prof.baseOpacity;
   }
 
   return { centers, scales, colors, quaternions, opacities };

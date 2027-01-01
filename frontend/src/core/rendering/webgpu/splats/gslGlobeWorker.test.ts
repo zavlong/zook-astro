@@ -52,7 +52,7 @@ describe('gslGlobeWorker procedural 3DGS generators', () => {
     }
   });
 
-  it('generates 5 stratified Fibonacci volumetric cloud shells (1.009..1.032 Rp) with curl-stretched anisotropy', () => {
+  it('generates silky 5-deck volumetric cloud shells (1.009..1.032 Rp) with low opacity (0.08..0.17) and curl-sheared filaments', () => {
     expect(GSL_CLOUD_SHELL_RADII).toEqual([1.009, 1.014, 1.019, 1.025, 1.032]);
 
     const count = 500;
@@ -64,6 +64,7 @@ describe('gslGlobeWorker procedural 3DGS generators', () => {
 
     const shellCounts = [0, 0, 0, 0, 0];
     const shellAspectSums = [0, 0, 0, 0, 0];
+    const shellOpacitySums = [0, 0, 0, 0, 0];
     const q = new THREE.Quaternion();
     const localZ = new THREE.Vector3();
     const radial = new THREE.Vector3();
@@ -78,7 +79,7 @@ describe('gslGlobeWorker procedural 3DGS generators', () => {
       const r = Math.hypot(cx, cy, cz);
 
       // Each puff stays tightly inside its own altitude deck (no inter-shell bleed).
-      expect(Math.abs(r - expectedR)).toBeLessThanOrEqual(0.0015);
+      expect(Math.abs(r - expectedR)).toBeLessThanOrEqual(0.0014);
       shellCounts[shellIdx]++;
 
       q.set(
@@ -96,23 +97,45 @@ describe('gslGlobeWorker procedural 3DGS generators', () => {
       const sx = data.scales[i * 3];
       const sy = data.scales[i * 3 + 1];
       const sz = data.scales[i * 3 + 2];
-      expect(sx).toBeGreaterThan(sz);
-      expect(sy).toBeGreaterThan(sz);
+      expect(sx).toBeGreaterThan(sz * 2);
+      expect(sy).toBeGreaterThan(sz * 1.5);
       if (sx > sy) zonalLongerCount++;
       shellAspectSums[shellIdx] += sx / Math.max(1e-6, sy);
-      expect(data.opacities[i]).toBeCloseTo(0.85, 5);
+
+      // Silky low per-splat opacity in [0.08, 0.17].
+      const alpha = data.opacities[i];
+      expect(alpha).toBeGreaterThanOrEqual(0.08 - 1e-5);
+      expect(alpha).toBeLessThanOrEqual(0.17 + 1e-5);
+      shellOpacitySums[shellIdx] += alpha;
     }
 
     // All 5 decks evenly populated (100 puffs per deck).
     expect(shellCounts).toEqual([100, 100, 100, 100, 100]);
 
-    // Majority of trade-wind/cyclone/cirrus cloud ellipsoids are elongated along flow.
-    expect(zonalLongerCount).toBeGreaterThan(420);
+    // Vast majority of trade-wind/cyclone/cirrus filaments are elongated along flow.
+    expect(zonalLongerCount).toBeGreaterThan(460);
 
-    // Upper cirrus veils (shell 4) have noticeably higher stretch anisotropy than low cumulus (shell 0).
+    // Upper cirrus veils (shell 4) have noticeably higher stretch anisotropy and lower opacity than low cumulus (shell 0).
     const lowCumulusAspect = shellAspectSums[0] / shellCounts[0];
     const upperCirrusAspect = shellAspectSums[4] / shellCounts[4];
-    expect(upperCirrusAspect).toBeGreaterThan(lowCumulusAspect * 1.8);
+    expect(upperCirrusAspect).toBeGreaterThan(lowCumulusAspect * 2.2);
+
+    const lowDeckAlpha = shellOpacitySums[0] / shellCounts[0];
+    const topDeckAlpha = shellOpacitySums[4] / shellCounts[4];
+    expect(lowDeckAlpha).toBeCloseTo(0.17, 4);
+    expect(topDeckAlpha).toBeCloseTo(0.08, 4);
+
+    // High-density scaling shrinks individual puffs smoothly for silky 450k orbital weather systems.
+    const med = buildGlobeCloudProceduralSplats(80_000, 42, 1.0);
+    const maxSilky = buildGlobeCloudProceduralSplats(450_000, 42, 1.0);
+    expect(maxSilky.centers.length).toBe(450_000 * 3);
+    let medAvgScale = 0;
+    let maxAvgScale = 0;
+    for (let i = 0; i < 1000; i++) {
+      medAvgScale += med.scales[i * 3];
+      maxAvgScale += maxSilky.scales[i * 3];
+    }
+    expect(maxAvgScale).toBeLessThan(medAvgScale * 0.55);
 
     // Deterministic output for identical seed.
     const dup = buildGlobeCloudProceduralSplats(count, 42, 1.0);

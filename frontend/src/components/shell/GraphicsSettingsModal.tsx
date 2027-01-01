@@ -27,6 +27,7 @@ import {
   formatSplatCount,
   resolveSplatBudget,
   splatCountToStepIndex,
+  useSplatTelemetry,
 } from '../../core/rendering/webgpu/splats';
 import { useGpuBackend, useGpuFps } from '../../core/rendering/webgpu/createWebGPURenderer';
 
@@ -161,15 +162,24 @@ function SectionTitle({ icon, title }: { icon: React.ReactNode; title: string })
 
 function SplatBudgetHint({ settings }: { settings: ReturnType<typeof useGraphicsSettings> }) {
   const gpu = useGpuBackend();
+  const tel = useSplatTelemetry();
   const budget = resolveSplatBudget(settings, gpu.backend);
+  const capped = gpu.backend === 'webgpu' && (tel.deviceMaxSplats ?? 0) > 0 && settings.splatCountTarget > (tel.deviceMaxSplats ?? 0);
   return (
-    <p className="text-[10.5px] font-mono text-ink-3 pb-1 leading-snug">
-      {gpu.backend === 'webgl2' ? 'WebGL2 cap' : 'WebGPU'}:{' '}
-      <span className="text-signal">{formatSplatCount(budget.surfaceSplatBudget)}</span> surface ·{' '}
-      <span className="text-signal">{formatSplatCount(budget.groundSkyCloudSplats)}</span> sky ·{' '}
-      <span className="text-signal">{formatSplatCount(budget.globeSurfaceSplats)}</span> globe ·{' '}
-      <span className="text-ink-2">~{budget.vramEstimateMb} MB</span>
-    </p>
+    <div className="text-[10.5px] font-mono text-ink-3 pb-1 leading-snug space-y-0.5">
+      <p>
+        {gpu.backend === 'webgl2' ? 'WebGL2 cap' : 'WebGPU'}:{' '}
+        <span className="text-signal">{formatSplatCount(capped ? (tel.deviceMaxSplats ?? 0) : budget.surfaceSplatBudget)}</span> surface ·{' '}
+        <span className="text-signal">{formatSplatCount(budget.groundSkyCloudSplats)}</span> sky ·{' '}
+        <span className="text-signal">{formatSplatCount(budget.globeSurfaceSplats)}</span> globe ·{' '}
+        <span className="text-ink-2">~{budget.vramEstimateMb} MB</span>
+      </p>
+      {capped && (
+        <p className="text-[10px] text-amber-300/90">
+          Active GPU buffer limit caps splats at {formatSplatCount(tel.deviceMaxSplats ?? 0)} ({tel.deviceMaxStorageBindingMiB ?? 128} MiB binding).
+        </p>
+      )}
+    </div>
   );
 }
 

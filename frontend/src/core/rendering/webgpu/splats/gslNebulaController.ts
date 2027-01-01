@@ -1,17 +1,19 @@
 /**
- * Zook Astro — `gaussian-splat-lite` Volumetric 3DGS Nebula Controller
+ * Zook Astro — `gaussian-splat-lite` Volumetric 3DGS Micro-Splat Nebula Controller
  *
  * Owns the lifecycle of `GaussianSplatRenderer` + `SplatMesh` inside R3F's
  * `<WebGPUCanvas>` for both:
  *  - Planetary nebulae & supernova remnants (`PlanetaryNebulaShell3D.tsx`)
- *  - Sector emission nebulae + dark Bok globule absorption dust lanes
+ *  - Sector emission nebulae + Pillars-of-Creation dark Bok globule dust trunks
  *    (`SectorSceneContent.tsx`)
  *
  * Architecture & lifecycle patterns adapted from Gaussian-Splat-Lite
  * (`GaussianSplatRenderer`, `ProceduralSplats`, `SplatMesh`, Apache-2.0) and
  * `gslGlobeController.ts`:
  *  - `premultipliedAlpha: true`, `encodeLinear: false`, `minSortIntervalMs`:
- *    `0` on native WebGPU / `32` on WebGL2 fallback.
+ *    `16` on native WebGPU / `32` on WebGL2 fallback.
+ *  - Adaptive WebGPU micro-splat density up to `1,200,000` (`500k` at 2M, `800k`
+ *    at 4M, `1.2M` at 12M–20M) with WebGL2 capped cleanly at `80,000`.
  *  - Defensively verifies `gl.initialized` before instantiating GPU resources.
  *  - Module Web Worker (`./gslNebulaWorker.ts`) generates zero-copy transferable
  *    splats off-thread; `onReadyChange` fires cleanly once loaded so legacy
@@ -45,6 +47,41 @@ export interface GslNebulaControllerOptions {
   onReadyChange?: (ready: boolean) => void;
 }
 
+const WEBGPU_NEBULA_BUDGET_STOPS: readonly (readonly [number, number])[] = [
+  [100_000, 140_000],
+  [500_000, 260_000],
+  [1_000_000, 360_000],
+  [2_000_000, 500_000],
+  [4_000_000, 800_000],
+  [12_000_000, 1_200_000],
+  [20_000_000, 1_200_000],
+];
+
+const WEBGL2_NEBULA_BUDGET_STOPS: readonly (readonly [number, number])[] = [
+  [100_000, 40_000],
+  [500_000, 52_000],
+  [1_000_000, 62_000],
+  [2_000_000, 72_000],
+  [4_000_000, 80_000],
+  [20_000_000, 80_000],
+];
+
+function sampleBudgetCurve(
+  stops: readonly (readonly [number, number])[],
+  target: number
+): number {
+  if (target <= stops[0][0]) return stops[0][1];
+  for (let i = 1; i < stops.length; i++) {
+    const [x0, y0] = stops[i - 1];
+    const [x1, y1] = stops[i];
+    if (target <= x1) {
+      const t = x1 > x0 ? (target - x0) / (x1 - x0) : 1;
+      return Math.round(y0 + t * (y1 - y0));
+    }
+  }
+  return stops[stops.length - 1][1];
+}
+
 /**
  * Defensive check matching R3F `<WebGPUCanvas>` async renderer initialization.
  * Returns `true` for standard `THREE.WebGLRenderer` or an initialized `WebGPURenderer`.
@@ -60,24 +97,23 @@ export function isNebulaRendererInitialized(
 }
 
 /**
- * Resolves adaptive nebula 3DGS splat counts from `splatCountTarget` (`100k..4M`)
- * while capping WebGL2 smoothly for responsive CPU sorting:
- *  - `'planetary'`: `60k..180k` (WebGPU), `60k..96k` (WebGL2)
- *  - `'sector'`:    `80k..220k` (WebGPU), `80k..116k` (WebGL2)
+ * Resolves adaptive nebula 3DGS micro-splat counts from `splatCountTarget` (`100k..20M`):
+ *  - WebGPU: `500k` at `2M`, `800k` at `4M`, capped cleanly at `1,200,000` at `12M–20M`
+ *  - WebGL2: smoothly scaled `40k..80k`, capped cleanly at `80,000` for responsive CPU sorting
  */
 export function resolveNebulaSplatBudget(
   mode: GslNebulaMode,
   splatCountTarget: number,
   isWebGpu: boolean
 ): number {
-  const safeTarget = Math.max(100_000, Math.min(4_000_000, splatCountTarget || 500_000));
-  const tLog = Math.max(0, Math.min(1, Math.log10(safeTarget / 100_000) / Math.log10(40)));
-  if (mode === 'planetary') {
-    const hi = isWebGpu ? 180_000 : 96_000;
-    return Math.round(60_000 + tLog * (hi - 60_000));
-  }
-  const hi = isWebGpu ? 220_000 : 116_000;
-  return Math.round(80_000 + tLog * (hi - 80_000));
+  void mode;
+  const fallbackTarget = 2_000_000;
+  const raw = Number.isFinite(splatCountTarget) && splatCountTarget > 0 ? splatCountTarget : fallbackTarget;
+  const safeTarget = Math.max(100_000, Math.min(20_000_000, raw));
+  return sampleBudgetCurve(
+    isWebGpu ? WEBGPU_NEBULA_BUDGET_STOPS : WEBGL2_NEBULA_BUDGET_STOPS,
+    safeTarget
+  );
 }
 
 function createNebulaWorker(): Worker {
@@ -126,6 +162,7 @@ export class GslNebulaController {
 
   private splatMesh: SplatMesh | null = null;
   private currentMode: GslNebulaMode | null = null;
+  private activeCount = 800_000;
   private lastParamsKey = '';
   private buildGen = 0;
   private ready = false;
@@ -135,9 +172,9 @@ export class GslNebulaController {
   // Reusable per-frame uniform scratch objects (zero allocations in syncFrame).
   private readonly nebulaOrigin = new THREE.Vector3(0, 0, 0);
   private readonly cameraWorldPos = new THREE.Vector3(0, 0, 120);
-  private readonly motionParams = new THREE.Vector4(0.0, 0.015, 0.014, 0.09);
+  private readonly motionParams = new THREE.Vector4(0.0, 0.015, 0.014, 0.085);
   private readonly scaleParams = new THREE.Vector4(1.0, 1.0, 1.0, 0.02);
-  private readonly fadeParams = new THREE.Vector4(10.0, 34.0, 0.09, 0.16);
+  private readonly fadeParams = new THREE.Vector4(10.0, 34.0, 0.075, 0.24);
 
   constructor(opts: GslNebulaControllerOptions) {
     this.parentGroup = opts.parentGroup;
@@ -154,8 +191,8 @@ export class GslNebulaController {
     this.fadeParams.set(
       opts.nearFadeStart ?? 10.0,
       opts.nearFadeEnd ?? 34.0,
-      0.09,
-      0.16
+      0.075,
+      0.24
     );
 
     if (!isNebulaRendererInitialized(opts.renderer)) {
@@ -172,7 +209,7 @@ export class GslNebulaController {
       depthWrite: false,
       sortRadial: opts.sortRadial ?? false,
       fastSort: true,
-      preBlurAmount: 0.22,
+      preBlurAmount: 0.16,
       maxStdDev: Math.sqrt(6),
       minSortIntervalMs: opts.isWebGpu ? 16 : 32,
     });
@@ -220,6 +257,7 @@ export class GslNebulaController {
 
     this.lastParamsKey = key;
     this.currentMode = params.mode;
+    this.activeCount = Math.max(40_000, Math.floor(params.count));
     const gen = ++this.buildGen;
 
     this.destroyMesh();
@@ -254,7 +292,8 @@ export class GslNebulaController {
 
   /**
    * Advances nebula drift/shimmer time and pushes live camera proximity,
-   * opacity, dust opacity, and splat size uniforms with zero allocations.
+   * density-calibrated emission/dust opacities, and splat size uniforms
+   * with zero per-frame allocations.
    */
   syncFrame(
     timeSec: number,
@@ -281,10 +320,15 @@ export class GslNebulaController {
       camera.getWorldPosition(this.cameraWorldPos);
     }
 
+    // Keep optical depth consistent across WebGL2 (40k–80k) and WebGPU (500k–1.2M).
+    const countRatio = 800_000 / Math.max(40_000, this.activeCount);
+    const emissionDensityComp = Math.max(0.88, Math.min(1.52, Math.pow(countRatio, 0.18)));
+    const dustDensityComp = Math.max(0.92, Math.min(1.28, Math.pow(countRatio, 0.12)));
+
     this.motionParams.x = timeSec;
     this.scaleParams.x = sizeScale;
-    this.scaleParams.y = effEmission;
-    this.scaleParams.z = effDust;
+    this.scaleParams.y = effEmission * emissionDensityComp;
+    this.scaleParams.z = effDust * dustDensityComp;
     this.pushUniforms(this.splatMesh);
   }
 

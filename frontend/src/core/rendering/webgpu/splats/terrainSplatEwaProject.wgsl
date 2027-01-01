@@ -57,6 +57,7 @@ struct EwaProjectUniforms {
 const MIN_SPLAT_ALPHA: f32 = 0.0039215686; // 1.0 / 255.0
 const LOG_DEPTH_MAX_M: f32 = 160000.0;
 const INV_LOG_DEPTH_DENOM: f32 = 0.051846476; // 1.0 / log2(1.0 + 160000.0 * 4.0)
+const PROJ_WG_X_MAX: u32 = 32768u;
 
 @compute @workgroup_size(1, 1, 1)
 fn cs_reset_emitted() {
@@ -83,9 +84,11 @@ fn cs_prepare_project() {
   atomicStore(&visibleCountRW, 0u);
   sortInfoRW[5] = emitted;
   let projWG = max(1u, (emitted + 255u) / 256u);
-  // Byte offset 48 (u32 index 12..14) holds EWA projection dispatch args.
-  sortIndirectArgs[12] = projWG;
-  sortIndirectArgs[13] = 1u;
+  let wgX = min(projWG, PROJ_WG_X_MAX);
+  let wgY = (projWG + PROJ_WG_X_MAX - 1u) / PROJ_WG_X_MAX;
+  // Byte offset 48 (u32 index 12..14) holds 2D EWA projection dispatch args (safe up to 20M+ splats).
+  sortIndirectArgs[12] = wgX;
+  sortIndirectArgs[13] = wgY;
   sortIndirectArgs[14] = 1u;
   sortIndirectArgs[15] = 0u;
 }
@@ -114,8 +117,11 @@ fn quatToMat3(qIn: vec4<f32>) -> mat3x3<f32> {
 }
 
 @compute @workgroup_size(256, 1, 1)
-fn cs_ewa_project(@builtin(global_invocation_id) gid: vec3<u32>) {
-  let idx = gid.x;
+fn cs_ewa_project(
+  @builtin(workgroup_id) wid: vec3<u32>,
+  @builtin(local_invocation_id) lid: vec3<u32>
+) {
+  let idx = (wid.y * PROJ_WG_X_MAX + wid.x) * 256u + lid.x;
   let emitted = sortInfoRO[5];
   if (idx >= emitted) {
     return;
@@ -185,8 +191,8 @@ fn cs_ewa_project(@builtin(global_invocation_id) gid: vec3<u32>) {
   let covB = dot(txVec, tyVec);
   let covD = dot(tyVec, tyVec);
 
-  // Low-pass EWA filter + optional analytic depth-of-field circle-of-confusion variance.
-  var blurVar = max(ewaU.dofParams.w, 0.05);
+  // Low-pass EWA variance floor (0.06 default for crisp leaves & bark) + analytic DOF CoC variance.
+  var blurVar = max(ewaU.dofParams.w, 0.04);
   if (ewaU.dofParams.x > 0.5) {
     let focusDist = max(ewaU.dofParams.y, 0.5);
     let cocPx = min(ewaU.dofParams.z * abs(depth - focusDist) / max(depth, 0.25), 28.0);
@@ -205,16 +211,20 @@ fn cs_ewa_project(@builtin(global_invocation_id) gid: vec3<u32>) {
     return;
   }
 
-  // Super-Gaussian kernel power & tight support radius (SplatKernel.js).
+  // Exact GSL flat-top super-Gaussian kernel power & tight wide support radius (SplatKernel.js).
   let shapeAmt = clamp(posShape.w, 0.0, 1.0);
   let kShape = 1.0 + 4.0 * shapeAmt;
-  var kernelPower: f32 = 1.0;
-  if (kShape > 1.001) {
-    kernelPower = clamp(exp((kShape * kShape - 1.0) / 2.7182818), 1.0, 16384.0);
+  let kernelPower = select(0.0, clamp(exp((kShape * kShape - 1.0) / 2.7182818), 0.0, 16384.0), kShape > 1.001);
+  let tMin = clamp(MIN_SPLAT_ALPHA / max(alphaOut, MIN_SPLAT_ALPHA), 1e-6, 0.9999);
+  var r2Max: f32;
+  if (kernelPower <= 0.01) {
+    r2Max = max(-2.0 * log(tMin), 0.02);
+  } else {
+    let uTerm = log(max(1.0 - tMin, 1e-6)) / kernelPower;
+    let gThresh = select(1.0 - exp(uTerm), -uTerm * (1.0 + 0.5 * uTerm), abs(uTerm) < 1e-4);
+    r2Max = max(-2.0 * log(max(gThresh, 1e-7)), 0.02);
   }
-  let logAlphaRatio = max(2.0 * log(alphaOut / MIN_SPLAT_ALPHA), 0.02);
-  let r2Max = pow(logAlphaRatio, 1.0 / kernelPower);
-  let supportRadius = clamp(sqrt(r2Max) * 1.02, 1.02, 3.6);
+  let supportRadius = clamp(sqrt(r2Max) * 1.02, 1.02, 5.6);
 
   // Exact symmetric 2x2 eigenvalues & numerically stable eigenvectors.
   let mid = 0.5 * (aBlur + dBlur);

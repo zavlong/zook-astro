@@ -24,6 +24,7 @@ import {
   formatSplatCount,
   resolveSplatBudget,
   splatCountToStepIndex,
+  useSplatTelemetry,
 } from '../../../../core/rendering/webgpu/splats';
 import { useGpuBackend } from '../../../../core/rendering/webgpu/createWebGPURenderer';
 import {
@@ -75,10 +76,12 @@ export const SurfaceTopToolbar: React.FC<SurfaceTopToolbarProps> = ({
   const climateFlowActive = hasOverlayFlag(overlayFlags, SURFACE_OVERLAY_FLAGS.CLIMATE_FLOW);
   const gfx = useGraphicsSettings();
   const gpu = useGpuBackend();
+  const splatTel = useSplatTelemetry();
   const splatMode = gfx.volumetricSplats;
   const splatsActive = splatMode !== 'off';
   const splatBudget = resolveSplatBudget(gfx, gpu.backend);
   const splatStepIdx = splatCountToStepIndex(gfx.splatCountTarget);
+  const gpuCapped = gpu.backend === 'webgpu' && (splatTel.deviceMaxSplats ?? 0) > 0 && gfx.splatCountTarget > (splatTel.deviceMaxSplats ?? 0);
 
   const handleToggleClouds = () => {
     onChangeCloudCoverage(cloudsOn ? 0 : Math.max(0.25, defaultCloudCoverage));
@@ -86,9 +89,8 @@ export const SurfaceTopToolbar: React.FC<SurfaceTopToolbarProps> = ({
 
   return (
     <div
-      className="pointer-events-none absolute top-[var(--zk-hud-inset)] z-20 flex justify-center transition-[left,right] duration-[var(--zk-dur-3)] ease-[var(--zk-ease-out)]"
+      className="pointer-events-none absolute top-[var(--zk-hud-inset)] left-[var(--zk-hud-inset)] lg:left-[calc(var(--zk-hud-inset)+192px)] z-20 flex justify-center transition-[left,right] duration-[var(--zk-dur-3)] ease-[var(--zk-ease-out)]"
       style={{
-        left: 'var(--zk-hud-inset)',
         right: drawerOpen ? 'calc(420px + 2 * var(--zk-hud-inset))' : 'var(--zk-hud-inset)',
       }}
     >
@@ -250,7 +252,7 @@ export const SurfaceTopToolbar: React.FC<SurfaceTopToolbarProps> = ({
               aria-pressed={splatsActive}
               icon={<Sparkles className={splatsActive ? 'text-accent' : undefined} />}
               onClick={toggle}
-              title="Configure Gaussian Splat mode, count (100k–4.0M), and size"
+              title="Configure Gaussian Splat mode, count (250k–20.0M), and size"
               {...triggerProps}
             >
               <span className="hidden md:inline">
@@ -373,10 +375,17 @@ export const SurfaceTopToolbar: React.FC<SurfaceTopToolbarProps> = ({
                   ))}
                 </div>
               </div>
-              <div className="border-t border-line pt-1.5 font-mono text-[9.5px] text-ink-3 flex justify-between">
-                <span>Globe {formatSplatCount(splatBudget.globeSurfaceSplats)}</span>
-                <span>Sky {formatSplatCount(splatBudget.groundSkyCloudSplats)}</span>
-                <span>~{splatBudget.vramEstimateMb} MB</span>
+              <div className="border-t border-line pt-1.5 font-mono text-[9.5px] text-ink-3 flex flex-col gap-1">
+                <div className="flex justify-between">
+                  <span>Globe {formatSplatCount(splatBudget.globeSurfaceSplats)}</span>
+                  <span>Sky {formatSplatCount(splatBudget.groundSkyCloudSplats)}</span>
+                  <span>~{splatBudget.vramEstimateMb} MB</span>
+                </div>
+                {gpuCapped && (
+                  <span className="text-amber-300/90 leading-tight whitespace-normal">
+                    GPU cap: {formatSplatCount(splatTel.deviceMaxSplats ?? 0)} ({splatTel.deviceMaxStorageBindingMiB ?? 128} MiB buffer limit)
+                  </span>
+                )}
               </div>
             </div>
           )}

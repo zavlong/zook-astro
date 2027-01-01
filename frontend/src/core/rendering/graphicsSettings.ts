@@ -35,7 +35,7 @@ export interface GraphicsSettings {
   waterQuality: WaterQualityName;
   /** Procedural Gaussian splats mode (`'off'` = classic, `'hybrid'` = clouds+foliage+grass, `'full'` = all surfaces). */
   volumetricSplats: VolumetricSplatsMode;
-  /** Target ground surface + foliage Gaussian splat budget (`100_000`..`4_000_000`). */
+  /** Target ground surface + foliage Gaussian splat budget (`100_000`..`20_000_000`). */
   splatCountTarget: number;
   /** Global Gaussian splat radius multiplier (`0.5`..`1.8`). */
   splatSizeScale: number;
@@ -167,7 +167,7 @@ function sanitizeSettings(raw: Partial<GraphicsSettings> | null | undefined): Gr
     preset: detectMatchingPreset(quality),
     ...quality,
     volumetricSplats: pickEnum(r.volumetricSplats, SPLAT_MODES, base.volumetricSplats),
-    splatCountTarget: Math.round(clampNum(r.splatCountTarget, 100_000, 4_000_000, base.splatCountTarget)),
+    splatCountTarget: Math.round(clampNum(r.splatCountTarget, 100_000, 20_000_000, base.splatCountTarget)),
     splatSizeScale: Math.round(clampNum(r.splatSizeScale, 0.5, 1.8, base.splatSizeScale) * 100) / 100,
     windStrength: Math.round(clampNum(r.windStrength, 0.0, 1.8, base.windStrength) * 100) / 100,
     splatDof: typeof r.splatDof === 'boolean' ? r.splatDof : base.splatDof,

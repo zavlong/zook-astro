@@ -154,9 +154,9 @@ export class GslGlobeController {
       depthWrite: false,
       sortRadial: false,
       fastSort: true,
-      preBlurAmount: 0.16,
+      preBlurAmount: 0.12,
       maxStdDev: Math.sqrt(6),
-      minSortIntervalMs: opts.isWebGpu ? 0 : 32,
+      minSortIntervalMs: opts.isWebGpu ? 16 : 32,
     });
     this.splatRenderer.name = 'gsl-orbital-globe-renderer';
     this.splatRenderer.renderOrder = 1;
@@ -223,9 +223,9 @@ export class GslGlobeController {
       this.destroySurfaceMesh();
     }
 
-    // Ensure or dispose volumetric cloud SplatMesh when budget or activation changes.
+    // Ensure or dispose volumetric cloud SplatMesh when budget or activation changes (up to 450k puffs).
     if (wantClouds) {
-      const targetCount = Math.max(1000, Math.floor(cfg.globeCloudSplats));
+      const targetCount = Math.min(450_000, Math.max(1000, Math.floor(cfg.globeCloudSplats)));
       if (!this.cloudMesh || this.cloudCount !== targetCount) {
         this.destroyCloudMesh();
         this.cloudCount = targetCount;
@@ -238,6 +238,10 @@ export class GslGlobeController {
         this.spinGroup.add(mesh);
       }
       this.cloudMesh.visible = cfg.displayLayer === 0 && cfg.cloudCoverage > 0.005;
+      // Preserve silky 0.08..0.17 per-splat opacity on WebGPU (80k..450k); gently boost low WebGL2 counts.
+      this.cloudParams.y = targetCount < 60_000
+        ? Math.min(2.05, Math.sqrt(80_000 / Math.max(8_000, targetCount)))
+        : 1.0;
     } else {
       this.destroyCloudMesh();
     }

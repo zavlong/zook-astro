@@ -195,7 +195,7 @@ export const SplatDebugNebulaPane: React.FC = () => {
     <div className="relative h-full w-full bg-[#02040a]">
       <div className="absolute top-3 left-3 z-10 flex flex-wrap items-center gap-2 max-w-[95%]">
         <div className="px-2.5 py-1 rounded border border-[#f5b84c]/45 bg-black/75 backdrop-blur font-mono text-[10.5px] uppercase tracking-[0.1em] text-[#f5b84c]">
-          NEBULA 3DGS · {preset.label} ({status.count > 0 ? formatSplatCount(status.count) : '…'} splats · {status.ready ? 'LIVE' : 'BUILDING'})
+          NEBULA 3DGS · {preset.label} ({status.count > 0 ? formatSplatCount(status.count) : '…'} splats · {status.isWebGpu ? 'WebGPU' : 'WebGL2 cap'} · {status.ready ? 'LIVE' : 'BUILDING'})
         </div>
         <div className="inline-flex rounded border border-white/15 bg-black/70 backdrop-blur p-0.5">
           {NEBULA_PRESETS.map((p) => (

@@ -483,6 +483,9 @@ export const SplatDebugView: React.FC = () => {
         <span>Nebula: <strong className="text-[#58c4ff]">{formatSplatCount(budget.nebulaSplats)}</strong></span>
         <span>Sky: <strong className="text-[#58c4ff]">{formatSplatCount(splatTel.groundSkySplats > 0 ? splatTel.groundSkySplats : budget.groundSkyCloudSplats)}</strong></span>
         <span>SoA VRAM: <strong className="text-emerald-300">~{splatTel.vramEstimateMb > 0 ? splatTel.vramEstimateMb : budget.vramEstimateMb} MB</strong></span>
+        {(splatTel.deviceMaxSplats ?? 0) > 0 && (
+          <span>GPU Cap: <strong className={gfx.splatCountTarget > (splatTel.deviceMaxSplats ?? 0) ? 'text-amber-300' : 'text-slate-300'}>{formatSplatCount(splatTel.deviceMaxSplats ?? 0)} ({splatTel.deviceMaxStorageBindingMiB ?? 128} MiB)</strong></span>
+        )}
         {splatTel.lastSortMs > 0 && <span>Sort: <strong className="text-[#f5b84c]">{splatTel.lastSortMs.toFixed(2)} ms</strong></span>}
         <span className="ml-auto text-slate-500">{world.label}</span>
       </footer>

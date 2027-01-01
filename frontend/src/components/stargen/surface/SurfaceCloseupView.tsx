@@ -226,10 +226,12 @@ export const SurfaceCloseupView: React.FC<SurfaceCloseupViewProps> = ({
         />
       </div>
 
-      {/* Subtle control hint */}
+      {/* Subtle control hint (positioned above bottom-center toolbar in full-bleed to avoid top-left HUD overlap) */}
       <div
-        className={`pointer-events-none z-20 px-2 py-1 rounded bg-canvas/55 border border-line/60 font-mono text-[10px] text-ink-2 ${
-          isFullBleed ? 'absolute top-[calc(var(--zk-hud-inset)+var(--zk-toolbar-h)+8px)] left-[var(--zk-hud-inset)]' : 'absolute top-2.5 left-2.5'
+        className={`pointer-events-none z-20 px-2.5 py-0.5 rounded bg-canvas/60 backdrop-blur-sm border border-line/60 font-mono text-[10px] text-ink-2 whitespace-nowrap ${
+          isFullBleed
+            ? 'absolute bottom-[calc(var(--zk-hud-inset)+46px)] left-1/2 -translate-x-1/2'
+            : 'absolute top-2.5 left-2.5'
         }`}
       >
         {cameraMode === 'overview'

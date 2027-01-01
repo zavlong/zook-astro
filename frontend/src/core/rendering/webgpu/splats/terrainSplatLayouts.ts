@@ -44,6 +44,8 @@ export function createGroundSplatLayouts(device: GPUDevice): GroundSplatBindGrou
       { binding: 6, visibility: C, buffer: { type: 'storage' } },
       { binding: 7, visibility: C, buffer: { type: 'storage' } },
       { binding: 8, visibility: C, buffer: { type: 'storage' } },
+      { binding: 9, visibility: C, texture: { sampleType: 'float' } },
+      { binding: 10, visibility: C, sampler: { type: 'filtering' } },
     ],
   });
 
@@ -57,6 +59,8 @@ export function createGroundSplatLayouts(device: GPUDevice): GroundSplatBindGrou
       { binding: 4, visibility: C, buffer: { type: 'storage' } },
       { binding: 5, visibility: C, buffer: { type: 'storage' } },
       { binding: 6, visibility: C, buffer: { type: 'storage' } },
+      { binding: 7, visibility: C, texture: { sampleType: 'float' } },
+      { binding: 8, visibility: C, sampler: { type: 'filtering' } },
     ],
   });
 

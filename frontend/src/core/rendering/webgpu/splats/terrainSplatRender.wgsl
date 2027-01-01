@@ -1,9 +1,10 @@
 // Zook Astro — Sorted 3DGS Soft Premultiplied-Alpha Reverse-Z Rasterizer (WGSL)
 //
-// Super-Gaussian kernel evaluation & tight support-radius edge fade adapted from
-// Gaussian-Splat-Lite (`SplatKernel.js`), Apache-2.0 License.
+// Exact flat-top super-Gaussian kernel evaluation & tight support-radius edge fade
+// adapted from Gaussian-Splat-Lite (`SplatKernel.js`), Apache-2.0 License.
 //
 // Render pipeline state:
+//   - Color attachment format: `'rgba16float'` (true linear HDR)
 //   - Reverse-Z depth test: `depthWriteEnabled: false`, `depthCompare: 'greater-equal'`
 //   - Premultiplied alpha blending: `srcFactor: 'one'`, `dstFactor: 'one-minus-src-alpha'`, `operation: 'add'`
 //   - Explicit `splatRenderBGL` (2 vertex-only read-only storage buffers).
@@ -60,7 +61,7 @@ fn vs_splat_render(
 
   let alpha = ar.x;
   let supportRadius = max(ar.y, 1.0);
-  let kernelPower = max(bk.y, 1.0);
+  let kernelPower = max(bk.y, 0.0);
 
   let corner = quadCorners[vid];
   let localSigma = corner * supportRadius;
@@ -85,28 +86,27 @@ fn fs_splat_render(in: SplatVSOut) -> @location(0) vec4<f32> {
   let baseAlpha = in.kernelInfo.x;
   let kernelPower = in.kernelInfo.y;
 
-  // Overflow-safe super-Gaussian kernel: exp(-0.5 * r2^kernelPower)
-  var kernelW: f32 = 1.0;
-  if (r2 > 1e-5) {
-    if (kernelPower <= 1.001) {
-      kernelW = exp(-0.5 * r2);
+  // Exact GSL flat-top super-Gaussian kernel (Metal/Dawn NaN-safe at r2 -> 0)
+  var kW = exp(-0.5 * r2);
+  if (kernelPower > 0.01) {
+    if (kW >= 0.999999) {
+      kW = 1.0;
     } else {
-      let logTerm = clamp(log(r2) * kernelPower, -40.0, 10.0);
-      kernelW = exp(-0.5 * exp(logTerm));
+      kW = 1.0 - pow(max(1e-7, 1.0 - kW), kernelPower);
     }
   }
 
-  // Smooth rim fade inside outer 8% of supportRadiusSq so quad edges never hard-clip.
+  // Rim fade inside outer 8% of supportRadiusSq so quad edges never hard-clip.
   let rimStart = supportRadiusSq * 0.92;
   let rimT = clamp((r2 - rimStart) / max(supportRadiusSq - rimStart, 1e-4), 0.0, 1.0);
   let edgeFade = 1.0 - rimT * rimT * (3.0 - 2.0 * rimT);
 
-  let outAlpha = clamp(baseAlpha * kernelW * edgeFade, 0.0, 1.0);
+  let outAlpha = clamp(baseAlpha * kW * edgeFade, 0.0, 1.0);
   let minAlpha = max(renderU.params.x, 0.002);
   if (outAlpha < minAlpha) {
     discard;
   }
 
-  // Premultiplied alpha output for (one, one-minus-src-alpha) compositing.
+  // Premultiplied linear HDR output for (one, one-minus-src-alpha) compositing.
   return vec4<f32>(in.colorRgb * outAlpha, outAlpha);
 }
