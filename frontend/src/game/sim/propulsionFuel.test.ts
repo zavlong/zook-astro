@@ -1,0 +1,165 @@
+import { describe, expect, it } from 'vitest';
+import {
+  AU_METERS,
+  computeTransitProfile,
+  SECONDS_PER_DAY,
+} from '../../sim/propulsion';
+import { DISTRICTS, ORBITAL_MODULES, RESOURCE_META } from './catalog';
+import { computeShipDesignStats, SHIP_MODULES } from './designerCatalog';
+import { createInitialGameState } from './initialState';
+import {
+  canBuildDeadStarHarvester,
+  canPerformInterstellarJump,
+  evaluateFleetRefuelStatus,
+  formatFuelManifestLabel,
+  REFINING_RECIPES,
+} from './propulsionFuel';
+import { getFleetPropulsionSpec } from './fleetTransit';
+
+describe('Starship Fuel Economy, 6 Propulsion Tiers, Multi-Thruster Stacking, Antimatter & Separate FTL', () => {
+  it('defines exact 1:1 refining recipes, rare terrestrial gas, and non-mineable antimatter', () => {
+    expect(REFINING_RECIPES.ice_electrolysis.inputResource).toBe('water');
+    expect(REFINING_RECIPES.ice_electrolysis.outputs).toEqual({ gas: 0.5, oxygen: 0.5 });
+    expect(REFINING_RECIPES.organics_cracking.inputResource).toBe('organics');
+    expect(REFINING_RECIPES.organics_cracking.outputs).toEqual({ gas: 0.5, polymers: 0.5 });
+
+    // District ratios match exact 1:1 split
+    expect(DISTRICTS.electrolysis_refinery.inputs.water).toBe(4);
+    expect(DISTRICTS.electrolysis_refinery.outputs.gas).toBe(2);
+    expect(DISTRICTS.electrolysis_refinery.outputs.oxygen).toBe(2);
+    expect(DISTRICTS.organics_cracker.inputs.organics).toBe(4);
+    expect(DISTRICTS.organics_cracker.outputs.gas).toBe(2);
+    expect(DISTRICTS.organics_cracker.outputs.polymers).toBe(2);
+
+    // Terrestrial gas rare on Earth; antimatter starts at 0 and is absent from depositRichness
+    const state = createInitialGameState({ seed: 2028, tickMode: 'wego' });
+    const earth = state.bodies.find((b) => b.isHomeworld)!;
+    const player = state.factions.find((f) => f.isPlayer)!;
+    expect(earth.depositRichness.gas).toBeLessThan(0.25);
+    expect(player.resources.antimatter).toBe(0);
+    expect('antimatter' in earth.depositRichness).toBe(false);
+  });
+
+  it('configures all 6 sublight engine tiers with distinct manifests and ~55h Sol->Pluto Antimatter transit', () => {
+    const baseMods = { power: 'fission_bus', cargo: 'payload_pod', sensors: 'optical_mast', weapons: 'whipple_plate' };
+    const hydrox = computeShipDesignStats('shuttle', { ...baseMods, propulsion: 'hydrox_bell' }, 'Hydrox');
+    const methylox = computeShipDesignStats('shuttle', { ...baseMods, propulsion: 'chem_bell' }, 'Methylox');
+    const ion = computeShipDesignStats('shuttle', { ...baseMods, propulsion: 'ion_hall' }, 'Ion');
+    const ntr = computeShipDesignStats('shuttle', { ...baseMods, propulsion: 'ntr_core' }, 'NTR');
+    const fusion = computeShipDesignStats('shuttle', { ...baseMods, propulsion: 'fusion_torch' }, 'Fusion');
+    const am = computeShipDesignStats('shuttle', { ...baseMods, propulsion: 'antimatter_torch' }, 'AM', 'am-1', 600);
+
+    // Hydrox vs Methylox: identical thrust/burn profile, swapping gas <-> organics
+    expect(hydrox.totalThrustN).toBe(methylox.totalThrustN);
+    expect(hydrox.fuelManifest).toEqual(['gas', 'oxygen', 'energy']);
+    expect(methylox.fuelManifest).toEqual(['organics', 'oxygen', 'energy']);
+    expect(hydrox.totalFuelConsumption?.gas).toBe(methylox.totalFuelConsumption?.organics);
+
+    // Ion: very low burn, gated by nobleGases
+    expect(ion.fuelManifest).toEqual(['gas', 'nobleGases', 'energy']);
+    expect(ion.totalThrustN!).toBeLessThan(hydrox.totalThrustN!);
+    expect(ion.totalFuelConsumption!.gas!).toBeLessThan(hydrox.totalFuelConsumption!.gas!);
+
+    // NTR: drops Oxygen, adds Actinides
+    expect(ntr.fuelManifest).toEqual(['gas', 'actinides', 'energy']);
+    expect(ntr.fuelManifest).not.toContain('oxygen');
+
+    // Fusion: pure Gas + higher Energy
+    expect(fusion.fuelManifest).toEqual(['gas', 'energy']);
+    expect(fusion.totalFuelConsumption!.energy!).toBeGreaterThan(ntr.totalFuelConsumption!.energy!);
+
+    // Antimatter: ~0.1c cruise, ~55h Sol->Pluto scale (40 AU)
+    expect(am.fuelManifest).toEqual(['gas', 'antimatter', 'energy']);
+    const pluto = computeTransitProfile(40 * AU_METERS, am.kinematics!.initialAccelMs2, am.kinematics!.deltaVMs);
+    const plutoHours = pluto.etaSeconds / 3600;
+    expect(plutoHours).toBeGreaterThan(30);
+    expect(plutoHours).toBeLessThan(120);
+    expect(pluto.etaSeconds / SECONDS_PER_DAY).toBeLessThan(5);
+  });
+
+  it('stacks multiple mixed thrusters additively and builds deduplicated Fuel Manifest', () => {
+    const baseMods = { power: 'fission_bus', cargo: 'payload_pod', sensors: 'optical_mast', weapons: 'whipple_plate' };
+    const singleH = computeShipDesignStats('shuttle', { ...baseMods, propulsion: 'hydrox_bell' }, '1xH');
+    const mixed = computeShipDesignStats(
+      'shuttle',
+      baseMods,
+      '2H+1I',
+      'mix-1',
+      undefined,
+      ['hydrox_bell', 'hydrox_bell', 'ion_hall']
+    );
+    const hMod = SHIP_MODULES.find((m) => m.id === 'hydrox_bell')!;
+    const iMod = SHIP_MODULES.find((m) => m.id === 'ion_hall')!;
+
+    expect(mixed.thrusters).toEqual(['hydrox_bell', 'hydrox_bell', 'ion_hall']);
+    expect(mixed.totalThrustN).toBeCloseTo(hMod.thrustN! * 2 + iMod.thrustN!, 0);
+    expect(mixed.totalFuelConsumption?.gas).toBeCloseTo(hMod.fuelConsumption!.gas! * 2 + iMod.fuelConsumption!.gas!, 2);
+    expect(mixed.totalFuelConsumption?.oxygen).toBeCloseTo(hMod.fuelConsumption!.oxygen! * 2, 2);
+    expect(mixed.totalFuelConsumption?.nobleGases).toBeCloseTo(iMod.fuelConsumption!.nobleGases!, 2);
+    expect(mixed.totalFuelConsumption?.energy).toBeCloseTo(hMod.fuelConsumption!.energy! * 2 + iMod.fuelConsumption!.energy!, 2);
+    expect(mixed.totalEnergyDrawKw).toBeGreaterThan(singleH.totalEnergyDrawKw!);
+    expect(mixed.propulsion!.dryMassT).toBeGreaterThan(singleH.propulsion!.dryMassT);
+    expect(mixed.fuelManifest).toEqual(['gas', 'oxygen', 'nobleGases', 'energy']);
+    expect(formatFuelManifestLabel(mixed.fuelManifest!, RESOURCE_META)).toBe(
+      'Hydrogen & Helium + Oxygen + Heavy Noble Gases + Energy'
+    );
+  });
+
+  it('decouples FTL module from sublight thrusters and checks interstellar antimatter gate', () => {
+    const baseMods = { propulsion: 'hydrox_bell', power: 'fission_bus', cargo: 'payload_pod', sensors: 'optical_mast', weapons: 'whipple_plate' };
+    const noFtl = computeShipDesignStats('shuttle', baseMods, 'NoFTL');
+    const withFtl = computeShipDesignStats('shuttle', { ...baseMods, ftl: 'ftl_alcubierre' }, 'WithFTL');
+
+    // FTL does NOT boost in-system sublight thrust!
+    expect(withFtl.hasFtlDrive).toBe(true);
+    expect(withFtl.totalThrustN).toBe(noFtl.totalThrustN);
+    expect(getFleetPropulsionSpec({ shipClass: 'shuttle', isFtl: true }, withFtl).thrustN).toBe(withFtl.totalThrustN);
+    // FTL adds antimatter + energy to manifest
+    expect(withFtl.fuelManifest).toEqual(['gas', 'oxygen', 'antimatter', 'energy']);
+
+    const state = createInitialGameState({ seed: 2028, tickMode: 'wego' });
+    const player = state.factions.find((f) => f.isPlayer)!;
+    expect(canPerformInterstellarJump({ isFtl: false }, noFtl, player).allowed).toBe(false);
+    expect(canPerformInterstellarJump({ isFtl: false }, withFtl, player).allowed).toBe(false); // 0 antimatter!
+    const rich = { ...player, resources: { ...player.resources, antimatter: 2.0, energy: 50 } };
+    expect(canPerformInterstellarJump({ isFtl: false }, withFtl, rich).allowed).toBe(true);
+  });
+
+  it('refuels strictly from the resources in the ship manifest', () => {
+    const baseMods = { power: 'pv_wing', cargo: 'payload_pod', sensors: 'optical_mast', weapons: 'whipple_plate' };
+    const methylox = computeShipDesignStats('shuttle', { ...baseMods, propulsion: 'chem_bell' }, 'Methylox');
+    const ntr = computeShipDesignStats('shuttle', { ...baseMods, propulsion: 'ntr_core' }, 'NTR');
+    const state = createInitialGameState({ seed: 2028, tickMode: 'wego' });
+    const player = state.factions.find((f) => f.isPlayer)!;
+
+    const noGas = { ...player, resources: { ...player.resources, gas: 0, organics: 50, oxygen: 50, energy: 50 } };
+    expect(evaluateFleetRefuelStatus({ shipClass: 'shuttle', isFtl: false }, methylox, noGas).supplyFactor).toBe(1.0);
+
+    const noO2 = { ...player, resources: { ...player.resources, gas: 50, actinides: 20, oxygen: 0, energy: 50 } };
+    expect(evaluateFleetRefuelStatus({ shipClass: 'shuttle', isFtl: false }, ntr, noO2).supplyFactor).toBe(1.0);
+  });
+
+  it('gates antimatter lifecycle: energy-expensive accelerator in living stars, harvester around dead stars', () => {
+    expect(DISTRICTS.particle_accelerator.inputs.energy).toBeGreaterThanOrEqual(40);
+    expect(DISTRICTS.particle_accelerator.outputs.antimatter).toBeLessThanOrEqual(1);
+    expect(ORBITAL_MODULES.antimatter_harvester.requiresDeadStar).toBe(true);
+    expect(ORBITAL_MODULES.antimatter_harvester.outputs.antimatter).toBeGreaterThan(
+      DISTRICTS.particle_accelerator.outputs.antimatter!
+    );
+
+    const livingState = createInitialGameState({ seed: 2028, tickMode: 'wego' });
+    expect(canBuildDeadStarHarvester(livingState, livingState.bodies[0]).allowed).toBe(false);
+
+    const deadState = {
+      ...livingState,
+      starSystem: {
+        ...livingState.starSystem,
+        hierarchy: {
+          ...livingState.starSystem.hierarchy,
+          stars: [{ ...livingState.starSystem.hierarchy.stars[0], spectralType: 'PSR', category: 'remnant', label: 'Crab Pulsar' }],
+        },
+      },
+    };
+    expect(canBuildDeadStarHarvester(deadState, deadState.bodies[0]).allowed).toBe(true);
+  });
+});

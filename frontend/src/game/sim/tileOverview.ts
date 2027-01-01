@@ -221,6 +221,9 @@ const OFFWORLD_DISTRICT_POP: Record<DistrictType, number> = {
   energy: 45_000,
   extraction: 70_000,
   deep_mining: 60_000,
+  electrolysis_refinery: 38_000,
+  organics_cracker: 42_000,
+  particle_accelerator: 65_000,
 };
 
 const DISTRICT_GDP_B: Record<DistrictType, number> = {
@@ -237,6 +240,9 @@ const DISTRICT_GDP_B: Record<DistrictType, number> = {
   extraction: 52,
   deep_mining: 74,
   agriculture: 38,
+  electrolysis_refinery: 48,
+  organics_cracker: 54,
+  particle_accelerator: 130,
 };
 
 export interface TileUpkeep {

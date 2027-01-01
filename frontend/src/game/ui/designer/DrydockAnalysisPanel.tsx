@@ -9,7 +9,9 @@
 import { X } from 'lucide-react';
 import { Badge } from '../../../components/ui/Badge';
 import { cx } from '../../../core/utils/cx';
+import { RESOURCE_META } from '../../sim/catalog';
 import { SHIP_MODULES, STATION_BAY_BY_ID } from '../../sim/designerCatalog';
+import { formatFuelManifestLabel } from '../../sim/propulsionFuel';
 import type {
   ResourceMap,
   ShipDesign,
@@ -17,7 +19,7 @@ import type {
   StationBayId,
   StationDesign,
 } from '../../sim/types';
-import { ResourceCostStrip, ResourceFlowStrip, StationRoleIcon } from '../ResourceIcons';
+import { ResourceCostStrip, ResourceFlowStrip, ResourceIcon, StationRoleIcon } from '../ResourceIcons';
 import { ShipMobilityReadout } from './ShipMobilityReadout';
 
 function SegmentedBar({
@@ -60,10 +62,11 @@ function SegmentedBar({
   );
 }
 
-const SLOT_ORDER: readonly ShipSlotCategory[] = ['propulsion', 'power', 'cargo', 'sensors', 'weapons'];
+const SLOT_ORDER: readonly ShipSlotCategory[] = ['ftl', 'power', 'cargo', 'sensors', 'weapons'];
 
 const SLOT_SHORT: Record<ShipSlotCategory, string> = {
   propulsion: 'PROP',
+  ftl: 'FTL',
   power: 'PWR',
   cargo: 'CARGO',
   sensors: 'SENS',
@@ -75,9 +78,12 @@ export interface DrydockAnalysisPanelProps {
   resources: ResourceMap;
   shipDesign: ShipDesign | null;
   shipModules: Partial<Record<ShipSlotCategory, string>>;
+  shipThrusters?: readonly string[];
+  maxThrusters?: number;
   savedShipDesigns: readonly ShipDesign[];
   onLoadShipDesign: (design: ShipDesign) => void;
   onRemoveShipSlot: (cat: ShipSlotCategory) => void;
+  onRemoveThrusterAt?: (idx: number) => void;
   fuelMassT: number;
   oneWayNoBrake: boolean;
   asymmetricMass: boolean;
@@ -96,9 +102,12 @@ export function DrydockAnalysisPanel({
   resources,
   shipDesign,
   shipModules,
+  shipThrusters = [],
+  maxThrusters = 3,
   savedShipDesigns,
   onLoadShipDesign,
   onRemoveShipSlot,
+  onRemoveThrusterAt,
   fuelMassT,
   oneWayNoBrake,
   asymmetricMass,
@@ -112,11 +121,18 @@ export function DrydockAnalysisPanel({
   onRemoveStationBay,
 }: DrydockAnalysisPanelProps) {
   if (mode === 'ship' && shipDesign) {
-    const installedCount = SLOT_ORDER.filter((c) => Boolean(shipModules[c])).length;
+    const installedCount = (shipThrusters.length > 0 ? 1 : 0) + SLOT_ORDER.filter((c) => Boolean(shipModules[c])).length;
     const massT = Math.round(shipDesign.kinematics?.wetMassT ?? (48 + shipDesign.maxHull * 0.95));
     const powerGen = shipModules.power === 'fission_bus' ? 95 : shipModules.power === 'rtg_array' ? 52 : shipModules.power === 'pv_wing' ? 38 : 12;
-    const powerDrain = 18 + installedCount * 7 + (shipModules.weapons === 'ciws_turret' ? 14 : 0);
-    const heatPct = Math.min(100, Math.round(42 + installedCount * 8 + (shipModules.propulsion === 'ntr_core' ? 18 : 0)));
+    const powerDrain = Math.round(shipDesign.totalEnergyDrawKw ?? (18 + installedCount * 7));
+    const heatPct = Math.min(100, Math.round(38 + installedCount * 7 + shipThrusters.length * 6));
+    const thrustN = shipDesign.totalThrustN ?? shipDesign.propulsion?.thrustN ?? 0;
+    const thrustLabel =
+      thrustN >= 1_000_000
+        ? `${(thrustN / 1_000_000).toFixed(thrustN >= 100_000_000 ? 0 : 1)} MN`
+        : `${Math.round(thrustN / 1_000)} kN`;
+    const manifest = shipDesign.fuelManifest ?? [];
+    const manifestText = formatFuelManifestLabel(manifest, RESOURCE_META);
 
     return (
       <aside className="pointer-events-auto zk-glass w-[274px] max-w-[30vw] max-h-full rounded-md border border-rim/90 bg-[rgb(6_10_18/0.86)] backdrop-blur-md shadow-zk-2 flex flex-col overflow-hidden">
@@ -145,9 +161,37 @@ export function DrydockAnalysisPanel({
 
           <div className="flex flex-col gap-1.5">
             <SegmentedBar label="Mass / Hull" valueText={`${massT} t · ${shipDesign.maxHull} HP`} pct={Math.min(100, (shipDesign.maxHull / 480) * 100)} tone="ok" />
-            <SegmentedBar label="Power Net" valueText={`+${powerGen} / -${powerDrain} kW`} pct={Math.min(100, (powerGen / 100) * 100)} tone="accent" />
+            <SegmentedBar label="Total Thrust" valueText={thrustLabel} pct={Math.min(100, (Math.log10(Math.max(1e4, thrustN)) - 4) * 20)} tone="signal" />
+            <SegmentedBar label="Power Net" valueText={`+${powerGen} / -${powerDrain} kW`} pct={Math.min(100, (powerGen / Math.max(1, powerDrain)) * 65)} tone={powerDrain > powerGen ? 'warn' : 'accent'} />
             <SegmentedBar label="Heat Dissipation" valueText={`${heatPct}%`} pct={heatPct} tone={heatPct > 84 ? 'warn' : 'ok'} />
-            <SegmentedBar label="Slots Installed" valueText={`${installedCount}/5`} pct={(installedCount / 5) * 100} tone="ok" />
+          </div>
+
+          {/* Live Dynamic Fuel Manifest & Combined Burn Totals */}
+          <div className="rounded-sm border border-signal/40 bg-signal/10 p-2 flex flex-col gap-1.5 font-mono text-[9px]">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[8px] uppercase tracking-[0.05em] text-signal font-semibold">Fuel Manifest</span>
+              <span className="text-[8px] text-ink-3">{manifest.length} req</span>
+            </div>
+            <div className="flex flex-wrap items-center gap-1" title={manifestText}>
+              {manifest.length > 0 ? (
+                manifest.map((k) => (
+                  <span key={k} className="inline-flex items-center gap-0.5 px-1 py-px rounded-xs border border-line bg-[#070d18] text-[8px] text-ink">
+                    <ResourceIcon resource={k} size={9} />
+                    {RESOURCE_META[k]?.label.split('(')[0].trim()}
+                  </span>
+                ))
+              ) : (
+                <span className="text-ink-3 italic">No thrusters mounted</span>
+              )}
+            </div>
+            <div className="flex items-center justify-between gap-2 pt-1 border-t border-line/60">
+              <span className="text-[8px] uppercase text-ink-3">Burn / mo</span>
+              <ResourceCostStrip cost={shipDesign.totalFuelConsumption ?? {}} iconSize={10} />
+            </div>
+            <div className="flex items-center justify-between gap-2 text-[8px]">
+              <span className="uppercase text-ink-3">Energy Draw</span>
+              <span className="text-ink zk-num">{powerDrain} kW</span>
+            </div>
           </div>
 
           <div className="grid grid-cols-2 gap-1.5 font-mono text-[10px]">
@@ -185,7 +229,41 @@ export function DrydockAnalysisPanel({
             </div>
           )}
 
-          {/* Installed Hardpoints */}
+          {/* Stacked Sublight Thrusters */}
+          <div className="space-y-1">
+            <div className="flex items-center justify-between">
+              <span className="zk-label">Sublight Thrusters</span>
+              <span className="font-mono text-[8.5px] text-ink-3 zk-num">{shipThrusters.length}/{maxThrusters}</span>
+            </div>
+            <div className="flex flex-col gap-1">
+              {shipThrusters.length === 0 && (
+                <div className="px-2 py-1 rounded-sm border border-line bg-fill-1 text-[9.5px] text-ink-3 italic">
+                  RCS Only — click/drag thrusters
+                </div>
+              )}
+              {shipThrusters.map((tId, idx) => {
+                const mod = SHIP_MODULES.find((m) => m.id === tId);
+                return (
+                  <div key={`${tId}-${idx}`} className="flex items-center justify-between gap-2 px-2 py-1 rounded-sm border border-line bg-fill-1 text-[10px]">
+                    <span className="font-mono text-[8.5px] text-ok w-10 shrink-0">THR {idx + 1}</span>
+                    <span className="truncate flex-1 text-ink">{mod?.label ?? tId}</span>
+                    {onRemoveThrusterAt && (
+                      <button
+                        type="button"
+                        onClick={() => onRemoveThrusterAt(idx)}
+                        aria-label={`Remove thruster ${idx + 1}`}
+                        className="text-ink-3 hover:text-danger cursor-pointer"
+                      >
+                        <X className="size-3" />
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Installed Hardpoints (incl. separate FTL Drive) */}
           <div className="space-y-1">
             <div className="zk-label">Installed Modules</div>
             <div className="flex flex-col gap-1">
@@ -196,7 +274,16 @@ export function DrydockAnalysisPanel({
                   <div key={cat} className="flex items-center justify-between gap-2 px-2 py-1 rounded-sm border border-line bg-fill-1 text-[10px]">
                     <span className="font-mono text-[8.5px] text-ink-3 w-10 shrink-0">{SLOT_SHORT[cat]}</span>
                     <span className={cx('truncate flex-1', mod ? 'text-ink' : 'text-ink-3 italic')}>
-                      {mod ? mod.label : 'Empty'}
+                      {mod ? (
+                        <>
+                          {mod.label}
+                          {cat === 'ftl' && (
+                            <span className="ml-1 text-[7.5px] uppercase text-accent">Interstellar</span>
+                          )}
+                        </>
+                      ) : (
+                        'Empty'
+                      )}
                     </span>
                     {mod && (
                       <button

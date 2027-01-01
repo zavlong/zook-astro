@@ -75,6 +75,64 @@ export function buildShipPartGroup(
   const plumeLen = burn ? 1.85 : 0.01;
 
   switch (partId) {
+    case 'hydrox_bell': {
+      // Twin flared cryogenic Hydrolox bell nozzles + silver LH2 spherical manifold + frost collars
+      addMesh(g, new THREE.CylinderGeometry(0.28, 0.32, 0.22, 14), mats.hullDarkMat, [0, 0, -0.11], [Math.PI / 2, 0, 0]);
+      addMesh(g, new THREE.SphereGeometry(0.22, 14, 12), mats.cryoMat, [0, 0, -0.22]);
+      for (const sx of [-0.15, 0.15]) {
+        addMesh(g, new THREE.CylinderGeometry(0.085, 0.185, 0.42, 14), mats.hullMat, [sx, 0, -0.46], [Math.PI / 2, 0, 0]);
+        addMesh(g, new THREE.TorusGeometry(0.18, 0.018, 8, 18), mats.cyanGlowMat, [sx, 0, -0.66]);
+        if (burn && !opts?.ghost) {
+          addMesh(g, new THREE.ConeGeometry(0.145, 0.72 * plumeLen, 12), mats.cyanGlowMat, [sx, 0, -0.68 - 0.35 * plumeLen], [-Math.PI / 2, 0, 0]);
+        }
+      }
+      break;
+    }
+    case 'fusion_torch': {
+      // Magnetic pinch fusion drive + glowing containment rings + 4 wing radiators
+      addMesh(g, new THREE.CylinderGeometry(0.30, 0.34, 0.34, 16), mats.hullDarkMat, [0, 0, -0.17], [Math.PI / 2, 0, 0]);
+      addMesh(g, new THREE.TorusGeometry(0.29, 0.045, 10, 26), mats.cyanGlowMat, [0, 0, -0.34]);
+      addMesh(g, new THREE.TorusGeometry(0.24, 0.036, 10, 26), mats.amberGlowMat, [0, 0, -0.50]);
+      addMesh(g, new THREE.CylinderGeometry(0.18, 0.32, 0.44, 16), mats.trussMat, [0, 0, -0.68], [Math.PI / 2, 0, 0]);
+      for (let i = 0; i < 4; i++) {
+        const a = (i * Math.PI) / 2 + Math.PI / 4;
+        addMesh(g, new THREE.BoxGeometry(0.032, 0.30, 0.42), mats.radiatorMat, [Math.cos(a) * 0.32, Math.sin(a) * 0.32, -0.44], [0, 0, a + Math.PI / 2]);
+      }
+      if (burn && !opts?.ghost) {
+        addMesh(g, new THREE.ConeGeometry(0.25, 1.05 * plumeLen, 16), mats.cyanGlowMat, [0, 0, -0.92 - 0.5 * plumeLen], [-Math.PI / 2, 0, 0]);
+      }
+      break;
+    }
+    case 'antimatter_torch': {
+      // Superconducting violet-magenta Penning trap rings + twin magnetic coils + heavy radiators
+      addMesh(g, new THREE.CylinderGeometry(0.30, 0.34, 0.38, 16), mats.hullDarkMat, [0, 0, -0.19], [Math.PI / 2, 0, 0]);
+      for (const z of [-0.28, -0.44, -0.62]) {
+        addMesh(g, new THREE.TorusGeometry(0.31, 0.038, 10, 26), mats.greenReactorMat, [0, 0, z]);
+        addMesh(g, new THREE.TorusGeometry(0.24, 0.028, 10, 26), mats.accentGlowMat, [0, 0, z]);
+      }
+      addMesh(g, new THREE.CylinderGeometry(0.22, 0.38, 0.46, 16), mats.trussMat, [0, 0, -0.82], [Math.PI / 2, 0, 0]);
+      for (let i = 0; i < 6; i++) {
+        const a = (i * Math.PI) / 3;
+        addMesh(g, new THREE.BoxGeometry(0.028, 0.34, 0.56), mats.radiatorMat, [Math.cos(a) * 0.36, Math.sin(a) * 0.36, -0.46], [0, 0, a + Math.PI / 2]);
+      }
+      if (burn && !opts?.ghost) {
+        addMesh(g, new THREE.ConeGeometry(0.28, 1.35 * plumeLen, 16), mats.accentGlowMat, [0, 0, -1.06 - 0.65 * plumeLen], [-Math.PI / 2, 0, 0]);
+      }
+      break;
+    }
+    case 'ftl_alcubierre': {
+      // Decoupled Alcubierre FTL Warp Drive: twin concentric field rings + exotic-matter core + struts
+      addMesh(g, new THREE.TorusGeometry(0.68, 0.068, 12, 36), mats.hullMat, [0, 0, -0.16]);
+      addMesh(g, new THREE.TorusGeometry(0.68, 0.034, 10, 36), mats.cyanGlowMat, [0, 0, -0.10]);
+      addMesh(g, new THREE.TorusGeometry(0.64, 0.062, 12, 36), mats.hullDarkMat, [0, 0, 0.16]);
+      addMesh(g, new THREE.TorusGeometry(0.64, 0.032, 10, 36), mats.accentGlowMat, [0, 0, 0.10]);
+      for (let i = 0; i < 4; i++) {
+        const a = (i * Math.PI) / 2 + Math.PI / 4;
+        addMesh(g, new THREE.BoxGeometry(0.065, 0.42, 0.08), mats.trussMat, [Math.cos(a) * 0.48, Math.sin(a) * 0.48, 0], [0, 0, a + Math.PI / 2]);
+      }
+      addMesh(g, new THREE.SphereGeometry(0.18, 14, 12), mats.cyanGlowMat, [0, 0, 0]);
+      break;
+    }
     case 'chem_bell': {
       // Tri-cluster flared Methalox bell nozzles + spherical manifold + turbopump dome
       addMesh(g, new THREE.CylinderGeometry(0.28, 0.34, 0.24, 14), mats.hullDarkMat, [0, 0, -0.12], [Math.PI / 2, 0, 0]);

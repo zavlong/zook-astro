@@ -553,7 +553,7 @@ describe('Zook Astro: Early Space Age — Headless Simulation Engine', () => {
     const dmgShip = damagedState.fleets.find((f) => f.id === scout.id)!;
     const dmgUsa = damagedState.factions.find((f) => f.id === 'usa')!;
     dmgShip.hull = Math.round(dmgShip.maxHull * 0.35);
-    dmgUsa.resources.water = 0;
+    dmgUsa.resources.gas = 0;
     const etaDamaged = computeLiveRemainingEta(dmgShip, damagedState)!;
     expect(etaDamaged.breakdown.hullDamageFactor).toBeLessThan(1);
     expect(etaDamaged.breakdown.supplyFactor).toBe(0.5);

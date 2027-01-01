@@ -1,0 +1,384 @@
+/**
+ * Zook Astro: Early Space Age — Starship Fuel Economy, Refining Recipes,
+ * Multi-Thruster Stacking, Antimatter Production Lifecycle & Separate FTL Gate
+ *
+ * Pure headless TypeScript (zero React, zero DOM, zero Three.js).
+ */
+
+import { deriveShipKinematics, type ShipPropulsionSpec } from '../../sim/propulsion';
+import type {
+  FactionState,
+  FleetUnit,
+  GameResourceKey,
+  GameState,
+  ResourceMap,
+  ResourceMeta,
+  ShipClassId,
+  ShipDesign,
+  ShipModuleDef,
+  WorldBody,
+} from './types';
+
+function round2(n: number): number {
+  return Math.round(n * 100) / 100;
+}
+
+export interface RefiningRecipe {
+  id: 'ice_electrolysis' | 'organics_cracking';
+  label: string;
+  inputResource: GameResourceKey;
+  inputPerUnit: number;
+  outputs: Partial<ResourceMap>;
+  note: string;
+}
+
+/**
+ * Clean 1:1 total-output refining abstractions (tunable gameplay ratios):
+ *   - Ice Electrolysis: 1 Ice -> 0.5 Gas + 0.5 Oxygen
+ *   - Organics Cracking / Pyrolysis: 1 Organics -> 0.5 Gas + 0.5 Polymers
+ */
+export const REFINING_RECIPES: Record<RefiningRecipe['id'], RefiningRecipe> = {
+  ice_electrolysis: {
+    id: 'ice_electrolysis',
+    label: 'Ice Electrolysis',
+    inputResource: 'water',
+    inputPerUnit: 1,
+    outputs: { gas: 0.5, oxygen: 0.5 },
+    note: '1 Ice → 0.5 Gas + 0.5 Oxygen',
+  },
+  organics_cracking: {
+    id: 'organics_cracking',
+    label: 'Organics Cracking / Pyrolysis',
+    inputResource: 'organics',
+    inputPerUnit: 1,
+    outputs: { gas: 0.5, polymers: 0.5 },
+    note: '1 Organics → 0.5 Gas + 0.5 Polymers',
+  },
+};
+
+export const HULL_MAX_THRUSTERS: Record<ShipClassId, number> = {
+  probe: 2,
+  lander: 2,
+  shuttle: 3,
+  corvette: 3,
+  freighter: 4,
+  frigate: 4,
+  colony_ark: 5,
+  ftl_vessel: 6,
+};
+
+/** Canonical display order for deduplicated Fuel Manifest badges. */
+export const FUEL_MANIFEST_ORDER: readonly GameResourceKey[] = [
+  'gas',
+  'organics',
+  'oxygen',
+  'nobleGases',
+  'actinides',
+  'antimatter',
+  'energy',
+];
+
+export const DEFAULT_LEGACY_FUEL_MANIFEST: readonly GameResourceKey[] = [
+  'gas',
+  'oxygen',
+  'energy',
+];
+
+export const ANTIMATTER_JUMP_COST = {
+  antimatter: 0.4,
+  energy: 4.0,
+} as const;
+
+function addPartialMap(target: Partial<ResourceMap>, src?: Partial<ResourceMap>): void {
+  if (!src) return;
+  for (const [k, v] of Object.entries(src)) {
+    if (typeof v === 'number' && v > 0) {
+      const key = k as GameResourceKey;
+      target[key] = round2((target[key] ?? 0) + v);
+    }
+  }
+}
+
+export function sortFuelManifest(keys: Iterable<GameResourceKey>): GameResourceKey[] {
+  const unique = new Set<GameResourceKey>(keys);
+  return Array.from(unique).sort((a, b) => {
+    const ia = FUEL_MANIFEST_ORDER.indexOf(a);
+    const ib = FUEL_MANIFEST_ORDER.indexOf(b);
+    return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib);
+  });
+}
+
+export function formatFuelManifestLabel(
+  manifest: readonly GameResourceKey[],
+  metaByKey: Record<GameResourceKey, Pick<ResourceMeta, 'label'>>
+): string {
+  if (manifest.length === 0) return 'None';
+  return manifest
+    .map((k) => {
+      const lbl = metaByKey[k]?.label ?? k;
+      return lbl.split('(')[0].trim();
+    })
+    .join(' + ');
+}
+
+export interface MultiThrusterAggregation {
+  thrusters: string[];
+  totalThrustN: number;
+  effectiveExhaustVelocityMs: number;
+  totalFuelConsumption: Partial<ResourceMap>;
+  totalEnergyDrawKw: number;
+  fuelManifest: GameResourceKey[];
+  addedDryMassT: number;
+  addedFuelMassT: number;
+  addedCost: Partial<ResourceMap>;
+  addedUpkeep: Partial<ResourceMap>;
+  hullBonus: number;
+  attackBonus: number;
+  defenseBonus: number;
+  speedBonus: number;
+  hasFtlDrive: boolean;
+  propulsion: ShipPropulsionSpec;
+  kinematics: ReturnType<typeof deriveShipKinematics>;
+}
+
+/**
+ * Sums thrust, fuel consumption, energy draw, mass, and cost across any combination
+ * of stacked sublight thruster modules. A separate FTL module adds `antimatter` and
+ * `energy` to the hull's fuel manifest and power draw, while NEVER altering sublight
+ * `totalThrustN` or in-system transit speed.
+ */
+export function aggregateMultiThrusterPropulsion(
+  hullId: ShipClassId,
+  baseDryMassT: number,
+  defaultFuelMassT: number,
+  thrustScale: number,
+  thrusterIds: readonly string[],
+  otherModules: readonly ShipModuleDef[],
+  ftlModule: ShipModuleDef | null | undefined,
+  allModules: readonly ShipModuleDef[],
+  fuelMassOverrideT?: number
+): MultiThrusterAggregation {
+  const maxSlots = HULL_MAX_THRUSTERS[hullId] ?? 2;
+  const resolvedThrusterDefs: ShipModuleDef[] = [];
+  const resolvedIds: string[] = [];
+
+  for (const id of thrusterIds) {
+    if (resolvedIds.length >= maxSlots) break;
+    const mod = allModules.find((m) => m.id === id && m.category === 'propulsion');
+    if (mod) {
+      resolvedThrusterDefs.push(mod);
+      resolvedIds.push(mod.id);
+    }
+  }
+
+  let totalThrustN = 0;
+  let totalMassFlowKgS = 0;
+  let addedDryMassT = 0;
+  let addedFuelMassT = 0;
+  let totalEnergyDrawKw = 0;
+  let hullBonus = 0;
+  let attackBonus = 0;
+  let defenseBonus = 0;
+  let speedBonus = 0;
+
+  const totalFuelConsumption: Partial<ResourceMap> = {};
+  const addedCost: Partial<ResourceMap> = {};
+  const addedUpkeep: Partial<ResourceMap> = {};
+  const manifestSet = new Set<GameResourceKey>();
+
+  const ingestModule = (mod: ShipModuleDef, isThruster: boolean) => {
+    addPartialMap(addedCost, mod.cost);
+    addPartialMap(addedUpkeep, mod.upkeep);
+    hullBonus += mod.hullBonus;
+    attackBonus += mod.attackBonus;
+    defenseBonus += mod.defenseBonus;
+    speedBonus += mod.speedBonus;
+    addedDryMassT += mod.dryMassT ?? 0;
+    addedFuelMassT += mod.fuelMassT ?? 0;
+    if (mod.powerDrawKw && mod.powerDrawKw > 0) {
+      totalEnergyDrawKw += mod.powerDrawKw;
+    }
+    if (mod.fuelConsumption) {
+      addPartialMap(totalFuelConsumption, mod.fuelConsumption);
+      for (const [k, v] of Object.entries(mod.fuelConsumption)) {
+        if (typeof v === 'number' && v > 0) {
+          manifestSet.add(k as GameResourceKey);
+        }
+      }
+    }
+    if (isThruster && mod.thrustN) {
+      const scaledF = mod.thrustN * thrustScale;
+      const ve = Math.max(100, mod.exhaustVelocityMs ?? 4_500);
+      totalThrustN += scaledF;
+      totalMassFlowKgS += scaledF / ve;
+    }
+  };
+
+  for (const tMod of resolvedThrusterDefs) {
+    ingestModule(tMod, true);
+  }
+  for (const oMod of otherModules) {
+    ingestModule(oMod, false);
+  }
+  const hasFtlDrive = Boolean(ftlModule?.isFtlModule);
+  if (ftlModule) {
+    ingestModule(ftlModule, false);
+  }
+
+  // Fallback station-keeping RCS if player stripped every thruster
+  const finalThrustN = totalThrustN > 0 ? totalThrustN : 450_000 * thrustScale;
+  const effectiveExhaustVelocityMs =
+    totalMassFlowKgS > 0 && totalThrustN > 0
+      ? totalThrustN / totalMassFlowKgS
+      : 4_500;
+
+  const dryMassT = Math.max(1, baseDryMassT + addedDryMassT);
+  const fuelMassT =
+    fuelMassOverrideT !== undefined && Number.isFinite(fuelMassOverrideT)
+      ? Math.max(1, fuelMassOverrideT)
+      : Math.max(1, defaultFuelMassT + addedFuelMassT);
+
+  const propulsion: ShipPropulsionSpec = {
+    dryMassT,
+    fuelMassT,
+    thrustN: finalThrustN,
+    exhaustVelocityMs: effectiveExhaustVelocityMs,
+    powerDrawKw: totalEnergyDrawKw,
+  };
+
+  return {
+    thrusters: resolvedIds,
+    totalThrustN: finalThrustN,
+    effectiveExhaustVelocityMs,
+    totalFuelConsumption,
+    totalEnergyDrawKw,
+    fuelManifest: sortFuelManifest(manifestSet),
+    addedDryMassT,
+    addedFuelMassT,
+    addedCost,
+    addedUpkeep,
+    hullBonus,
+    attackBonus,
+    defenseBonus,
+    speedBonus,
+    hasFtlDrive,
+    propulsion,
+    kinematics: deriveShipKinematics(propulsion),
+  };
+}
+
+export interface FleetRefuelStatus {
+  manifest: GameResourceKey[];
+  missing: GameResourceKey[];
+  low: GameResourceKey[];
+  supplyFactor: number;
+}
+
+/**
+ * Checks ONLY the resources listed in the ship's Fuel Manifest against the docked
+ * colony/empire depot stockpile (e.g., Methylox ignores `gas`; NTR ignores `oxygen`).
+ */
+export function evaluateFleetRefuelStatus(
+  _fleet: Pick<FleetUnit, 'shipClass' | 'isFtl'>,
+  design: Pick<ShipDesign, 'fuelManifest' | 'totalFuelConsumption'> | null | undefined,
+  faction: Pick<FactionState, 'resources'> | null | undefined
+): FleetRefuelStatus {
+  const manifest: GameResourceKey[] =
+    design?.fuelManifest && design.fuelManifest.length > 0
+      ? [...design.fuelManifest]
+      : [...DEFAULT_LEGACY_FUEL_MANIFEST];
+
+  if (!faction) {
+    return { manifest, missing: [], low: [], supplyFactor: 1.0 };
+  }
+
+  const missing: GameResourceKey[] = [];
+  const low: GameResourceKey[] = [];
+  for (const key of manifest) {
+    const avail = faction.resources[key] ?? 0;
+    const lowThresh =
+      key === 'antimatter' ? 0.5 : key === 'actinides' || key === 'nobleGases' ? 2.5 : 10;
+    const emptyThresh = key === 'antimatter' ? 0.05 : key === 'actinides' || key === 'nobleGases' ? 0.1 : 0.5;
+    if (avail <= emptyThresh) {
+      missing.push(key);
+    } else if (avail < lowThresh) {
+      low.push(key);
+    }
+  }
+
+  const supplyFactor = missing.length > 0 ? 0.5 : low.length > 0 ? 0.8 : 1.0;
+  return { manifest, missing, low, supplyFactor };
+}
+
+/** True if the star system contains a dead-star remnant (neutron star, pulsar, black hole, white dwarf). */
+export function isDeadStarSystem(
+  starSystem?: Pick<GameState['starSystem'], 'hierarchy'> | null
+): boolean {
+  const stars = starSystem?.hierarchy?.stars;
+  if (!stars || stars.length === 0) return false;
+  for (const st of stars) {
+    const raw = `${st.spectralType ?? ''} ${st.category ?? ''} ${st.label ?? ''}`.toLowerCase();
+    if (
+      raw.includes('pulsar') ||
+      raw.includes('neutron') ||
+      raw.includes('black hole') ||
+      raw.includes('black_hole') ||
+      raw.includes('white dwarf') ||
+      raw.includes('remnant') ||
+      raw.startsWith('wd ') ||
+      raw.startsWith('d ')
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function canBuildDeadStarHarvester(
+  state: Pick<GameState, 'starSystem'>,
+  body?: Pick<WorldBody, 'name' | 'orbitalTier'> | null
+): { allowed: boolean; reason?: string } {
+  if (isDeadStarSystem(state.starSystem)) {
+    return { allowed: true };
+  }
+  const bName = (body?.name ?? '').toLowerCase();
+  if (bName.includes('pulsar') || bName.includes('neutron') || bName.includes('black hole')) {
+    return { allowed: true };
+  }
+  return {
+    allowed: false,
+    reason: 'Requires dead star (pulsar, neutron star, or black hole) — use Particle Accelerator in living star systems',
+  };
+}
+
+/**
+ * Interstellar jump gate: FTL drives are decoupled from sublight thrusters and
+ * CANNOT be used for in-system point-to-point transit. Interstellar jumps require
+ * an installed FTL module powered by Antimatter + Energy.
+ */
+export function canPerformInterstellarJump(
+  fleet: Pick<FleetUnit, 'isFtl'>,
+  design: Pick<ShipDesign, 'hasFtlDrive' | 'modules'> | null | undefined,
+  faction: Pick<FactionState, 'resources'> | null | undefined
+): { allowed: boolean; reason?: string } {
+  const hasFtl = Boolean(design?.hasFtlDrive || design?.modules?.ftl || fleet.isFtl);
+  if (!hasFtl) {
+    return { allowed: false, reason: 'Requires separate FTL Drive module for interstellar transit' };
+  }
+  if (!faction) {
+    return { allowed: false, reason: 'Missing empire stockpile' };
+  }
+  if ((faction.resources.antimatter ?? 0) < ANTIMATTER_JUMP_COST.antimatter) {
+    return {
+      allowed: false,
+      reason: `Requires ${ANTIMATTER_JUMP_COST.antimatter} Antimatter for interstellar jump`,
+    };
+  }
+  if ((faction.resources.energy ?? 0) < ANTIMATTER_JUMP_COST.energy) {
+    return {
+      allowed: false,
+      reason: `Requires ${ANTIMATTER_JUMP_COST.energy} Energy for interstellar jump`,
+    };
+  }
+  return { allowed: true };
+}

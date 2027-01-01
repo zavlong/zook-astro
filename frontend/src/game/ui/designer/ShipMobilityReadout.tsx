@@ -143,8 +143,8 @@ export function ShipMobilityReadout({
           return (
             <div key={entry.distanceAU} className="space-y-0.5">
               <div className="flex items-center justify-between gap-1 font-mono text-[9px]">
-                <span className="text-ink-2 zk-num w-11 shrink-0">
-                  {entry.distanceAU.toFixed(1)} AU
+                <span className="text-ink-2 zk-num w-14 shrink-0" title={entry.distanceAU >= 39 ? 'Sol → Pluto scale transit' : undefined}>
+                  {entry.distanceAU >= 39 ? 'Pluto 40' : `${entry.distanceAU.toFixed(1)} AU`}
                 </span>
                 <span
                   className={cx(

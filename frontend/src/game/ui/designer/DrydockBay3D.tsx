@@ -47,6 +47,7 @@ export interface DrydockBay3DProps {
   empireColor: string;
   hullId: ShipClassId;
   shipModules: Partial<Record<ShipSlotCategory, string>>;
+  shipThrusters?: readonly string[];
   stationChassis: StationChassis;
   stationBays: Array<StationBayId | null>;
   testActive: boolean;
@@ -309,11 +310,20 @@ function ringRotationForDir(attachDir: [number, number, number]): [number, numbe
   return [0, 0, 0];
 }
 
+function thrusterClusterOffset(idx: number, count: number): [number, number, number] {
+  if (count <= 1) return [0, 0, 0];
+  if (count === 2) return [idx === 0 ? -0.34 : 0.34, 0, 0];
+  const r = count === 3 ? 0.36 : 0.42;
+  const a = (idx / count) * Math.PI * 2 + (count === 3 ? Math.PI / 2 : 0);
+  return [Math.cos(a) * r, Math.sin(a) * r, 0];
+}
+
 function DrydockScene({
   mode,
   empireColor,
   hullId,
   shipModules,
+  shipThrusters,
   stationChassis,
   stationBays,
   testActive,
@@ -484,12 +494,50 @@ function DrydockScene({
       <group ref={rootRef}>
         <primitive object={chassisGroup} />
 
-        {/* Installed Modular 3D Parts */}
+        {/* Installed Modular 3D Parts (with multi-thruster aft cluster stacking) */}
         {mode === 'ship'
-          ? hardpoints.map((hp) => {
+          ? hardpoints.flatMap((hp) => {
+              if (hp.id === 'propulsion') {
+                const list =
+                  shipThrusters && shipThrusters.length > 0
+                    ? shipThrusters
+                    : shipModules.propulsion
+                      ? [shipModules.propulsion]
+                      : [];
+                if (list.length === 0) return [];
+                const sc = list.length === 1 ? 1.0 : list.length === 2 ? 0.82 : 0.72;
+                return list.map((tId, tIdx) => {
+                  const off = thrusterClusterOffset(tIdx, list.length);
+                  const shiftedHp: HardpointSpec = {
+                    ...hp,
+                    position: [
+                      hp.position[0] + off[0],
+                      hp.position[1] + off[1],
+                      hp.position[2] + off[2],
+                    ],
+                  };
+                  return (
+                    <group key={`prop-${tIdx}-${tId}`} scale={[1, 1, 1]}>
+                      <group
+                        position={shiftedHp.position}
+                        rotation={shiftedHp.rotation}
+                        scale={sc}
+                      >
+                        <InstalledPartNode
+                          mode="ship"
+                          partId={tId}
+                          hp={{ ...shiftedHp, position: [0, 0, 0], rotation: [0, 0, 0] }}
+                          mats={mats}
+                          testActive={testActive}
+                        />
+                      </group>
+                    </group>
+                  );
+                });
+              }
               const partId = shipModules[hp.id as ShipSlotCategory];
-              if (!partId) return null;
-              return (
+              if (!partId) return [];
+              return [
                 <InstalledPartNode
                   key={`${hp.id}-${partId}`}
                   mode="ship"
@@ -497,8 +545,8 @@ function DrydockScene({
                   hp={hp}
                   mats={mats}
                   testActive={testActive}
-                />
-              );
+                />,
+              ];
             })
           : hardpoints.map((hp, i) => {
               const bayId = stationBays[i];

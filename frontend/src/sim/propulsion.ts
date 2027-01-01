@@ -10,7 +10,7 @@ export const STANDARD_GRAVITY = 9.80665;
 export const SECONDS_PER_DAY = 86_400;
 export const DAYS_PER_MONTH = 30.4375;
 export const SECONDS_PER_MONTH = DAYS_PER_MONTH * SECONDS_PER_DAY;
-export const BENCHMARK_DISTANCES_AU = [0.1, 1.0, 10.0] as const;
+export const BENCHMARK_DISTANCES_AU = [0.1, 1.0, 10.0, 40.0] as const;
 
 export const SOLAR_MU_M3_S2 = 1.3271244e20;
 export const SOLAR_MASS_TONNES = 1.98847e27;
@@ -766,7 +766,7 @@ export function formatEtaDuration(etaSeconds: number): string {
   if (!Number.isFinite(etaSeconds)) return '∞';
   if (etaSeconds < 3600) return `${Math.max(1, Math.round(etaSeconds / 60))}m`;
   const hours = etaSeconds / 3600;
-  if (hours < 48) return `${hours.toFixed(hours < 10 ? 1 : 0)}h`;
+  if (hours < 72) return `${hours.toFixed(hours < 10 ? 1 : 0)}h`;
   const days = hours / 24;
   if (days < 90) return `${days.toFixed(days < 10 ? 1 : 0)}d`;
   const months = etaSeconds / SECONDS_PER_MONTH;

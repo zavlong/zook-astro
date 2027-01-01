@@ -17,6 +17,7 @@ import { clamp } from '../../core/math/mathUtils';
 import { advanceBlendedOrbitalCoord, DAYS_PER_MONTH } from '../../sim/propulsion';
 import { generateAiOrders } from './aiPlanner';
 import { advanceMonthlyDemographics } from './colonyDemographics';
+import { canBuildDeadStarHarvester } from './propulsionFuel';
 import { advanceDailySimCityConstruction } from './simCityEngine';
 import { computeShipPassengerCapacity } from './designerCatalog';
 import { autoPlaceSurfacePin, districtToSurfacePinKind } from './surfacePins';
@@ -150,7 +151,15 @@ function cloneState(state: GameState): GameState {
       ...sq,
       autoColonizeTarget: sq.autoColonizeTarget ? { ...sq.autoColonizeTarget } : null,
     })),
-    shipDesigns: (state.shipDesigns ?? []).map((d) => ({ ...d, modules: { ...d.modules }, cost: { ...d.cost }, upkeep: { ...d.upkeep } })),
+    shipDesigns: (state.shipDesigns ?? []).map((d) => ({
+      ...d,
+      modules: { ...d.modules },
+      thrusters: d.thrusters ? [...d.thrusters] : undefined,
+      totalFuelConsumption: d.totalFuelConsumption ? { ...d.totalFuelConsumption } : undefined,
+      fuelManifest: d.fuelManifest ? [...d.fuelManifest] : undefined,
+      cost: { ...d.cost },
+      upkeep: { ...d.upkeep },
+    })),
     stationDesigns: (state.stationDesigns ?? []).map((d) => ({ ...d, bays: [...d.bays], cost: { ...d.cost }, upkeep: { ...d.upkeep }, outputs: { ...d.outputs } })),
     pendingOrders: [],
     eventLog: [...state.eventLog],
@@ -451,6 +460,10 @@ function resolveAerostatAndOrbitalOrders(
     }
     const def = ORBITAL_MODULES[order.module];
     if (def.requiresTech && !faction.unlockedTechs.includes(def.requiresTech)) {
+      if (order.paidCost) refundResources(faction.resources, order.paidCost);
+      continue;
+    }
+    if (def.requiresDeadStar && !canBuildDeadStarHarvester(state, body).allowed) {
       if (order.paidCost) refundResources(faction.resources, order.paidCost);
       continue;
     }

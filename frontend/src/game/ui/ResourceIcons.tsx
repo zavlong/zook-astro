@@ -110,6 +110,7 @@ export const RESOURCE_ICON_COLOR: Record<GameResourceKey, string> = {
   actinides: '#a3e635',
   lanthanides: '#f472b6',
   nobleGases: '#fde047',
+  antimatter: '#e879f9',
 };
 
 export const TIER_LABEL = {
@@ -468,6 +469,8 @@ export function ResourceIcon({
       return <ActinidesTrefoilSvg style={style} className={className} />;
     case 'lanthanides':
       return <LanthanidesCrystalSvg style={style} className={className} />;
+    case 'antimatter':
+      return <Atom style={style} className={cx('shrink-0', className)} aria-hidden />;
     case 'nobleGases':
       // Pressurized noble-gas canister / flask SVG
       return (
@@ -813,6 +816,12 @@ export function DistrictIcon({
       return <Cpu style={s} className={cx('shrink-0', className)} aria-hidden />;
     case 'polymers':
       return <PolymersRollSvg style={s} className={className} />;
+    case 'electrolysis_refinery':
+      return <Fuel style={s} className={cx('shrink-0', className)} aria-hidden />;
+    case 'organics_cracker':
+      return <Flame style={s} className={cx('shrink-0', className)} aria-hidden />;
+    case 'particle_accelerator':
+      return <Atom style={s} className={cx('shrink-0', className)} aria-hidden />;
     case 'trade_exchange':
       return <CircleDollarSign style={s} className={cx('shrink-0', className)} aria-hidden />;
     case 'seaport':

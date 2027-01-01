@@ -18,7 +18,7 @@ export type PrimaryResource =
   | 'silicates'
   | 'metals';
 export type SecondaryResource = 'energy' | 'food' | 'polymers' | 'alloys' | 'electronics';
-export type StrategicResource = 'actinides' | 'lanthanides' | 'nobleGases';
+export type StrategicResource = 'actinides' | 'lanthanides' | 'nobleGases' | 'antimatter';
 export type GameResourceKey =
   | CivicResource
   | PrimaryResource
@@ -38,7 +38,7 @@ export interface ActiveTechSlot {
 
 export type ActiveTechByField = Record<ResearchField, ActiveTechSlot | null>;
 
-export type DepositResourceKey = PrimaryResource | StrategicResource;
+export type DepositResourceKey = PrimaryResource | Exclude<StrategicResource, 'antimatter'>;
 
 export type OrbitalTier = 'inner' | 'home' | 'belt' | 'gas_giants' | 'kuiper';
 export type SettlementTier = 'grounded' | 'aerostat' | 'orbital';
@@ -58,7 +58,10 @@ export type DistrictType =
   | 'seaport'
   | 'planetary_capital'
   | 'spaceport'
-  | 'deep_mining';
+  | 'deep_mining'
+  | 'electrolysis_refinery'
+  | 'organics_cracker'
+  | 'particle_accelerator';
 
 export type AerostatModuleType =
   | 'gas_skimmer'
@@ -72,7 +75,8 @@ export type OrbitalModuleType =
   | 'orbital_shipyard'
   | 'trade_hub'
   | 'defense_grid'
-  | 'ftl_drydock';
+  | 'ftl_drydock'
+  | 'antimatter_harvester';
 
 export type ShipBuildLocation = 'grounded_spaceport' | 'orbital_shipyard' | 'ftl_drydock';
 
@@ -103,10 +107,12 @@ export type TechId =
   | 'rare_earth_recycling'
   | 'cryo_seals_radiators'
   | 'aerostat_habitats'
+  | 'ion_propulsion'
   | 'nuclear_thermal_propulsion'
   | 'belt_prospecting'
   | 'heavy_noble_distillation'
   | 'fusion_torch_drives'
+  | 'antimatter_containment'
   | 'closed_loop_arcology'
   | 'ftl_field_theory';
 
@@ -560,7 +566,7 @@ export type EmpireTraitId =
   | 'closed_loop_agronomy'
   | 'cryo_engineering';
 
-export type ShipSlotCategory = 'propulsion' | 'power' | 'cargo' | 'sensors' | 'weapons';
+export type ShipSlotCategory = 'propulsion' | 'ftl' | 'power' | 'cargo' | 'sensors' | 'weapons';
 
 export interface ShipModuleDef {
   id: string;
@@ -577,6 +583,12 @@ export interface ShipModuleDef {
   thrustN?: number;
   exhaustVelocityMs?: number;
   powerDrawKw?: number;
+  /** Per-month propellant/additive consumption summed across stacked thrusters & FTL. */
+  fuelConsumption?: Partial<ResourceMap>;
+  requiresTech?: TechId;
+  isFtlModule?: boolean;
+  tierLabel?: string;
+  roleNote?: string;
   /** Colonist passenger capacity granted by habitation modules. */
   habCapacity?: number;
   /** Prefab surface pins carried for initial outpost auto-deployment. */
@@ -587,7 +599,16 @@ export interface ShipDesign {
   id: string;
   name: string;
   hullId: ShipClassId;
-  modules: Record<ShipSlotCategory, string>;
+  modules: Partial<Record<ShipSlotCategory, string>>;
+  /** Ordered list of stacked sublight thruster module IDs (multi-thruster stacking). */
+  thrusters?: string[];
+  totalThrustN?: number;
+  totalFuelConsumption?: Partial<ResourceMap>;
+  totalEnergyDrawKw?: number;
+  /** Deduplicated union of fuel resources required by all equipped thrusters + FTL. */
+  fuelManifest?: GameResourceKey[];
+  /** True when a separate FTL Drive module is installed (interstellar only). */
+  hasFtlDrive?: boolean;
   cost: Partial<ResourceMap>;
   upkeep: Partial<ResourceMap>;
   maxHull: number;
@@ -888,6 +909,7 @@ export interface OrbitalModuleDef {
   research: Partial<ResearchMap>;
   controlWeight: number;
   requiresTech?: TechId;
+  requiresDeadStar?: boolean;
 }
 
 export interface ShipClassDef {

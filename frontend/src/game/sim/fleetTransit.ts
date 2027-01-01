@@ -26,6 +26,7 @@ import {
 } from '../../sim/propulsion';
 import { SHIP_CLASSES } from './catalog';
 import { HULL_PROPULSION_DEFAULTS } from './designerCatalog';
+import { evaluateFleetRefuelStatus } from './propulsionFuel';
 import type {
   FactionState,
   FleetUnit,
@@ -148,22 +149,16 @@ export function getFleetPropulsionSpec(
   fleet: Pick<FleetUnit, 'shipClass' | 'isFtl'>,
   design?: Pick<ShipDesign, 'propulsion'>
 ): ShipPropulsionSpec {
+  // Always use sublight thruster spec for in-system point-to-point transit!
+  // FTL drives are decoupled and NEVER boost in-system thrust or speed.
   if (design?.propulsion) return design.propulsion;
   const h = HULL_PROPULSION_DEFAULTS[fleet.shipClass];
-  if (fleet.isFtl) {
-    return {
-      dryMassT: h.baseDryMassT,
-      fuelMassT: h.defaultFuelMassT,
-      thrustN: 2_200_000 * h.thrustScale,
-      exhaustVelocityMs: 38_000,
-    };
-  }
   const useNtr = fleet.shipClass === 'frigate' || fleet.shipClass === 'colony_ark';
   return {
     dryMassT: h.baseDryMassT,
     fuelMassT: h.defaultFuelMassT,
-    thrustN: (useNtr ? 2_200_000 : 6_500_000) * h.thrustScale,
-    exhaustVelocityMs: useNtr ? 14_500 : 4_200,
+    thrustN: (useNtr ? 3_400_000 : 6_500_000) * h.thrustScale,
+    exhaustVelocityMs: useNtr ? 15_000 : 4_500,
   };
 }
 
@@ -357,10 +352,10 @@ function getNearbyGravityWellPenalty(
  * propulsion tech & empire traits, and active gravity-well proximity.
  */
 export function computeDynamicShipSpeed(
-  fleet: Pick<FleetUnit, 'shipClass' | 'bodyId' | 'spacePos' | 'speedAUPerMonth' | 'hull' | 'maxHull'>,
+  fleet: Pick<FleetUnit, 'shipClass' | 'isFtl' | 'bodyId' | 'spacePos' | 'speedAUPerMonth' | 'hull' | 'maxHull'>,
   faction: Pick<FactionState, 'resources' | 'unlockedTechs' | 'traits'> | null | undefined,
   bodies: readonly WorldBody[],
-  opts?: { targetBody?: WorldBody | null; arrivalMode?: 'orbit' | 'atmosphere' }
+  opts?: { targetBody?: WorldBody | null; arrivalMode?: 'orbit' | 'atmosphere'; design?: ShipDesign }
 ): DynamicSpeedBreakdown {
   const baseSpeedAU =
     fleet.speedAUPerMonth > 0 ? fleet.speedAUPerMonth : getBaseShipSpeedAU(fleet.shipClass);
@@ -368,16 +363,9 @@ export function computeDynamicShipSpeed(
   const hullRatio = clamp(fleet.hull / Math.max(1, fleet.maxHull), 0, 1);
   const hullDamageFactor = round3(0.45 + 0.55 * hullRatio);
 
-  let supplyFactor = 1.0;
-  if (faction) {
-    const water = faction.resources.water;
-    const energy = faction.resources.energy;
-    if (water <= 0.5 || energy <= 0.5) {
-      supplyFactor = 0.5;
-    } else if (water < 15 || energy < 15) {
-      supplyFactor = 0.8;
-    }
-  }
+  // Manifest-scoped refuel check: inspect ONLY the fuel resources in this ship's manifest
+  const refuel = evaluateFleetRefuelStatus(fleet, opts?.design, faction);
+  const supplyFactor = refuel.supplyFactor;
 
   let techTraitFactor = 1.0;
   if (faction) {

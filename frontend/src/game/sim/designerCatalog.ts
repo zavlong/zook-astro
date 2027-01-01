@@ -5,8 +5,9 @@
  * Pure headless data & formula module (zero React, zero DOM, zero Three.js).
  */
 
-import { deriveShipKinematics, type ShipPropulsionSpec } from '../../sim/propulsion';
+import type { ShipPropulsionSpec } from '../../sim/propulsion';
 import { RESEARCH_FIELDS, SHIP_CLASSES } from './catalog';
+import { aggregateMultiThrusterPropulsion } from './propulsionFuel';
 import type {
   AerostatModuleType,
   EmpirePresetDef,
@@ -128,6 +129,7 @@ export const EMPIRE_PRESETS: readonly EmpirePresetDef[] = [
 
 export const SHIP_SLOT_CATEGORIES: readonly ShipSlotCategory[] = [
   'propulsion',
+  'ftl',
   'power',
   'cargo',
   'sensors',
@@ -149,10 +151,138 @@ export const HULL_PROPULSION_DEFAULTS: Record<
 };
 
 export const SHIP_MODULES: readonly ShipModuleDef[] = [
-  // Propulsion
-  { id: 'chem_bell', category: 'propulsion', label: 'Methalox Bell', cost: { alloys: 4 }, upkeep: { water: 0.4 }, hullBonus: 0, attackBonus: 0, defenseBonus: 0, speedBonus: 0, dryMassT: 8, thrustN: 6_500_000, exhaustVelocityMs: 4_200, powerDrawKw: 5 },
-  { id: 'ion_hall', category: 'propulsion', label: 'Hall Ion Thruster', cost: { alloys: 6, electronics: 5 }, upkeep: { energy: 0.5 }, hullBonus: 0, attackBonus: 0, defenseBonus: 1, speedBonus: 0.3, dryMassT: 6, thrustN: 95_000, exhaustVelocityMs: 55_000, powerDrawKw: 35 },
-  { id: 'ntr_core', category: 'propulsion', label: 'Nuclear Thermal', cost: { alloys: 12, actinides: 4 }, upkeep: { water: 0.8, actinides: 0.2 }, hullBonus: 10, attackBonus: 2, defenseBonus: 0, speedBonus: 0.55, dryMassT: 16, thrustN: 2_200_000, exhaustVelocityMs: 14_500, powerDrawKw: 18 },
+  // Propulsion (6 Sublight Engine Tiers — stackable across multi-thruster slots)
+  {
+    id: 'hydrox_bell',
+    category: 'propulsion',
+    label: 'Hydrox (Hydrolox)',
+    tierLabel: 'Starting',
+    roleNote: 'Moderate thrust, very high burn; standard chemical workhorse near icy moons.',
+    cost: { alloys: 4 },
+    upkeep: { gas: 0.4, oxygen: 0.4 },
+    fuelConsumption: { gas: 2.0, oxygen: 2.0, energy: 0.6 },
+    hullBonus: 0,
+    attackBonus: 0,
+    defenseBonus: 0,
+    speedBonus: 0,
+    dryMassT: 8,
+    thrustN: 6_500_000,
+    exhaustVelocityMs: 4_500,
+    powerDrawKw: 6,
+  },
+  {
+    id: 'chem_bell',
+    category: 'propulsion',
+    label: 'Methylox (Methalox)',
+    tierLabel: 'Starting / Early',
+    roleNote: 'Identical thrust/burn profile to Hydrox, swapping Gas for Organics.',
+    cost: { alloys: 4 },
+    upkeep: { organics: 0.4, oxygen: 0.4 },
+    fuelConsumption: { organics: 2.0, oxygen: 2.0, energy: 0.6 },
+    hullBonus: 0,
+    attackBonus: 0,
+    defenseBonus: 0,
+    speedBonus: 0,
+    dryMassT: 8,
+    thrustN: 6_500_000,
+    exhaustVelocityMs: 4_500,
+    powerDrawKw: 6,
+  },
+  {
+    id: 'ion_hall',
+    category: 'propulsion',
+    label: 'Ion Thruster',
+    tierLabel: 'Early / Mid',
+    roleNote: 'Very low fuel burn; gated by rare heavy noble gases.',
+    requiresTech: 'ion_propulsion',
+    cost: { alloys: 6, electronics: 5 },
+    upkeep: { nobleGases: 0.1, energy: 0.5 },
+    fuelConsumption: { gas: 0.25, nobleGases: 0.35, energy: 1.4 },
+    hullBonus: 0,
+    attackBonus: 0,
+    defenseBonus: 1,
+    speedBonus: 0.3,
+    dryMassT: 6,
+    thrustN: 140_000,
+    exhaustVelocityMs: 55_000,
+    powerDrawKw: 38,
+  },
+  {
+    id: 'ntr_core',
+    category: 'propulsion',
+    label: 'Nuclear Thermal (NTR)',
+    tierLabel: 'Mid',
+    roleNote: 'Balanced mid-game workhorse; drops the Oxygen tanker requirement.',
+    requiresTech: 'nuclear_thermal_propulsion',
+    cost: { alloys: 12, actinides: 4 },
+    upkeep: { gas: 0.3, actinides: 0.15 },
+    fuelConsumption: { gas: 1.0, actinides: 0.3, energy: 0.9 },
+    hullBonus: 10,
+    attackBonus: 2,
+    defenseBonus: 0,
+    speedBonus: 0.55,
+    dryMassT: 16,
+    thrustN: 3_400_000,
+    exhaustVelocityMs: 15_000,
+    powerDrawKw: 18,
+  },
+  {
+    id: 'fusion_torch',
+    category: 'propulsion',
+    label: 'Fusion Thruster',
+    tierLabel: 'Late',
+    roleNote: 'Clean sustainable drive; pure Gas + higher Energy, no Oxygen or rare gas.',
+    requiresTech: 'fusion_torch_drives',
+    cost: { alloys: 22, electronics: 12, nobleGases: 6 },
+    upkeep: { gas: 0.2, energy: 1.2 },
+    fuelConsumption: { gas: 0.45, energy: 2.6 },
+    hullBonus: 14,
+    attackBonus: 3,
+    defenseBonus: 1,
+    speedBonus: 1.1,
+    dryMassT: 22,
+    thrustN: 5_200_000,
+    exhaustVelocityMs: 110_000,
+    powerDrawKw: 65,
+  },
+  {
+    id: 'antimatter_torch',
+    category: 'propulsion',
+    label: 'Antimatter Thruster',
+    tierLabel: 'End-Game',
+    roleNote: 'Extreme ~0.1c cruise (~55h Sol→Pluto); absurdly expensive until dead-star harvesting.',
+    requiresTech: 'antimatter_containment',
+    cost: { alloys: 42, electronics: 28, lanthanides: 14, antimatter: 2 },
+    upkeep: { antimatter: 0.1, energy: 2.0 },
+    fuelConsumption: { gas: 0.4, antimatter: 0.25, energy: 3.5 },
+    hullBonus: 18,
+    attackBonus: 4,
+    defenseBonus: 2,
+    speedBonus: 4.0,
+    dryMassT: 28,
+    thrustN: 420_000_000,
+    exhaustVelocityMs: 30_000_000,
+    powerDrawKw: 110,
+  },
+  // Separate FTL Drive Module (interstellar transit only — never used for in-system point-to-point!)
+  {
+    id: 'ftl_alcubierre',
+    category: 'ftl',
+    label: 'Alcubierre FTL Drive',
+    tierLabel: 'Interstellar',
+    roleNote: 'Interstellar jump module only (Antimatter + Energy). Ships use sublight thrusters inside star systems.',
+    requiresTech: 'ftl_field_theory',
+    isFtlModule: true,
+    cost: { alloys: 48, electronics: 36, lanthanides: 18, nobleGases: 14, antimatter: 4 },
+    upkeep: { antimatter: 0.1, energy: 1.5 },
+    fuelConsumption: { antimatter: 0.4, energy: 4.0 },
+    hullBonus: 16,
+    attackBonus: 0,
+    defenseBonus: 2,
+    speedBonus: 0,
+    dryMassT: 32,
+    powerDrawKw: 95,
+  },
   // Power
   { id: 'pv_wing', category: 'power', label: 'Solar Wings', cost: { silicates: 4, electronics: 2 }, upkeep: {}, hullBonus: 0, attackBonus: 0, defenseBonus: 0, speedBonus: 0, dryMassT: 4, powerDrawKw: -38 },
   { id: 'rtg_array', category: 'power', label: 'RTG Core', cost: { alloys: 4, actinides: 2 }, upkeep: { actinides: 0.1 }, hullBonus: 5, attackBonus: 0, defenseBonus: 1, speedBonus: 0, dryMassT: 6, powerDrawKw: -52 },
@@ -175,6 +305,7 @@ export const SHIP_MODULES: readonly ShipModuleDef[] = [
 
 export const SHIP_MODULES_BY_CATEGORY: Record<ShipSlotCategory, ShipModuleDef[]> = {
   propulsion: SHIP_MODULES.filter((m) => m.category === 'propulsion'),
+  ftl: SHIP_MODULES.filter((m) => m.category === 'ftl'),
   power: SHIP_MODULES.filter((m) => m.category === 'power'),
   cargo: SHIP_MODULES.filter((m) => m.category === 'cargo'),
   sensors: SHIP_MODULES.filter((m) => m.category === 'sensors'),
@@ -325,10 +456,11 @@ export function computeShipPassengerCapacity(
 
 export function computeShipDesignStats(
   hullId: ShipClassId,
-  modules: Record<ShipSlotCategory, string>,
+  modules: Partial<Record<ShipSlotCategory, string>>,
   name: string,
   id = `ship-${hullId}`,
-  fuelMassOverrideT?: number
+  fuelMassOverrideT?: number,
+  thrustersOverride?: readonly string[]
 ): ShipDesign {
   const hull = SHIP_CLASSES[hullId];
   const hullProp = HULL_PROPULSION_DEFAULTS[hullId];
@@ -336,52 +468,62 @@ export function computeShipDesignStats(
   const upkeep: Partial<ResourceMap> = {};
   addCostMap(cost, hull.cost);
 
-  let maxHull = hull.maxHull;
-  let attack = hull.attack;
-  let defense = hull.defense;
-  let speed = hull.transitSpeedTiersPerMonth;
-  let dryMassT = hullProp.baseDryMassT;
-  let bonusFuelT = 0;
-  let thrustN = 450_000 * hullProp.thrustScale;
-  let exhaustVelocityMs = 4_200;
-  let powerDrawKw = 0;
-
+  const thrusterIds =
+    thrustersOverride !== undefined
+      ? [...thrustersOverride]
+      : modules.propulsion
+        ? [modules.propulsion]
+        : [];
+  const otherModules: ShipModuleDef[] = [];
   for (const cat of SHIP_SLOT_CATEGORIES) {
+    if (cat === 'propulsion' || cat === 'ftl') continue;
     const mod = SHIP_MODULES.find((m) => m.id === modules[cat]);
-    if (!mod) continue;
-    addCostMap(cost, mod.cost);
-    addCostMap(upkeep, mod.upkeep);
-    maxHull += mod.hullBonus;
-    attack += mod.attackBonus;
-    defense += mod.defenseBonus;
-    speed += mod.speedBonus;
-    dryMassT += mod.dryMassT ?? 0;
-    bonusFuelT += mod.fuelMassT ?? 0;
-    if (mod.thrustN) thrustN = mod.thrustN * hullProp.thrustScale;
-    if (mod.exhaustVelocityMs) exhaustVelocityMs = mod.exhaustVelocityMs;
-    if (mod.powerDrawKw && mod.powerDrawKw > 0) powerDrawKw += mod.powerDrawKw;
+    if (mod) otherModules.push(mod);
   }
+  const ftlMod = modules.ftl
+    ? SHIP_MODULES.find((m) => m.id === modules.ftl && m.category === 'ftl') ?? null
+    : null;
 
-  const fuelMassT =
-    fuelMassOverrideT !== undefined && Number.isFinite(fuelMassOverrideT)
-      ? Math.max(1, fuelMassOverrideT)
-      : hullProp.defaultFuelMassT + bonusFuelT;
+  const agg = aggregateMultiThrusterPropulsion(
+    hullId,
+    hullProp.baseDryMassT,
+    hullProp.defaultFuelMassT,
+    hullProp.thrustScale,
+    thrusterIds,
+    otherModules,
+    ftlMod,
+    SHIP_MODULES,
+    fuelMassOverrideT
+  );
+  addCostMap(cost, agg.addedCost);
+  addCostMap(upkeep, agg.addedUpkeep);
 
-  const propulsion: ShipPropulsionSpec = {
-    dryMassT,
-    fuelMassT,
-    thrustN,
-    exhaustVelocityMs,
-    powerDrawKw,
-  };
-  const kinematics = deriveShipKinematics(propulsion);
+  const maxHull = hull.maxHull + agg.hullBonus;
+  const attack = hull.attack + agg.attackBonus;
+  const defense = hull.defense + agg.defenseBonus;
+  const speed = hull.transitSpeedTiersPerMonth + agg.speedBonus;
+  const propulsion: ShipPropulsionSpec = agg.propulsion;
+  const kinematics = agg.kinematics;
   const { passengerCapacity, prefabModules } = computeShipPassengerCapacity(hullId, modules);
+
+  const savedModules: Partial<Record<ShipSlotCategory, string>> = { ...modules };
+  if (agg.thrusters.length > 0) {
+    savedModules.propulsion = agg.thrusters[0];
+  } else {
+    delete savedModules.propulsion;
+  }
 
   return {
     id,
     name: name.trim() || `${hull.label} Mk I`,
     hullId,
-    modules: { ...modules },
+    modules: savedModules,
+    thrusters: agg.thrusters,
+    totalThrustN: agg.totalThrustN,
+    totalFuelConsumption: agg.totalFuelConsumption,
+    totalEnergyDrawKw: agg.totalEnergyDrawKw,
+    fuelManifest: agg.fuelManifest,
+    hasFtlDrive: agg.hasFtlDrive,
     cost,
     upkeep,
     maxHull: Math.max(10, Math.round(maxHull)),
@@ -449,7 +591,7 @@ export function createDefaultShipDesigns(): ShipDesign[] {
   return [
     computeShipDesignStats(
       'shuttle',
-      { propulsion: 'chem_bell', power: 'pv_wing', cargo: 'payload_pod', sensors: 'optical_mast', weapons: 'whipple_plate' },
+      { propulsion: 'hydrox_bell', power: 'pv_wing', cargo: 'payload_pod', sensors: 'optical_mast', weapons: 'whipple_plate' },
       'Orbital Shuttle Mk I',
       'design-shuttle-mk1'
     ),

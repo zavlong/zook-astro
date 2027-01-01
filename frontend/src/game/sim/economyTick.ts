@@ -64,6 +64,7 @@ export function emptyResourceMap(): ResourceMap {
     actinides: 0,
     lanthanides: 0,
     nobleGases: 0,
+    antimatter: 0,
   };
 }
 
@@ -574,6 +575,22 @@ export function runMonthlyEconomy(state: GameState): void {
       }
     }
 
+    // 5. Active Fleet Fuel & Propellant Upkeep (100% in transit, 35% standby docked)
+    for (const fl of state.fleets) {
+      if (fl.factionId !== faction.id || fl.hull <= 0) continue;
+      const design = fl.designId
+        ? state.shipDesigns.find((d) => d.id === fl.designId)
+        : undefined;
+      if (!design?.totalFuelConsumption) continue;
+      const burnMult = isFleetInTransit(fl) ? 1.0 : 0.35;
+      for (const [kRaw, v] of Object.entries(design.totalFuelConsumption)) {
+        const k = kRaw as GameResourceKey;
+        if (typeof v === 'number' && v > 0) {
+          flow[k] -= v * burnMult;
+        }
+      }
+    }
+
     // Apply net flow and clamp stockpiles at 0 (no negative stockpiles).
     for (const key of RESOURCE_KEYS) {
       flow[key] = round2(flow[key]);
@@ -908,6 +925,22 @@ export function computeResourceFlowBreakdown(
       const energyTax = round2(tax.energy * depotMult);
       pushExpense('water', 'shipping_tax', 'Off-World Shipping Tax', waterTax, true);
       pushExpense('energy', 'shipping_tax', 'Off-World Shipping Tax', energyTax, true);
+    }
+  }
+
+  // Active Fleet Fuel & Propellant Upkeep (100% in transit, 35% standby docked)
+  for (const fl of state.fleets) {
+    if (fl.factionId !== faction.id || fl.hull <= 0) continue;
+    const design = fl.designId
+      ? state.shipDesigns.find((d) => d.id === fl.designId)
+      : undefined;
+    if (!design?.totalFuelConsumption) continue;
+    const burnMult = isFleetInTransit(fl) ? 1.0 : 0.35;
+    for (const [kRaw, v] of Object.entries(design.totalFuelConsumption)) {
+      const k = kRaw as GameResourceKey;
+      if (typeof v === 'number' && v > 0) {
+        pushExpense(k, 'fleet_fuel', 'Fleet Fuel & Propellant', v * burnMult, true);
+      }
     }
   }
 

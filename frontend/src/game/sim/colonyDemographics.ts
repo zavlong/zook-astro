@@ -310,6 +310,9 @@ const DISTRICT_EST_GDP_B: Partial<Record<DistrictType, number>> = {
   extraction: 52,
   deep_mining: 74,
   agriculture: 38,
+  electrolysis_refinery: 48,
+  organics_cracker: 54,
+  particle_accelerator: 130,
 };
 
 function estimateTileGdpBillions(cell: VoronoiCell, body: WorldBody, population: number): number {

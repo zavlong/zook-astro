@@ -62,6 +62,7 @@ export const RESOURCE_KEYS: readonly GameResourceKey[] = [
   'actinides',
   'lanthanides',
   'nobleGases',
+  'antimatter',
 ];
 
 export const RESOURCES: readonly ResourceMeta[] = [
@@ -86,6 +87,7 @@ export const RESOURCES: readonly ResourceMeta[] = [
   { key: 'actinides', label: 'Actinides', shortLabel: 'ACT', tier: 'strategic', colorHex: '#a3e635' },
   { key: 'lanthanides', label: 'Lanthanides', shortLabel: 'LAN', tier: 'strategic', colorHex: '#f472b6' },
   { key: 'nobleGases', label: 'Heavy Noble Gases', shortLabel: 'NOB', tier: 'strategic', colorHex: '#fde047' },
+  { key: 'antimatter', label: 'Antimatter (e⁺/p̄)', shortLabel: 'AM', tier: 'strategic', colorHex: '#e879f9' },
 ];
 
 export const RESOURCE_META: Record<GameResourceKey, ResourceMeta> = Object.fromEntries(
@@ -265,6 +267,46 @@ export const DISTRICTS: Record<DistrictType, DistrictDef> = {
     allowedOnHomeworld: true,
     allowsGroundShips: true,
   },
+  electrolysis_refinery: {
+    id: 'electrolysis_refinery',
+    label: 'Ice Electrolysis Plant',
+    shortLabel: 'H2O→H2',
+    description: 'Clean 1:1 refining: splits 1 Ice (Water) into 0.5 Gas (H₂) + 0.5 Oxygen.',
+    cost: { alloys: 14, polymers: 8, energy: 8 },
+    buildMonths: 2,
+    inputs: { water: 4, energy: 2 },
+    outputs: { gas: 2, oxygen: 2, money: 1.5 },
+    research: { engineering: 0.5 },
+    allowedOnHomeworld: true,
+    allowsGroundShips: false,
+  },
+  organics_cracker: {
+    id: 'organics_cracker',
+    label: 'Pyrolysis Cracker',
+    shortLabel: 'CRACK',
+    description: 'Clean 1:1 refining: cracks 1 Organics into 0.5 Gas (H₂) + 0.5 Polymers.',
+    cost: { alloys: 14, silicates: 10, energy: 8 },
+    buildMonths: 2,
+    inputs: { organics: 4, energy: 2 },
+    outputs: { gas: 2, polymers: 2, money: 2.0 },
+    research: { materials: 0.5 },
+    allowedOnHomeworld: true,
+    allowsGroundShips: false,
+  },
+  particle_accelerator: {
+    id: 'particle_accelerator',
+    label: 'Antimatter Accelerator',
+    shortLabel: 'ACCEL',
+    description: 'Extremely energy-intensive collider synthesizing trace Antimatter in living star systems.',
+    cost: { alloys: 48, electronics: 36, lanthanides: 16, nobleGases: 12 },
+    buildMonths: 4,
+    inputs: { energy: 40, alloys: 1 },
+    outputs: { antimatter: 0.5 },
+    research: { physics: 5 },
+    allowedOnHomeworld: true,
+    allowsGroundShips: false,
+    requiresTech: 'antimatter_containment',
+  },
 };
 
 export const DISTRICT_LIST: readonly DistrictDef[] = Object.values(DISTRICTS);
@@ -391,6 +433,20 @@ export const ORBITAL_MODULES: Record<OrbitalModuleType, OrbitalModuleDef> = {
     research: { physics: 6, engineering: 4 },
     controlWeight: 3.5,
     requiresTech: 'ftl_field_theory',
+  },
+  antimatter_harvester: {
+    id: 'antimatter_harvester',
+    label: 'Dead-Star Antimatter Harvester',
+    shortLabel: 'AM-HARV',
+    description: 'Harvests abundant natural antimatter around pulsars, neutron stars, or black holes — bypassing accelerator energy taxes.',
+    cost: { alloys: 84, electronics: 52, lanthanides: 26, nobleGases: 22 },
+    buildMonths: 5,
+    inputs: { energy: 2 },
+    outputs: { antimatter: 8, gas: 4 },
+    research: { physics: 4 },
+    controlWeight: 2.5,
+    requiresTech: 'antimatter_containment',
+    requiresDeadStar: true,
   },
 };
 
@@ -611,6 +667,15 @@ export const TECHS: readonly TechDef[] = [
 
   // ACT II
   {
+    id: 'ion_propulsion',
+    field: 'physics',
+    label: 'Hall-Effect Ion Propulsion',
+    act: 1,
+    cost: 65,
+    prerequisites: ['orbital_optics'],
+    summary: 'Unlocks ultra-efficient Ion Thrusters powered by low Gas + Heavy Noble Gases + Energy.',
+  },
+  {
     id: 'nuclear_thermal_propulsion',
     field: 'physics',
     label: 'Nuclear Thermal Drives',
@@ -721,6 +786,15 @@ export const TECHS: readonly TechDef[] = [
     cost: 130,
     prerequisites: ['rad_hardened_biospheres', 'rare_earth_recycling'],
     summary: 'Stabilizes Earth into a mature research hub (+25% all research, +6% recycling floor).',
+  },
+  {
+    id: 'antimatter_containment',
+    field: 'physics',
+    label: 'Antimatter Containment',
+    act: 3,
+    cost: 180,
+    prerequisites: ['fusion_torch_drives'],
+    summary: 'Unlocks Particle Accelerators, Dead-Star Antimatter Harvesters, and ~0.1c Antimatter Thrusters.',
   },
   {
     id: 'ftl_field_theory',

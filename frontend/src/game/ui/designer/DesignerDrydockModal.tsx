@@ -29,6 +29,7 @@ import {
   SHIP_SLOT_CATEGORIES,
   STATION_BAYS,
 } from '../../sim/designerCatalog';
+import { HULL_MAX_THRUSTERS } from '../../sim/propulsionFuel';
 import type {
   GameState,
   ShipClassId,
@@ -49,15 +50,16 @@ import {
 import { getCachedPartThumbnails } from './drydockPartMeshes';
 
 const CATEGORY_LABEL: Record<ShipSlotCategory, string> = {
-  propulsion: 'Propulsion',
+  propulsion: 'Sublight Thrusters',
+  ftl: 'FTL Drive (Interstellar)',
   power: 'Power & Radiators',
   cargo: 'Cargo & Habitats',
   sensors: 'Sensors & Avionics',
   weapons: 'Armor & Weapons',
 };
 
-const DEFAULT_SHIP_MODULES: Record<ShipSlotCategory, string> = {
-  propulsion: 'chem_bell',
+const DEFAULT_SHIP_MODULES: Partial<Record<ShipSlotCategory, string>> = {
+  propulsion: 'hydrox_bell',
   power: 'pv_wing',
   cargo: 'payload_pod',
   sensors: 'optical_mast',
@@ -90,6 +92,7 @@ export function DesignerDrydockModal({
   const [shipModules, setShipModules] = useState<Partial<Record<ShipSlotCategory, string>>>(
     () => ({ ...DEFAULT_SHIP_MODULES })
   );
+  const [shipThrusters, setShipThrusters] = useState<string[]>(() => ['hydrox_bell']);
   const [fuelMassT, setFuelMassT] = useState<number>(
     () => HULL_PROPULSION_DEFAULTS.shuttle.defaultFuelMassT + 15
   );
@@ -138,17 +141,15 @@ export function DesignerDrydockModal({
   }, []);
 
   const shipDesign = useMemo(() => {
-    const filled = Object.fromEntries(
-      SHIP_SLOT_CATEGORIES.map((c) => [c, shipModules[c] ?? ''])
-    ) as Record<ShipSlotCategory, string>;
     return computeShipDesignStats(
       hullId,
-      filled,
+      shipModules,
       shipName,
       `custom-${hullId}-${shipName.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 16) || 'v1'}`,
-      fuelMassT
+      fuelMassT,
+      shipThrusters
     );
-  }, [hullId, shipModules, shipName, fuelMassT]);
+  }, [hullId, shipModules, shipThrusters, shipName, fuelMassT]);
 
   const stationDesign = useMemo(() => {
     const activeBays = stationBays.filter((b): b is StationBayId => b !== null);
@@ -162,11 +163,26 @@ export function DesignerDrydockModal({
 
   const installShipPart = useCallback(
     (category: ShipSlotCategory, partId: string, label: string) => {
+      if (category === 'propulsion') {
+        const maxSlots = HULL_MAX_THRUSTERS[hullId] ?? 3;
+        setShipThrusters((prev) => {
+          if (prev.length >= maxSlots) {
+            flashToast(`Max ${maxSlots} thrusters on this hull — remove one first`);
+            return prev;
+          }
+          const next = [...prev, partId];
+          setShipModules((m) => ({ ...m, propulsion: next[0] }));
+          flashToast(`Stacked ${label} (${next.length}/${maxSlots})`);
+          return next;
+        });
+        setSelectedHardpointId('propulsion');
+        return;
+      }
       setShipModules((prev) => ({ ...prev, [category]: partId }));
       setSelectedHardpointId(category);
       flashToast(`Installed ${label}`);
     },
-    [flashToast]
+    [hullId, flashToast]
   );
 
   const installStationBay = useCallback(
@@ -273,8 +289,34 @@ export function DesignerDrydockModal({
     };
   };
 
+  const handleRemoveThrusterAt = useCallback((idx: number) => {
+    setShipThrusters((prev) => {
+      const next = prev.filter((_, i) => i !== idx);
+      setShipModules((m) => {
+        const copy = { ...m };
+        if (next.length > 0) copy.propulsion = next[0];
+        else delete copy.propulsion;
+        return copy;
+      });
+      return next;
+    });
+  }, []);
+
   const handleRemoveHardpoint = useCallback((id: string) => {
     if (mode === 'ship') {
+      if (id === 'propulsion') {
+        setShipThrusters((prev) => {
+          const next = prev.slice(0, -1);
+          setShipModules((m) => {
+            const copy = { ...m };
+            if (next.length > 0) copy.propulsion = next[0];
+            else delete copy.propulsion;
+            return copy;
+          });
+          return next;
+        });
+        return;
+      }
       setShipModules((prev) => {
         const next = { ...prev };
         delete next[id as ShipSlotCategory];
@@ -301,6 +343,7 @@ export function DesignerDrydockModal({
   const handleStrip = () => {
     if (mode === 'ship') {
       setShipModules({});
+      setShipThrusters([]);
       flashToast('Hull stripped — drag modules onto collars');
     } else {
       setStationBays(stationChassis === 'aerostat' ? [null, null, null] : [null, null, null, null]);
@@ -335,6 +378,7 @@ export function DesignerDrydockModal({
           empireColor={player.colorHex}
           hullId={hullId}
           shipModules={shipModules}
+          shipThrusters={shipThrusters}
           stationChassis={stationChassis}
           stationBays={stationBays}
           testActive={testActive}
@@ -463,21 +507,32 @@ export function DesignerDrydockModal({
                   {isOpen && (
                     <div className="grid grid-cols-3 gap-1">
                       {SHIP_MODULES_BY_CATEGORY[cat].map((mod) => {
-                        const installed = shipModules[cat] === mod.id;
+                        const stackCount =
+                          cat === 'propulsion'
+                            ? shipThrusters.filter((id) => id === mod.id).length
+                            : shipModules[cat] === mod.id
+                              ? 1
+                              : 0;
+                        const installed = stackCount > 0;
                         const thumbUrl = thumbs[mod.id];
                         return (
                           <button
                             key={mod.id}
                             type="button"
                             onPointerDown={(e) => startDrag(e, 'ship', mod.id, mod.label, cat)}
-                            title={`${mod.label} — Drag onto ship`}
+                            title={`${mod.label}${mod.tierLabel ? ` (${mod.tierLabel})` : ''}${mod.roleNote ? ` — ${mod.roleNote}` : ''}`}
                             className={cx(
-                              'flex flex-col items-center gap-0.5 p-1 rounded-sm border cursor-grab active:cursor-grabbing transition-colors',
+                              'relative flex flex-col items-center gap-0.5 p-1 rounded-sm border cursor-grab active:cursor-grabbing transition-colors',
                               installed
                                 ? 'border-ok/70 bg-ok/12 text-ink shadow-[0_0_8px_rgba(79,214,162,0.18)]'
                                 : 'border-line bg-fill-1/85 text-ink-2 hover:border-signal/60 hover:bg-fill-2'
                             )}
                           >
+                            {cat === 'propulsion' && stackCount > 0 && (
+                              <span className="absolute top-0.5 right-0.5 px-1 rounded-xs bg-ok text-[#041510] font-mono text-[8px] font-bold leading-tight">
+                                ×{stackCount}
+                              </span>
+                            )}
                             <div className="w-full aspect-square rounded-[2px] bg-[#0a1322]/90 flex items-center justify-center overflow-hidden">
                               {thumbUrl ? (
                                 <img
@@ -575,16 +630,26 @@ export function DesignerDrydockModal({
           resources={player.resources}
           shipDesign={mode === 'ship' ? shipDesign : null}
           shipModules={shipModules}
+          shipThrusters={shipThrusters}
+          maxThrusters={HULL_MAX_THRUSTERS[hullId] ?? 3}
           savedShipDesigns={state.shipDesigns}
           onLoadShipDesign={(d) => {
             setHullId(d.hullId);
             setShipName(d.name);
             setShipModules({ ...d.modules });
+            setShipThrusters(
+              d.thrusters && d.thrusters.length > 0
+                ? [...d.thrusters]
+                : d.modules.propulsion
+                  ? [d.modules.propulsion]
+                  : []
+            );
             setFuelMassT(
               d.propulsion?.fuelMassT ?? HULL_PROPULSION_DEFAULTS[d.hullId].defaultFuelMassT
             );
           }}
           onRemoveShipSlot={(cat) => handleRemoveHardpoint(cat)}
+          onRemoveThrusterAt={handleRemoveThrusterAt}
           fuelMassT={fuelMassT}
           oneWayNoBrake={oneWayNoBrake}
           asymmetricMass={asymmetricMass}

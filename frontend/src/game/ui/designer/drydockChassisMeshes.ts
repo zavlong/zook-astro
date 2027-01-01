@@ -54,6 +54,7 @@ export function getShipHardpoints(hullId: ShipClassId): HardpointSpec[] {
     case 'probe':
       return [
         { id: 'propulsion', label: 'Propulsion', position: [0, 0, -0.36], rotation: [0, 0, 0], attachDir: [0, 0, -1], ringRadius: 0.34 },
+        { id: 'ftl', label: 'FTL Drive', position: [0, 0.08, -0.22], rotation: [0, 0, 0], attachDir: [0, 1, 0], ringRadius: 0.30 },
         { id: 'power', label: 'Power', position: [0, 0, -0.02], rotation: [0, 0, 0], attachDir: [1, 0, 0], ringRadius: 0.32 },
         { id: 'cargo', label: 'Cargo', position: [0, -0.34, 0.02], rotation: [0, 0, 0], attachDir: [0, -1, 0], ringRadius: 0.32 },
         { id: 'sensors', label: 'Sensors', position: [0, 0.28, 0.16], rotation: [0, 0, 0], attachDir: [0, 1, 0], ringRadius: 0.28 },
@@ -62,6 +63,7 @@ export function getShipHardpoints(hullId: ShipClassId): HardpointSpec[] {
     case 'lander':
       return [
         { id: 'propulsion', label: 'Propulsion', position: [0, -0.32, -0.45], rotation: [0, 0, 0], attachDir: [0, 0, -1], ringRadius: 0.38 },
+        { id: 'ftl', label: 'FTL Drive', position: [0, 0.16, -0.32], rotation: [0, 0, 0], attachDir: [0, 1, 0], ringRadius: 0.32 },
         { id: 'power', label: 'Power', position: [0, 0.06, -0.05], rotation: [0, 0, 0], attachDir: [1, 0, 0], ringRadius: 0.34 },
         { id: 'cargo', label: 'Cargo', position: [0, -0.18, 0.15], rotation: [0, 0, 0], attachDir: [0, -1, 0], ringRadius: 0.36 },
         { id: 'sensors', label: 'Sensors', position: [0, 0.48, 0.22], rotation: [0, 0, 0], attachDir: [0, 1, 0], ringRadius: 0.28 },
@@ -70,6 +72,7 @@ export function getShipHardpoints(hullId: ShipClassId): HardpointSpec[] {
     case 'freighter':
       return [
         { id: 'propulsion', label: 'Propulsion', position: [0, 0, -1.32], rotation: [0, 0, 0], attachDir: [0, 0, -1], ringRadius: 0.46 },
+        { id: 'ftl', label: 'FTL Drive', position: [0, 0.14, -0.95], rotation: [0, 0, 0], attachDir: [0, 1, 0], ringRadius: 0.44 },
         { id: 'power', label: 'Power', position: [0, 0, -0.58], rotation: [0, 0, 0], attachDir: [1, 0, 0], ringRadius: 0.42 },
         { id: 'cargo', label: 'Cargo', position: [0, 0, 0.28], rotation: [0, 0, 0], attachDir: [0, -1, 0], ringRadius: 0.52 },
         { id: 'sensors', label: 'Sensors', position: [0, 0.36, 1.04], rotation: [0, 0, 0], attachDir: [0, 1, 0], ringRadius: 0.32 },
@@ -78,6 +81,7 @@ export function getShipHardpoints(hullId: ShipClassId): HardpointSpec[] {
     case 'colony_ark':
       return [
         { id: 'propulsion', label: 'Propulsion', position: [0, 0, -1.56], rotation: [0, 0, 0], attachDir: [0, 0, -1], ringRadius: 0.52 },
+        { id: 'ftl', label: 'FTL Drive', position: [0, 0, -1.24], rotation: [0, 0, 0], attachDir: [0, 1, 0], ringRadius: 0.56 },
         { id: 'power', label: 'Power', position: [0, 0, -0.92], rotation: [0, 0, 0], attachDir: [1, 0, 0], ringRadius: 0.46 },
         { id: 'cargo', label: 'Habitat', position: [0, 0, 0.12], rotation: [0, 0, 0], attachDir: [0, 1, 0], ringRadius: 0.64 },
         { id: 'sensors', label: 'Sensors', position: [0, 0.44, 0.96], rotation: [0, 0, 0], attachDir: [0, 1, 0], ringRadius: 0.34 },
@@ -86,6 +90,7 @@ export function getShipHardpoints(hullId: ShipClassId): HardpointSpec[] {
     case 'corvette':
       return [
         { id: 'propulsion', label: 'Propulsion', position: [0, 0, -1.06], rotation: [0, 0, 0], attachDir: [0, 0, -1], ringRadius: 0.42 },
+        { id: 'ftl', label: 'FTL Drive', position: [0, 0, -0.72], rotation: [0, 0, 0], attachDir: [0, 1, 0], ringRadius: 0.38 },
         { id: 'power', label: 'Power', position: [0, 0, -0.35], rotation: [0, 0, 0], attachDir: [1, 0, 0], ringRadius: 0.38 },
         { id: 'cargo', label: 'Cargo', position: [0, -0.28, 0.12], rotation: [0, 0, 0], attachDir: [0, -1, 0], ringRadius: 0.38 },
         { id: 'sensors', label: 'Sensors', position: [0, 0.3, 0.56], rotation: [0, 0, 0], attachDir: [0, 1, 0], ringRadius: 0.3 },
@@ -94,6 +99,7 @@ export function getShipHardpoints(hullId: ShipClassId): HardpointSpec[] {
     case 'frigate':
       return [
         { id: 'propulsion', label: 'Propulsion', position: [0, 0, -1.36], rotation: [0, 0, 0], attachDir: [0, 0, -1], ringRadius: 0.48 },
+        { id: 'ftl', label: 'FTL Drive', position: [0, 0, -0.96], rotation: [0, 0, 0], attachDir: [0, 1, 0], ringRadius: 0.48 },
         { id: 'power', label: 'Power', position: [0, 0, -0.52], rotation: [0, 0, 0], attachDir: [1, 0, 0], ringRadius: 0.44 },
         { id: 'cargo', label: 'Cargo', position: [0, -0.38, 0.18], rotation: [0, 0, 0], attachDir: [0, -1, 0], ringRadius: 0.44 },
         { id: 'sensors', label: 'Sensors', position: [0, 0.44, -0.25], rotation: [0, 0, 0], attachDir: [0, 1, 0], ringRadius: 0.34 },
@@ -102,6 +108,7 @@ export function getShipHardpoints(hullId: ShipClassId): HardpointSpec[] {
     case 'ftl_vessel':
       return [
         { id: 'propulsion', label: 'Propulsion', position: [0, 0, -1.56], rotation: [0, 0, 0], attachDir: [0, 0, -1], ringRadius: 0.48 },
+        { id: 'ftl', label: 'FTL Drive', position: [0, 0, -0.45], rotation: [0, 0, 0], attachDir: [0, 1, 0], ringRadius: 0.62 },
         { id: 'power', label: 'Power', position: [0, 0, -0.96], rotation: [0, 0, 0], attachDir: [1, 0, 0], ringRadius: 0.44 },
         { id: 'cargo', label: 'Core Bay', position: [0, 0, -0.05], rotation: [0, 0, 0], attachDir: [0, -1, 0], ringRadius: 0.48 },
         { id: 'sensors', label: 'Sensors', position: [0, 0.3, 1.15], rotation: [0, 0, 0], attachDir: [0, 1, 0], ringRadius: 0.32 },
@@ -111,6 +118,7 @@ export function getShipHardpoints(hullId: ShipClassId): HardpointSpec[] {
     default:
       return [
         { id: 'propulsion', label: 'Propulsion', position: [0, 0, -1.06], rotation: [0, 0, 0], attachDir: [0, 0, -1], ringRadius: 0.42 },
+        { id: 'ftl', label: 'FTL Drive', position: [0, 0, -0.62], rotation: [0, 0, 0], attachDir: [0, 1, 0], ringRadius: 0.40 },
         { id: 'power', label: 'Power', position: [0, 0, -0.18], rotation: [0, 0, 0], attachDir: [1, 0, 0], ringRadius: 0.38 },
         { id: 'cargo', label: 'Cargo', position: [0, -0.12, 0.12], rotation: [0, 0, 0], attachDir: [0, -1, 0], ringRadius: 0.42 },
         { id: 'sensors', label: 'Sensors', position: [0, 0.28, 0.68], rotation: [0, 0, 0], attachDir: [0, 1, 0], ringRadius: 0.3 },

@@ -758,6 +758,11 @@ export function districtToSurfacePinKind(district: DistrictType): SurfacePinKind
       return 'deep_mine';
     case 'spaceport':
       return 'spaceport';
+    case 'electrolysis_refinery':
+    case 'organics_cracker':
+      return 'polymer_plant';
+    case 'particle_accelerator':
+      return 'data_center';
   }
 }
 
