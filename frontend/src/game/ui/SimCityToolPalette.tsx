@@ -180,6 +180,11 @@ export interface SimCityToolPaletteProps {
   activeToolLabel: string;
   selectedBuildingLabel?: string | null;
   onClearSelection?: () => void;
+  domeHeightM?: number;
+  domeColorHex?: string;
+  empireColorHex?: string;
+  onSetDomeHeightM?: (h: number) => void;
+  onSetDomeColorHex?: (hex: string) => void;
   onSelectTab: (tab: SimCityPaletteTab) => void;
   onSelectTool: (tool: TerrainEditTool) => void;
   onSetBrushMult: (mult: number) => void;
@@ -235,6 +240,11 @@ export function SimCityToolPalette({
   activeToolLabel,
   selectedBuildingLabel,
   onClearSelection,
+  domeHeightM,
+  domeColorHex,
+  empireColorHex,
+  onSetDomeHeightM,
+  onSetDomeColorHex,
   onSelectTab,
   onSelectTool,
   onSetBrushMult,
@@ -383,6 +393,11 @@ export function SimCityToolPalette({
           utilityUnderground={utilityUnderground}
           openAirFarmLocked={openAirFarmLocked}
           unlockedTechs={unlockedTechs}
+          domeHeightM={domeHeightM}
+          domeColorHex={domeColorHex}
+          empireColorHex={empireColorHex}
+          onSetDomeHeightM={onSetDomeHeightM}
+          onSetDomeColorHex={onSetDomeColorHex}
           onSelectTool={onSelectTool}
           onSetBrushMult={onSetBrushMult}
           onSetSubVariant={onSetSubVariant}
@@ -637,15 +652,24 @@ export function SimCityToolPalette({
               className="inline-flex items-center gap-1.5 px-1.5 font-mono text-[9px] text-ink-2 shrink-0"
               title="Brush / radius size (Shift + Scroll)"
             >
-              <span className="text-ink-3 uppercase">Size</span>
+              <span className="text-ink-3 uppercase">
+                {isDomeTool && subVariant === 'crater_dome' ? 'Roof h' : 'Size'}
+              </span>
               <input
                 type="range"
-                min={0.35}
-                max={2.5}
-                step={0.05}
-                value={brushMult}
-                aria-label="Brush size"
-                onChange={(e) => onSetBrushMult(Number(e.target.value))}
+                min={isDomeTool && subVariant === 'crater_dome' ? 40 : 0.35}
+                max={isDomeTool && subVariant === 'crater_dome' ? 420 : 2.5}
+                step={isDomeTool && subVariant === 'crater_dome' ? 5 : 0.05}
+                value={isDomeTool && subVariant === 'crater_dome' ? Math.round(domeHeightM ?? 110) : brushMult}
+                aria-label={isDomeTool && subVariant === 'crater_dome' ? 'Crater dome roof height' : 'Brush size'}
+                onChange={(e) => {
+                  const v = Number(e.target.value);
+                  if (isDomeTool && subVariant === 'crater_dome' && onSetDomeHeightM) {
+                    onSetDomeHeightM(v);
+                  } else {
+                    onSetBrushMult(v);
+                  }
+                }}
                 className="w-20 h-1 accent-sky-400 cursor-pointer"
               />
               <span className="zk-num text-signal w-11 text-right">
@@ -654,7 +678,9 @@ export function SimCityToolPalette({
                   : isTerraformTool
                     ? `${terraformRadiusM}m`
                     : isDomeTool
-                      ? `${domeRadiusM}m`
+                      ? subVariant === 'crater_dome'
+                        ? `${Math.round(domeHeightM ?? 110)}m`
+                        : `${domeRadiusM}m`
                       : isCivicTool
                         ? `${civicRadiusM}m`
                         : `${activeAreaKm2.toFixed(1)}km²`}

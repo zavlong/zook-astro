@@ -24,6 +24,12 @@ import { compressSurfaceRadiusM } from '../../core/rendering/webgpu/planetGen/te
 import type { RealisticPlanetBody } from '../../core/data/starSystemData';
 import { canAfford } from '../sim/economyTick';
 import { computeTileOverview } from '../sim/tileOverview';
+import {
+  DEFAULT_CRATER_DOME_ROOF_M,
+  DEFAULT_DOME_HEIGHT_M,
+  detectCraterFootprintAtDir,
+  evaluateDomeHostilityAndTech,
+} from '../sim/domeMechanics';
 import { createFieldContext, normalizeDir3 } from '../sim/planetFieldSampler';
 import {
   computeBuildingTooltipStats,
@@ -99,6 +105,9 @@ export interface DirectTerrainEditViewProps {
       densityCap?: SurfacePinDensityCap;
       archTheme?: number;
       specialization?: SurfacePinSpecialization;
+      domeColorHex?: string;
+      domeHeightM?: number;
+      craterDepthM?: number;
     }
   ) => void;
   onTerraformAtDir: (
@@ -222,6 +231,9 @@ export function DirectTerrainEditView({
   const [densityCapTouched, setDensityCapTouched] = useState(false);
   const [archTheme, setArchTheme] = useState<number | null>(null);
   const [specialization, setSpecialization] = useState<SurfacePinSpecialization>('balanced');
+  const [domeHeightM, setDomeHeightM] = useState<number>(DEFAULT_DOME_HEIGHT_M);
+  const [domeColorHex, setDomeColorHex] = useState<string>('#38bdf8');
+  const [errorToast, setErrorToast] = useState<string | null>(null);
   const [customizeOpen, setCustomizeOpen] = useState(false);
   const [draftRoadPoints, setDraftRoadPoints] = useState<[number, number, number][]>([]);
   const [cursorInfo, setCursorInfo] = useState<{
@@ -570,13 +582,40 @@ export function DirectTerrainEditView({
     return normalizeDir3(cell.localDir ?? cell.dir);
   };
 
+  const flashError = useCallback((msg: string) => {
+    setErrorToast(msg);
+    window.setTimeout(() => {
+      setErrorToast((prev) => (prev === msg ? null : prev));
+    }, 2200);
+  }, []);
+
   const commitPinAtDir = (dir: [number, number, number], isDraft: boolean) => {
     if (!isOwner || isRoadTool || isUtilityTool || isBulldozeTool || isTerraformTool || isEditTool) return;
-    onPlacePin(body.id, cell.id, selectedPinKind, dir, radiusRad, liveResolvedR, isDraft, {
+    const evalRes = scorePinSuitability(dir, selectedPinKind, cell, body, fieldCtx, { subVariant });
+    if (!evalRes.suitable) {
+      flashError(evalRes.reason);
+      return;
+    }
+    if (isDomeTool) {
+      const hostEval = evaluateDomeHostilityAndTech(cell, body, state, player.unlockedTechs);
+      if (!hostEval.unlocked) {
+        flashError(hostEval.reason ?? 'Requires higher dome tech');
+        return;
+      }
+    }
+    const isCrater = isDomeTool && subVariant === 'crater_dome';
+    const crater = isCrater ? detectCraterFootprintAtDir(dir, fieldCtx, liveResolvedR) : null;
+    const finalRad = crater ? crater.radiusM / liveResolvedR : radiusRad;
+    onPlacePin(body.id, cell.id, selectedPinKind, dir, finalRad, liveResolvedR, isDraft, {
       subVariant,
       densityCap,
       archTheme: archTheme ?? undefined,
       specialization,
+      domeColorHex: isDomeTool ? domeColorHex : undefined,
+      domeHeightM: isDomeTool
+        ? Math.round(domeHeightM || (isCrater ? DEFAULT_CRATER_DOME_ROOF_M : DEFAULT_DOME_HEIGHT_M))
+        : undefined,
+      craterDepthM: crater?.depthBelowM,
     });
   };
 
@@ -705,25 +744,169 @@ export function DirectTerrainEditView({
     ) ?? null;
   }, [effectiveEditMode, cursorInfo, isTerraformTool, isBulldozeTool, isBiomePaintTool, isScalableHubTool, activeBrushRadiusM, zoomTick]);
 
+  const craterCacheKey = cursorInfo && isDomeTool && subVariant === 'crater_dome'
+    ? `${Math.round(cursorInfo.dir[0] * 250)}:${Math.round(cursorInfo.dir[1] * 250)}:${Math.round(cursorInfo.dir[2] * 250)}`
+    : null;
+
+  const detectedCraterPreview = useMemo(() => {
+    if (!craterCacheKey || !cursorInfo) return null;
+    return detectCraterFootprintAtDir(cursorInfo.dir, fieldCtx, liveResolvedR);
+  }, [craterCacheKey, fieldCtx, liveResolvedR]);
+
+  const domeHostility = useMemo(
+    () => evaluateDomeHostilityAndTech(cell, body, state, player.unlockedTechs),
+    [cell, body, state, player.unlockedTechs]
+  );
+
+  // Universal live 3D build holograms (Green = valid, Red = blocked) for ALL buildings & districts!
   const displayCitySites = useMemo(() => {
-    if (!effectiveEditMode || !isDomeTool || !cursorInfo) return roadNet.citySites;
+    if (
+      !effectiveEditMode ||
+      !cursorInfo ||
+      isRoadTool ||
+      isUtilityTool ||
+      isBulldozeTool ||
+      isTerraformTool ||
+      isEditTool ||
+      !hoveredEval
+    ) {
+      return roadNet.citySites;
+    }
+    const isOk = isDomeTool ? hoveredEval.suitable && domeHostility.unlocked : hoveredEval.suitable;
+    const buildState = isOk ? ('hologram_ok' as const) : ('hologram_bad' as const);
+    const dir = cursorInfo.dir;
+    if (isDomeTool) {
+      const isCrater = subVariant === 'crater_dome';
+      const rRad = isCrater && detectedCraterPreview
+        ? detectedCraterPreview.radiusM / liveResolvedR
+        : radiusRad;
+      return [
+        ...roadNet.citySites,
+        {
+          dir,
+          lat: 0,
+          lon: 0,
+          coreRadius: rRad,
+          suburbRadius: rRad,
+          radiusRad: rRad,
+          seed: 0.42,
+          isDomed: true,
+          isDomeShell: true,
+          domeColorHex,
+          domeHeightM,
+          domeTier01: domeHostility.tier01,
+          isFlatTopDome: isCrater,
+          buildState,
+          name: 'Provisional Dome',
+        },
+      ];
+    }
+    const lmMap: Partial<Record<SurfacePinKind, number>> = {
+      university: 1,
+      data_center: 2,
+      trade_exchange: 3,
+      alloy_foundry: 4,
+      electronics_fab: 5,
+      polymer_plant: 6,
+      deep_mine: 7,
+      seaport: 8,
+      planetary_capital: 9,
+      fission_plant: 10,
+      fusion_plant: 11,
+      floating_farm: 12,
+      floating_residence: 13,
+      floating_factory: 14,
+      oil_rig: 15,
+      tidal_platform: 16,
+    };
+    const lm = lmMap[selectedPinKind];
+    if (lm) {
+      const padR = 190 / liveResolvedR;
+      return [
+        ...roadNet.citySites,
+        {
+          dir,
+          lat: 0,
+          lon: 0,
+          coreRadius: 0,
+          suburbRadius: padR,
+          radiusRad: padR,
+          seed: 0.37,
+          isFloating: isFloatingWaterPinKind(selectedPinKind) || cell.isOcean,
+          landmarkType: lm as 1,
+          buildState,
+          name: 'Preview',
+        },
+      ];
+    }
+    if (selectedPinKind === 'spaceport') {
+      return [
+        ...roadNet.citySites,
+        {
+          dir,
+          lat: 0,
+          lon: 0,
+          coreRadius: 220 / liveResolvedR,
+          suburbRadius: 720 / liveResolvedR,
+          radiusRad: 720 / liveResolvedR,
+          seed: 0.33,
+          hasSpaceport: true,
+          spaceportPos: dir,
+          spaceportRadius: 360 / liveResolvedR,
+          buildState,
+          name: 'Spaceport Preview',
+        },
+      ];
+    }
+    const paintZone =
+      selectedPinKind === 'agriculture_brush'
+        ? ('agri' as const)
+        : selectedPinKind === 'solar_brush'
+          ? ('solar' as const)
+          : selectedPinKind === 'mining_rig'
+            ? ('mine' as const)
+            : selectedPinKind === 'residential_brush'
+              ? ('suburb' as const)
+              : selectedPinKind === 'industrial_brush'
+                ? ('industrial' as const)
+                : undefined;
     return [
       ...roadNet.citySites,
       {
-        dir: cursorInfo.dir,
+        dir,
         lat: 0,
         lon: 0,
-        coreRadius: radiusRad,
-        suburbRadius: radiusRad,
+        coreRadius: selectedPinKind === 'downtown_seed' ? radiusRad : 0,
+        suburbRadius: selectedPinKind === 'downtown_seed' ? radiusRad * 1.45 : radiusRad,
         radiusRad,
-        seed: 0.42,
-        isDomed: true,
-        isDomeShell: true,
-        buildState: 'blueprint' as const,
-        name: 'Provisional Dome',
+        seed: 0.41,
+        paintZone,
+        buildState,
+        name: 'Preview',
       },
     ];
-  }, [effectiveEditMode, isDomeTool, cursorInfo, roadNet.citySites, radiusRad]);
+  }, [
+    effectiveEditMode,
+    cursorInfo,
+    isRoadTool,
+    isUtilityTool,
+    isBulldozeTool,
+    isTerraformTool,
+    isEditTool,
+    hoveredEval,
+    isDomeTool,
+    domeHostility.unlocked,
+    domeHostility.tier01,
+    subVariant,
+    detectedCraterPreview,
+    liveResolvedR,
+    radiusRad,
+    domeColorHex,
+    domeHeightM,
+    roadNet.citySites,
+    selectedPinKind,
+    cell.isOcean,
+  ]);
 
   const activeBridgeLabel =
     SIMCITY_BRIDGE_STYLES.find((b) => b.id === bridgeStyle)?.short ?? 'Cable';
@@ -1229,11 +1412,57 @@ export function DirectTerrainEditView({
             />
           </div>
 
+          {activeTooltipStats.domeMetrics && (
+            <div className="rounded-xs border border-signal/40 bg-signal/10 px-1.5 py-1.5 flex flex-col gap-1">
+              <div className="flex items-center justify-between text-[7.5px] uppercase text-signal font-semibold">
+                <span>
+                  {activeTooltipStats.domeMetrics.isCraterDome ? 'Crater Dome (Flat-Top)' : 'Pressurized Dome'} · T{activeTooltipStats.domeMetrics.tier}
+                </span>
+                <span className="zk-num">{activeTooltipStats.domeMetrics.volumeKm3.toFixed(3)} km³</span>
+              </div>
+              <div className="grid grid-cols-2 gap-1 text-[8.5px]">
+                <div className="rounded-xs border border-line bg-fill-1 px-1 py-0.5">
+                  <div className="text-[7px] uppercase text-ink-3">Internal Pressure</div>
+                  <div className="text-ink font-semibold zk-num">
+                    {activeTooltipStats.domeMetrics.atmosphere.domePressureAtm.toFixed(2)} atm
+                  </div>
+                </div>
+                <div className="rounded-xs border border-line bg-fill-1 px-1 py-0.5">
+                  <div className="text-[7px] uppercase text-ink-3">Gas Mix (O₂ / N₂)</div>
+                  <div className="text-ok font-semibold zk-num">
+                    {activeTooltipStats.domeMetrics.atmosphere.domePpO2Atm.toFixed(2)} / {activeTooltipStats.domeMetrics.atmosphere.domePpN2Atm.toFixed(2)}
+                  </div>
+                </div>
+              </div>
+              <div className="flex items-center justify-between text-[8px] text-ink-2">
+                <span>⚡ -{activeTooltipStats.domeMetrics.energyUpkeepPerMo.toFixed(2)}/mo (Hab)</span>
+                <span>O₂ -{activeTooltipStats.domeMetrics.oxygenUpkeepPerMo.toFixed(2)}/mo (ΔppO₂)</span>
+              </div>
+              {activeTooltipStats.domeContents && activeTooltipStats.domeContents.length > 0 && (
+                <div className="border-t border-line/60 pt-0.5 flex flex-wrap gap-1">
+                  <span className="text-[7px] uppercase text-ink-3">Inside ({activeTooltipStats.domeContents.length}):</span>
+                  {activeTooltipStats.domeContents.map((ct) => (
+                    <span key={ct.id} className="px-1 rounded-xs bg-fill-1 border border-line text-[7.5px] text-ink-2">
+                      {ct.label}
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {activeTooltipStats.insideActiveDome && (
+            <div className="rounded-xs border border-ok/40 bg-ok/10 px-1.5 py-0.5 text-[8px] text-ok uppercase">
+              Inside Pressurized Dome · 50% Hab Floor
+            </div>
+          )}
+
           {inspectedBuilding && effectiveEditMode && (
             <SimCityBuildingEditPanel
               pin={inspectedBuilding}
               resolvedRadiusM={liveResolvedR}
               openAirFarmLocked={requiresOxygenGrid || Boolean(cell.isIce)}
+              empireColorHex={player.colorHex}
               onUpdate={(patch) => onUpdatePin(body.id, cell.id, inspectedBuilding.id, patch)}
             />
           )}
@@ -1252,6 +1481,16 @@ export function DirectTerrainEditView({
                 : 'Bulldoze (100% Refund)'}
             </button>
           )}
+        </div>
+      )}
+
+      {errorToast && (
+        <div
+          data-terrain-hud
+          role="alert"
+          className="fixed top-16 left-1/2 -translate-x-1/2 z-[70] px-3 py-1.5 rounded-md border border-danger/60 bg-[rgb(36_8_12/0.94)] font-mono text-[10px] font-semibold text-danger shadow-zk-2 pointer-events-none"
+        >
+          {errorToast}
         </div>
       )}
 
@@ -1349,6 +1588,11 @@ export function DirectTerrainEditView({
               : null
           }
           onClearSelection={() => setInspectedPinId(null)}
+          domeHeightM={domeHeightM}
+          domeColorHex={domeColorHex}
+          empireColorHex={player.colorHex}
+          onSetDomeHeightM={setDomeHeightM}
+          onSetDomeColorHex={setDomeColorHex}
           onSelectTab={setPaletteTab}
           onSelectTool={(tool) => {
             if (tool !== activeTool) {

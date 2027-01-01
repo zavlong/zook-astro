@@ -161,6 +161,30 @@ export function DrydockAnalysisPanel({
             </div>
           </div>
 
+          {(shipDesign.passengerCapacity ?? 0) > 0 && (
+            <div className="rounded-sm border border-ok/35 bg-ok/10 px-2 py-1.5 flex flex-col gap-1 font-mono text-[9.5px]">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-ok uppercase tracking-[0.04em]">Colonist Capacity</span>
+                <span className="text-ink font-semibold zk-num">
+                  {shipDesign.passengerCapacity!.toLocaleString()}
+                </span>
+              </div>
+              {shipDesign.prefabModules && shipDesign.prefabModules.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1">
+                  <span className="text-[8px] uppercase text-ink-3">Prefabs:</span>
+                  {shipDesign.prefabModules.map((pm) => (
+                    <span
+                      key={pm}
+                      className="px-1 rounded-xs border border-line bg-fill-1 text-[8px] text-ink-2 capitalize"
+                    >
+                      {pm.replace('_brush', '').replace('_', ' ')}
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
           {/* Installed Hardpoints */}
           <div className="space-y-1">
             <div className="zk-label">Installed Modules</div>

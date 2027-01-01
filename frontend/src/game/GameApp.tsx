@@ -59,6 +59,7 @@ import {
   placeSimCityPinWithEscrow,
   placeSimCityRoadWithEscrow,
   placeSimCityUtilityWithEscrow,
+  placeSingleDomeFromMacro,
   updateSimCityPinCustomization,
   type SurfacePinCustomizationPatch,
 } from './sim/simCityEngine';
@@ -553,6 +554,9 @@ export function GameApp() {
         densityCap?: SurfacePinDensityCap;
         archTheme?: number;
         specialization?: SurfacePinSpecialization;
+        domeColorHex?: string;
+        domeHeightM?: number;
+        craterDepthM?: number;
       }
     ) => {
       setState((prev) => {
@@ -715,6 +719,19 @@ export function GameApp() {
       });
     },
     [syncNextState, pushSimCityUndo]
+  );
+
+  const handleBuildDomeFromMacro = useCallback(
+    (bodyId: string, cellId: string) => {
+      setState((prev) => {
+        const player = prev.factions.find((f) => f.isPlayer);
+        if (!player) return prev;
+        const res = placeSingleDomeFromMacro(prev, player.id, bodyId, cellId);
+        if (!res.ok) return prev;
+        return syncNextState(res.state, prev);
+      });
+    },
+    [syncNextState]
   );
 
   const handleSimCityBulldozePin = useCallback(
@@ -1142,6 +1159,7 @@ export function GameApp() {
             onDestroyDistrict={handleDestroyDistrict}
             onReplaceDistrict={handleReplaceDistrict}
             onRenameTile={handleRenameTile}
+            onBuildDome={handleBuildDomeFromMacro}
             onColonizeTile={(bId, cId) => handleColonizeTile(bId, cId)}
             onCancelPendingClaim={handleCancelPendingClaim}
             onRerouteHoldingShip={handleRerouteHoldingShip}

@@ -10,6 +10,13 @@ import { useEffect, useState } from 'react';
 import { SlidersHorizontal } from 'lucide-react';
 import { cx } from '../../core/utils/cx';
 import {
+  DEFAULT_CRATER_DOME_ROOF_M,
+  DEFAULT_DOME_HEIGHT_M,
+  DOME_COLOR_PRESETS,
+  MAX_DOME_HEIGHT_M,
+  MIN_DOME_HEIGHT_M,
+} from '../sim/domeMechanics';
+import {
   computePinAreaKm2,
   isAreaMeasuredPinKind,
   type SurfacePinCustomizationPatch,
@@ -22,6 +29,7 @@ export interface SimCityBuildingEditPanelProps {
   pin: SurfacePin;
   resolvedRadiusM: number;
   openAirFarmLocked: boolean;
+  empireColorHex?: string;
   onUpdate: (patch: SurfacePinCustomizationPatch) => void;
 }
 
@@ -64,6 +72,7 @@ export function SimCityBuildingEditPanel({
   pin,
   resolvedRadiusM,
   openAirFarmLocked,
+  empireColorHex,
   onUpdate,
 }: SimCityBuildingEditPanelProps) {
   const defaultLabel = pin.label ?? SURFACE_PIN_CATALOG[pin.kind].label;
@@ -156,8 +165,8 @@ export function SimCityBuildingEditPanel({
         />
       </label>
 
-      {/* Size / Radius Slider */}
-      {supportsSize && (
+      {/* Size / Radius Slider (for Crater Domes, horizontal rim radius is auto-locked & slider controls Roof Height `h`) */}
+      {supportsSize && !(isDome && pin.subVariant === 'crater_dome') && (
         <label className="flex flex-col gap-0.5">
           <div className="flex items-center justify-between">
             <span className={labelCls}>{isDome ? 'Dome Radius' : isCivic ? 'Core Radius' : 'Zone Radius'}</span>
@@ -184,25 +193,87 @@ export function SimCityBuildingEditPanel({
         </label>
       )}
 
-      {/* Sub-Variant */}
+      {/* Sub-Variant & Dome Geometry / Color Customization */}
       {isDome && (
-        <div className="flex flex-col gap-0.5">
-          <span className={labelCls}>Dome Variant</span>
-          <div className="flex flex-wrap gap-1">
-            <button
-              type="button"
-              onClick={() => onUpdate({ subVariant: 'surface_dome' })}
-              className={chip(pin.subVariant !== 'crater_dome')}
-            >
-              Surface Dome
-            </button>
-            <button
-              type="button"
-              onClick={() => onUpdate({ subVariant: 'crater_dome' })}
-              className={chip(pin.subVariant === 'crater_dome')}
-            >
-              Crater Dome
-            </button>
+        <div className="flex flex-col gap-1.5">
+          <div className="flex flex-col gap-0.5">
+            <span className={labelCls}>Dome Variant</span>
+            <div className="flex flex-wrap gap-1">
+              <button
+                type="button"
+                onClick={() => onUpdate({ subVariant: 'surface_dome' })}
+                className={chip(pin.subVariant !== 'crater_dome')}
+              >
+                Surface Dome
+              </button>
+              <button
+                type="button"
+                onClick={() => onUpdate({ subVariant: 'crater_dome' })}
+                className={chip(pin.subVariant === 'crater_dome')}
+              >
+                Crater Dome
+              </button>
+            </div>
+          </div>
+          <label className="flex flex-col gap-0.5">
+            <div className="flex items-center justify-between">
+              <span className={labelCls}>
+                {pin.subVariant === 'crater_dome' ? 'Roof Height (h)' : 'Dome Height (h)'}
+              </span>
+              <span className="font-mono text-[8.5px] text-signal zk-num">
+                {Math.round(
+                  pin.domeHeightM ??
+                    (pin.subVariant === 'crater_dome'
+                      ? DEFAULT_CRATER_DOME_ROOF_M
+                      : Math.max(DEFAULT_DOME_HEIGHT_M * 0.7, currentRadiusM * 0.38))
+                )}m
+                {pin.subVariant === 'crater_dome' && ` · Rim ${currentRadiusM}m`}
+              </span>
+            </div>
+            <input
+              type="range"
+              min={MIN_DOME_HEIGHT_M}
+              max={MAX_DOME_HEIGHT_M}
+              step={5}
+              value={Math.round(
+                pin.domeHeightM ??
+                  (pin.subVariant === 'crater_dome'
+                    ? DEFAULT_CRATER_DOME_ROOF_M
+                    : Math.max(DEFAULT_DOME_HEIGHT_M * 0.7, currentRadiusM * 0.38))
+              )}
+              aria-label="Dome height"
+              onChange={(e) => onUpdate({ domeHeightM: Number(e.target.value) })}
+              className="w-full h-1 accent-sky-400 cursor-pointer"
+            />
+          </label>
+          <div className="flex flex-col gap-0.5">
+            <span className={labelCls}>Glass / Strut Color</span>
+            <div className="flex items-center gap-1 flex-wrap">
+              {DOME_COLOR_PRESETS.map((p) => (
+                <button
+                  key={p.hex}
+                  type="button"
+                  title={p.label}
+                  onClick={() => onUpdate({ domeColorHex: p.hex })}
+                  style={{ backgroundColor: p.hex }}
+                  className={cx(
+                    'size-4.5 rounded-full border cursor-pointer transition-transform',
+                    (pin.domeColorHex ?? '#38bdf8').toLowerCase() === p.hex.toLowerCase()
+                      ? 'border-white scale-110 ring-1 ring-white/80'
+                      : 'border-white/25 hover:scale-110'
+                  )}
+                />
+              ))}
+              {empireColorHex && (
+                <button
+                  type="button"
+                  onClick={() => onUpdate({ domeColorHex: empireColorHex })}
+                  className={chip((pin.domeColorHex ?? '').toLowerCase() === empireColorHex.toLowerCase())}
+                >
+                  Empire
+                </button>
+              )}
+            </div>
           </div>
         </div>
       )}

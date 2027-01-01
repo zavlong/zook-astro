@@ -1,0 +1,260 @@
+import { describe, expect, it } from 'vitest';
+import {
+  CITY_FLAG_DOME_SHELL,
+  CITY_FLAG_HOLOGRAM_BAD,
+  CITY_FLAG_HOLOGRAM_OK,
+  CITY_POINT_FLOATS,
+  MAX_COLONY_CITIES,
+  packCityPointsStorage,
+} from '../../core/rendering/webgpu/planetGen/planetCityField';
+import { createInitialGameState } from './initialState';
+import {
+  computeDomeAtmosphere,
+  computeDomeMetrics,
+  computeDomeVolumeM3,
+  computeEffectiveHabitabilityForPin,
+  computeSphericalCapVolumeM3,
+  DOME_HABITABILITY_FLOOR,
+  evaluateDomeHostilityAndTech,
+  findAvailableDomeForAutoQueue,
+  isTileUninhabitableForOpenAir,
+  requiresPressurizedDomeOnHostileTile,
+} from './domeMechanics';
+import { computeShipDesignStats, computeShipPassengerCapacity } from './designerCatalog';
+import { advanceDailyColonization, dispatchColonizeTile } from './colonization';
+import { getOrBuildTileSurfaceGraph } from './simCitySpatial';
+import { computeBuildingTooltipStats, placeSimCityPinWithEscrow } from './simCityEngine';
+import { scorePinSuitability, surfacePinsToCityPoints } from './surfacePins';
+import type { GameState } from './types';
+
+function makeWealthyState(): GameState {
+  const base = createInitialGameState({ seed: 2028, tickMode: 'wego' });
+  return {
+    ...base,
+    factions: base.factions.map((f) =>
+      f.isPlayer
+        ? {
+            ...f,
+            resources: {
+              ...f.resources,
+              money: 2000,
+              alloys: 2000,
+              polymers: 2000,
+              electronics: 2000,
+              energy: 2000,
+              silicates: 2000,
+              metals: 2000,
+              oxygen: 2000,
+            },
+          }
+        : f
+    ),
+  };
+}
+
+describe('Pressurized Dome Mechanics, SurfaceGraph & Colony Seeding / Forced Migration', () => {
+  it('computes spherical cap & flat-top crater dome volumes accurately', () => {
+    const r = 500;
+    const hAbove = 150;
+    const hBelow = 80;
+    const expectedAbove = ((Math.PI * hAbove) / 6) * (3 * r * r + hAbove * hAbove);
+    const expectedBelow = ((Math.PI * hBelow) / 6) * (3 * r * r + hBelow * hBelow);
+
+    expect(computeSphericalCapVolumeM3(r, hAbove)).toBeCloseTo(expectedAbove, 1);
+    expect(computeDomeVolumeM3(r, hAbove, false, hBelow)).toBeCloseTo(expectedAbove, 1);
+    expect(computeDomeVolumeM3(r, hAbove, true, hBelow)).toBeCloseTo(expectedAbove + expectedBelow, 1);
+  });
+
+  it('derives static internal dome pressure, ppO2, ppN2 and continuous upkeep from homeworld baseline', () => {
+    const state = makeWealthyState();
+    const mars = state.bodies.find((b) => b.name === 'Mars')!;
+    const cell = mars.voronoiCells.find((c) => !c.isOcean)!;
+
+    const atmo = computeDomeAtmosphere(cell, mars, state);
+    expect(atmo.domePressureAtm).toBeGreaterThanOrEqual(atmo.homeworldPpO2Atm * 0.99);
+    expect(atmo.domePressureAtm).toBeLessThanOrEqual(5 * atmo.homeworldPressureAtm);
+    expect(atmo.domePpO2Atm).toBeGreaterThan(0.14);
+    expect(atmo.domePpN2Atm).toBeCloseTo(Math.max(0, atmo.domePressureAtm - atmo.domePpO2Atm), 3);
+
+    const R = 338_950;
+    const small = computeDomeMetrics({ radiusRad: 260 / R, subVariant: 'surface_dome', domeHeightM: 90 }, cell, mars, state, R);
+    const large = computeDomeMetrics({ radiusRad: 780 / R, subVariant: 'surface_dome', domeHeightM: 220 }, cell, mars, state, R);
+    expect(large.volumeM3).toBeGreaterThan(small.volumeM3 * 5);
+    expect(large.energyUpkeepPerMo).toBeGreaterThan(small.energyUpkeepPerMo * 5);
+    expect(large.oxygenUpkeepPerMo).toBeGreaterThan(small.oxygenUpkeepPerMo * 5);
+
+    // Flat-top crater dome includes bowl depth & applies insulation efficiency
+    const crater = computeDomeMetrics(
+      { radiusRad: 480 / R, subVariant: 'crater_dome', domeHeightM: 120, craterDepthM: 90 },
+      cell,
+      mars,
+      state,
+      R
+    );
+    expect(crater.isCraterDome).toBe(true);
+    expect(crater.volumeM3).toBeGreaterThan(
+      computeDomeMetrics({ radiusRad: 480 / R, subVariant: 'surface_dome', domeHeightM: 120 }, cell, mars, state, R).volumeM3
+    );
+
+    // Smooth tech curve allows starting tech on Mars/mild regimes
+    const marsHost = evaluateDomeHostilityAndTech(cell, mars, state, []);
+    expect(marsHost.unlocked).toBe(true);
+  });
+
+  it('enforces Requires Pressurized Dome outside domes and 50% habitability floor inside active domes', () => {
+    const state = makeWealthyState();
+    const player = state.factions.find((f) => f.isPlayer)!;
+    const mars = state.bodies.find((b) => b.name === 'Mars')!;
+    const cell = { ...mars.voronoiCells.find((c) => !c.isOcean)!, ownerFactionId: player.id, habitability: 0.15, surfacePins: [] };
+    mars.voronoiCells = mars.voronoiCells.map((c) => (c.id === cell.id ? cell : c));
+    const dir = cell.localDir ?? cell.dir;
+    const R = 338_950;
+
+    expect(isTileUninhabitableForOpenAir(cell, mars)).toBe(true);
+    expect(requiresPressurizedDomeOnHostileTile('downtown_seed')).toBe(true);
+    expect(requiresPressurizedDomeOnHostileTile('university')).toBe(true);
+    expect(requiresPressurizedDomeOnHostileTile('mining_rig')).toBe(false);
+    expect(requiresPressurizedDomeOnHostileTile('solar_brush')).toBe(false);
+
+    // Outside dome: non-industrial rejected with exact message
+    const blocked = scorePinSuitability(dir, 'university', cell, mars);
+    expect(blocked.suitable).toBe(false);
+    expect(blocked.reason).toBe('Requires Pressurized Dome');
+
+    // Industrial allowed outside dome
+    const mineOk = scorePinSuitability(dir, 'mining_rig', cell, mars);
+    expect(mineOk.suitable).toBe(true);
+
+    // Place an active Pressurized Dome
+    const placedDome = placeSimCityPinWithEscrow(state, player.id, mars.id, cell.id, 'dome_core', dir, 520 / R, R, {
+      subVariant: 'surface_dome',
+      domeColorHex: '#34d399',
+      domeHeightM: 180,
+    });
+    expect(placedDome.ok, placedDome.reason).toBe(true);
+    const dBody = placedDome.state.bodies.find((b) => b.id === mars.id)!;
+    const dCell = dBody.voronoiCells.find((c) => c.id === cell.id)!;
+    expect(findAvailableDomeForAutoQueue(dCell, R)).not.toBeNull();
+
+    // Inside dome: non-industrial allowed & gets 50% habitability floor
+    const insideEval = scorePinSuitability(dir, 'university', dCell, dBody);
+    expect(insideEval.suitable).toBe(true);
+    expect(insideEval.reason).toContain('50%');
+
+    const uniPlaced = placeSimCityPinWithEscrow(placedDome.state, player.id, mars.id, cell.id, 'university', dir, 300 / R, R);
+    expect(uniPlaced.ok, uniPlaced.reason).toBe(true);
+    const uBody = uniPlaced.state.bodies.find((b) => b.id === mars.id)!;
+    const uCell = uBody.voronoiCells.find((c) => c.id === cell.id)!;
+    const uniPin = uCell.surfacePins!.find((p) => p.kind === 'university')!;
+    const domePin = uCell.surfacePins!.find((p) => p.kind === 'dome_core')!;
+    expect(computeEffectiveHabitabilityForPin(uniPin, uCell, uBody)).toBeCloseTo(DOME_HABITABILITY_FLOOR, 2);
+
+    // Combined dome tooltip exposes pressure, gas mix, continuous upkeep & enclosed contents
+    const domeStats = computeBuildingTooltipStats(domePin, uCell, uBody, player, uniPlaced.state);
+    expect(domeStats.domeMetrics).toBeDefined();
+    expect(domeStats.domeContents?.some((c) => c.id === uniPin.id)).toBe(true);
+
+    // Dome tint, height, flat-top & hologram flags pack cleanly into 64B GPU CityPoint storage
+    const pts = surfacePinsToCityPoints(uBody, [uCell], { resolvedRadiusM: R });
+    const domePt = pts.find((p) => p.isDomeShell)!;
+    expect(domePt.domeColorHex).toBe('#34d399');
+    expect(domePt.domeHeightM).toBe(180);
+    const buf = new Float32Array(MAX_COLONY_CITIES * CITY_POINT_FLOATS);
+    packCityPointsStorage(
+      [
+        domePt,
+        { ...domePt, buildState: 'hologram_ok' },
+        { ...domePt, buildState: 'hologram_bad' },
+      ],
+      buf
+    );
+    expect((Math.round(buf[6]) & CITY_FLAG_DOME_SHELL) !== 0).toBe(true);
+    expect((Math.round(buf[CITY_POINT_FLOATS + 6]) & CITY_FLAG_HOLOGRAM_OK) !== 0).toBe(true);
+    expect((Math.round(buf[CITY_POINT_FLOATS * 2 + 6]) & CITY_FLAG_HOLOGRAM_BAD) !== 0).toBe(true);
+  });
+
+  it('caches event-driven Union-Find SurfaceGraph until dirty version increments', () => {
+    const state = makeWealthyState();
+    const earth = state.bodies.find((b) => b.name === 'Earth')!;
+    const cell = earth.voronoiCells.find((c) => !c.isOcean)!;
+    const g1 = getOrBuildTileSurfaceGraph(cell, earth, [], 637_100);
+    const g2 = getOrBuildTileSurfaceGraph(cell, earth, [], 637_100);
+    expect(g2).toBe(g1);
+
+    const dirtyCell = { ...cell, surfaceGraphVersion: (cell.surfaceGraphVersion ?? 0) + 1 };
+    const g3 = getOrBuildTileSurfaceGraph(dirtyCell, earth, [], 637_100);
+    expect(g3).not.toBe(g1);
+  });
+
+  it('seeds colony population/prefabs and expends ship on founding, then reuses ship on forced migration', () => {
+    const state = makeWealthyState();
+    const player = state.factions.find((f) => f.isPlayer)!;
+    const mars = state.bodies.find((b) => b.name === 'Mars')!;
+    const target = mars.voronoiCells.find((c) => !c.isOcean && !c.ownerFactionId)!;
+
+    // 1. Ship Designer capacity scales with habitation modules
+    const light = computeShipDesignStats(
+      'lander',
+      { propulsion: 'chem_bell', power: 'pv_wing', cargo: 'payload_pod', sensors: 'optical_mast', weapons: 'whipple_plate' },
+      'Light Lander',
+      'design-light'
+    );
+    const heavy = computeShipDesignStats(
+      'colony_ark',
+      { propulsion: 'ntr_core', power: 'fission_bus', cargo: 'arcology_cryo_pod', sensors: 'deep_relay', weapons: 'whipple_plate' },
+      'Heavy Ark',
+      'design-heavy'
+    );
+    expect(heavy.passengerCapacity!).toBeGreaterThan(light.passengerCapacity! * 5);
+    expect(heavy.prefabModules).toContain('agriculture_brush');
+    expect(computeShipPassengerCapacity('probe').passengerCapacity).toBe(0);
+
+    // 2. Colony Ship founding expends ship, sets population = passengerCapacity, bootstrap flag & deploys prefabs
+    const shipFound = {
+      id: 'fl-col-1',
+      name: 'Arcology Ark I',
+      factionId: player.id,
+      shipClass: 'colony_ark' as const,
+      bodyId: mars.id,
+      spacePos: null,
+      targetBodyId: null,
+      targetSpacePos: null,
+      waypoints: [],
+      speedAUPerMonth: 0.4,
+      hull: 100,
+      maxHull: 100,
+      attack: 0,
+      defense: 10,
+      canEnterAtmosphere: true,
+      isFtl: false,
+      passengerCapacity: 112_000,
+      prefabModules: ['solar_brush' as const, 'agriculture_brush' as const],
+    };
+    const withShip: GameState = { ...state, fleets: [...state.fleets, shipFound] };
+    const dispatched = dispatchColonizeTile(withShip, player.id, mars.id, target.id, {
+      preferredFleetId: shipFound.id,
+      simTimeMonths: 0,
+    });
+    expect(dispatched.mode).toBe('deorbit');
+    const landed = advanceDailyColonization(dispatched.state, 1, 5);
+    const lCell = landed.state.bodies.find((b) => b.id === mars.id)!.voronoiCells.find((c) => c.id === target.id)!;
+    expect(lCell.ownerFactionId).toBe(player.id);
+    expect(lCell.population).toBe(112_000);
+    expect(lCell.bootstrapMonthsRemaining).toBe(6);
+    expect(landed.state.fleets.some((f) => f.id === shipFound.id)).toBe(false); // Ship expended!
+    expect(lCell.surfacePins?.some((p) => p.kind === 'solar_brush' && p.isManual === false)).toBe(true);
+
+    // 3. Forced migration to already-owned tile transfers colonists & REUSES ship!
+    const shipMig = { ...shipFound, id: 'fl-mig-1', passengerCapacity: 40_000 };
+    const withMigShip: GameState = { ...landed.state, fleets: [...landed.state.fleets, shipMig] };
+    const migDisp = dispatchColonizeTile(withMigShip, player.id, mars.id, target.id, {
+      preferredFleetId: shipMig.id,
+      simTimeMonths: 1,
+    });
+    expect(migDisp.mode).toBe('deorbit');
+    const migDone = advanceDailyColonization(migDisp.state, 2, 5);
+    const mCell = migDone.state.bodies.find((b) => b.id === mars.id)!.voronoiCells.find((c) => c.id === target.id)!;
+    expect(mCell.population).toBe(152_000);
+    expect(migDone.state.fleets.some((f) => f.id === shipMig.id)).toBe(true); // Ship SURVIVES!
+  });
+});

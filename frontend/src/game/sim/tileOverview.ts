@@ -7,6 +7,7 @@
  */
 
 import { DISTRICTS } from './catalog';
+import { computeDomeMetrics, computeEffectiveTileHabitability } from './domeMechanics';
 import type { TileDomain, TilePotentials } from './planetFieldSampler';
 import {
   computePinEconomicImpact,
@@ -365,7 +366,8 @@ export function computeTileOverview(
   const domain: TileDomain = cell.domain ?? (isIce ? 'ice' : isWater ? 'water' : 'land');
   const pressureAtm = cell.pressureAtm ?? Math.round(Math.max(0, body.pressureBar / 1.01325) * 1000) / 1000;
   const isFloatingOcean = isWater && Boolean(owner || cell.district || cell.construction || (cell.surfacePins?.length ?? 0) > 0);
-  const habitability01 = isWater ? (isFloatingOcean ? 0.72 : 0) : (cell.habitability ?? computeTileHabitability(cell, body));
+  const rawHabitability01 = isWater ? (isFloatingOcean ? 0.72 : 0) : (cell.habitability ?? computeTileHabitability(cell, body));
+  const habitability01 = isWater ? rawHabitability01 : computeEffectiveTileHabitability(cell, body);
   const habitabilityPct = Math.round(habitability01 * 100);
   const habitabilityLabel = isWater ? (isFloatingOcean ? `${habitabilityPct}%` : 'Ocean') : `${habitabilityPct}%`;
   const buildableLand01 = isWater ? (isFloatingOcean ? 0.75 : 0) : (cell.buildableLand ?? (isIce ? 0.45 : 0.62));
@@ -461,6 +463,9 @@ export function computeTileOverview(
     else if (activeDistrict === 'electronics' || activeDistrict === 'alloys' || activeDistrict === 'spaceport') uPct += 4;
     else if (activeDistrict === 'agriculture' || activeDistrict === 'extraction' || activeDistrict === 'deep_mining') uPct -= 4;
     urbanPct = Math.round(Math.max(5, Math.min(98, uPct)));
+  } else if (cell.population !== undefined && cell.population > 0) {
+    population = cell.population;
+    urbanPct = cell.district ? 78 : 65;
   } else if (cell.district) {
     population = OFFWORLD_DISTRICT_POP[cell.district] * Math.pow(1.018, yearsElapsed);
     urbanPct =
@@ -652,6 +657,8 @@ export function computeTileOverview(
     if (cell.district) gdpBillions += DISTRICT_GDP_B[cell.district] * 0.45;
   } else if (cell.district) {
     gdpBillions = DISTRICT_GDP_B[cell.district] * (0.85 + cell.bonusMultiplier * 0.25);
+  } else if (cell.population !== undefined && cell.population > 0) {
+    gdpBillions = Math.max(0.5, (cell.population * 18_000) / 1e9);
   } else if (cell.construction) {
     gdpBillions = 4.2;
   }
@@ -666,12 +673,27 @@ export function computeTileOverview(
   const popGrowthRatePct = Math.round((0.2 + habitability01 * 2.4) * 100) / 100;
 
   // Upkeep scales with structure presence & `1 - habitability` (life support)
+  const estRDome = Math.max(120_000, (body.radiusEarth || 1) * 637_100);
+  let domeEnergyUpkeep = 0;
+  let domeOxygenUpkeep = 0;
+  for (const dp of cell.surfacePins ?? []) {
+    if (dp.kind !== 'dome_core' || dp.isDraft) continue;
+    const dm = computeDomeMetrics(dp, cell, body, state, estRDome);
+    domeEnergyUpkeep += dm.energyUpkeepPerMo;
+    domeOxygenUpkeep += dm.oxygenUpkeepPerMo;
+  }
+  if (domeEnergyUpkeep > 0) {
+    effectiveInputs.energy = Math.round(((effectiveInputs.energy ?? 0) + domeEnergyUpkeep) * 100) / 100;
+  }
+  if (domeOxygenUpkeep > 0) {
+    effectiveInputs.oxygen = Math.round(((effectiveInputs.oxygen ?? 0) + domeOxygenUpkeep) * 100) / 100;
+  }
   const lifeSupportFactor = Math.max(0, 1 - habitability01);
   const basePower = cell.district ? (DISTRICTS[cell.district].inputs.energy ?? 0) : 0;
   const upkeep: TileUpkeep = {
-    power: Math.round((basePower + (cell.ownerFactionId ? 0.4 + lifeSupportFactor * 0.9 : 0)) * 10) / 10,
+    power: Math.round((basePower + domeEnergyUpkeep + (cell.ownerFactionId ? 0.4 + lifeSupportFactor * 0.9 : 0)) * 10) / 10,
     credits: Math.round(((cell.district ? 1.2 : cell.ownerFactionId ? 0.35 : 0) + lifeSupportFactor * (cell.ownerFactionId ? 1.1 : 0.4)) * 10) / 10,
-    lifeSupport: Math.round((lifeSupportFactor * (cell.district ? 3.2 : 1.4)) * 10) / 10,
+    lifeSupport: Math.round((domeOxygenUpkeep + lifeSupportFactor * (cell.district ? 3.2 : 1.4)) * 10) / 10,
   };
 
   return {

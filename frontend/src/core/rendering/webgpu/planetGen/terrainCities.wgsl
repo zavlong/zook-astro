@@ -50,8 +50,10 @@ struct CityInstance {
 struct DomeInstance {
   // .x = dxEastM, .y = baseHeightM, .z = dzNorthM, .w = domeHeightM
   posAndHeight: vec4<f32>,
-  // .x = domeRadiusM, .y = isMainCore (1 or 0), .z = seedJitter, .w = alive (1 or 0)
+  // .x = domeRadiusM, .y = dState (1=built, 2=constr, 3=blueprint, 4=holoOk, 5=holoBad), .z = seedJitter, .w = alive
   radMeta: vec4<f32>,
+  // .rgb = custom tint (0,0,0 = default), .w = tier01*0.95 + (isFlatTop ? 2.0 : 0.0)
+  tintAndStyle: vec4<f32>,
 };
 
 struct ClipmapRingMeta {
@@ -242,6 +244,8 @@ fn cs_place_cities(@builtin(global_invocation_id) gid: vec3<u32>) {
       let sFloat = (sFlags & CITY_FLAG_FLOATING) != 0u;
       let sConstr = (sFlags & CITY_FLAG_UNDER_CONSTRUCTION) != 0u;
       let sBlue = (sFlags & CITY_FLAG_BLUEPRINT) != 0u;
+      let sHoloOk = (sFlags & CITY_FLAG_HOLOGRAM_OK) != 0u;
+      let sHoloBad = (sFlags & CITY_FLAG_HOLOGRAM_BAD) != 0u;
       let sSample = bakedSamples[srb + siz * 67u + six];
       let sSlope = bakedNormals[srb + siz * 67u + six].w;
       // Sample 4 cardinal perimeter corners (±90m) so the Spaceport retaining skirt seats solidly into slopes
@@ -272,7 +276,8 @@ fn cs_place_cities(@builtin(global_invocation_id) gid: vec3<u32>) {
       let sSinkM = select(max(3.0, sSlope * 28.0), 0.0, sFloat || floatingMode >= 1.5);
       let sBaseSeed = fract(abs(scp.radiiAndMeta.y));
       let sYaw = sBaseSeed * 6.2831853;
-      let sSeedMod = sBaseSeed + select(select(0.0, 2.0, sConstr), 4.0, sBlue);
+      let sStateOff = select(select(select(select(0.0, 2.0, sConstr), 4.0, sBlue), 6.0, sHoloOk), 8.0, sHoloBad);
+      let sSeedMod = sBaseSeed + sStateOff;
       let sHScale = select(select(1.0, 0.48, sConstr), 0.25, sBlue);
       emitCityInst(19u, sPosE, sBaseY - sSinkM, sPosN, sHeightM * sHScale, sFootM, sYaw, sSeedMod);
     }
@@ -296,6 +301,8 @@ fn cs_place_cities(@builtin(global_invocation_id) gid: vec3<u32>) {
       let lFloat = (lFlags & CITY_FLAG_FLOATING) != 0u;
       let lConstr = (lFlags & CITY_FLAG_UNDER_CONSTRUCTION) != 0u;
       let lBlue = (lFlags & CITY_FLAG_BLUEPRINT) != 0u;
+      let lHoloOk = (lFlags & CITY_FLAG_HOLOGRAM_OK) != 0u;
+      let lHoloBad = (lFlags & CITY_FLAG_HOLOGRAM_BAD) != 0u;
       let lSample = bakedSamples[lrb + liz * 67u + lix];
       let lSlope = bakedNormals[lrb + liz * 67u + lix].w;
       var lMinH = lSample.w;
@@ -324,7 +331,8 @@ fn cs_place_cities(@builtin(global_invocation_id) gid: vec3<u32>) {
       let lSinkM = select(max(3.0, lSlope * 24.0), 0.0, lFloat || floatingMode >= 1.5);
       let lBaseSeed = fract(abs(lcp.radiiAndMeta.y));
       let lYaw = lBaseSeed * 6.2831853;
-      let lSeedMod = lBaseSeed + select(select(0.0, 2.0, lConstr), 4.0, lBlue);
+      let lStateOff = select(select(select(select(0.0, 2.0, lConstr), 4.0, lBlue), 6.0, lHoloOk), 8.0, lHoloBad);
+      let lSeedMod = lBaseSeed + lStateOff;
       let lHScale = select(select(1.0, 0.48, lConstr), 0.30, lBlue);
       var lmFootM: f32 = 190.0;
       var lmHeightM: f32 = 105.0;
@@ -617,29 +625,33 @@ fn cs_place_cities(@builtin(global_invocation_id) gid: vec3<u32>) {
   var hitDomed = false;
   var hitConstr = false;
   var hitBlue = false;
+  var hitHoloOk = false;
+  var hitHoloBad = false;
   var hitIndComplex = false;
   var hitCityIdx: u32 = 0u;
   var paintedAgri: f32 = 0.0;
   var paintedSolar: f32 = 0.0;
   var paintedMine: f32 = 0.0;
   var paintedIndustrial: f32 = 0.0;
-  // Pre-pass: check whether this cell lies inside any standalone Pressurized Dome shell (skip blueprint previews!)
+  // Pre-pass: check whether this cell lies inside any standalone Pressurized Dome shell (skip previews!)
   var insideAnyDomeShell = false;
   var shellDomeMaxH: f32 = 1e6;
   let dRShell = 1.0 / invR;
   for (var dsi: u32 = 0u; dsi < cityCount; dsi = dsi + 1u) {
     let dscp = settlement.cities[dsi];
     let dsFlags = cityPointFlags(dscp);
-    if ((dsFlags & CITY_FLAG_DOME_SHELL) == 0u || (dsFlags & CITY_FLAG_BLUEPRINT) != 0u) { continue; }
+    if ((dsFlags & CITY_FLAG_DOME_SHELL) == 0u || (dsFlags & (CITY_FLAG_BLUEPRINT | CITY_FLAG_HOLOGRAM_OK | CITY_FLAG_HOLOGRAM_BAD)) != 0u) { continue; }
     let dsR = clamp(dscp.dirAndCore.w * dRShell, 180.0, 1350.0);
     let dsDiff = dscp.dirAndCore.xyz - u.anchorDir.xyz;
     let dsE = dot(dsDiff, u.east.xyz) * dRShell;
     let dsN = dot(dsDiff, u.north.xyz) * dRShell;
     let dsDist = length(vec2<f32>(posE - dsE, posN - dsN));
     if (dsDist < dsR * 0.94) {
-      let dsH = max(135.0, dsR * 0.44);
+      let dsCustomH = dscp.spaceport.w;
+      let dsH = select(max(135.0, dsR * 0.44), clamp(dsCustomH, 40.0, 520.0), dsCustomH > 1.0);
+      let dsFlat = dscp.oceanPort.y > 0.5;
       let dsU = clamp(dsDist / max(dsR, 1.0), 0.0, 1.0);
-      let curMax = dsH * sqrt(max(0.08, 1.0 - dsU * dsU)) * 0.80;
+      let curMax = select(dsH * sqrt(max(0.08, 1.0 - dsU * dsU)) * 0.80, dsH * 0.88, dsFlat);
       if (!insideAnyDomeShell) {
         insideAnyDomeShell = true;
         shellDomeMaxH = curMax;
@@ -666,6 +678,8 @@ fn cs_place_cities(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
     let cConstr = (cFlags & CITY_FLAG_UNDER_CONSTRUCTION) != 0u;
     let cBlue = (cFlags & CITY_FLAG_BLUEPRINT) != 0u;
+    let cHoloOk = (cFlags & CITY_FLAG_HOLOGRAM_OK) != 0u;
+    let cHoloBad = (cFlags & CITY_FLAG_HOLOGRAM_BAD) != 0u;
     let isIndFlag = (cFlags & CITY_FLAG_PAINT_INDUSTRIAL) != 0u;
     let isIndBrush = isIndFlag && cp.dirAndCore.w <= 0.00001;
     if ((cFlags & (CITY_FLAG_PAINT_AGRI | CITY_FLAG_PAINT_SOLAR | CITY_FLAG_PAINT_MINE)) != 0u || isIndBrush) {
@@ -676,6 +690,8 @@ fn cs_place_cities(@builtin(global_invocation_id) gid: vec3<u32>) {
       if (isIndBrush) { paintedIndustrial = max(paintedIndustrial, pm); }
       if (pm > 0.34 && cConstr) { hitConstr = true; }
       if (pm > 0.34 && cBlue) { hitBlue = true; }
+      if (pm > 0.34 && cHoloOk) { hitHoloOk = true; }
+      if (pm > 0.34 && cHoloBad) { hitHoloBad = true; }
       continue;
     }
     let isSuburbPaint = (cFlags & CITY_FLAG_PAINT_SUBURB) != 0u;
@@ -699,6 +715,8 @@ fn cs_place_cities(@builtin(global_invocation_id) gid: vec3<u32>) {
       hitDomed = cDomed;
       hitConstr = cConstr;
       hitBlue = cBlue;
+      hitHoloOk = cHoloOk;
+      hitHoloBad = cHoloBad;
       hitIndComplex = isIndFlag;
       hitCityIdx = ci;
     }
@@ -709,6 +727,8 @@ fn cs_place_cities(@builtin(global_invocation_id) gid: vec3<u32>) {
         hitDomed = cDomed;
         hitConstr = cConstr;
         hitBlue = cBlue;
+        hitHoloOk = cHoloOk;
+        hitHoloBad = cHoloBad;
         hitIndComplex = isIndFlag;
         hitCityIdx = ci;
       }
@@ -757,9 +777,10 @@ fn cs_place_cities(@builtin(global_invocation_id) gid: vec3<u32>) {
   }
 
   // 3) DOWNTOWN & SUBURBS
+  let isAnyHolo = hitHoloOk || hitHoloBad;
   if (bestCore > 0.35 || bestSuburb > 0.14) {
-    if (roadBlocked) { return; }
-    if (lf.x >= 0.08) { return; }
+    if (roadBlocked && !isAnyHolo) { return; }
+    if (lf.x >= 0.08 && !isAnyHolo) { return; }
 
     // Keep domed cities strictly enclosed inside their ~1 km main dome or 2 satellite domes (with height ceiling)
     var domeMaxH: f32 = 1e6;
@@ -807,10 +828,10 @@ fn cs_place_cities(@builtin(global_invocation_id) gid: vec3<u32>) {
       baseY = 3.0 - curDrop;
       sinkM = 0.0;
     } else {
-      if (hasOcean && trueGroundM <= 1.5) { return; }
-      if (!hitDomed && isIce) { return; }
-      if (isDt && coarseSlope >= 0.18) { return; }
-      if (!isDt && coarseSlope >= 0.24) { return; }
+      if (hasOcean && trueGroundM <= 1.5 && !isAnyHolo) { return; }
+      if (!hitDomed && isIce && !isAnyHolo) { return; }
+      if (isDt && coarseSlope >= 0.18 && !isAnyHolo) { return; }
+      if (!isDt && coarseSlope >= 0.24 && !isAnyHolo) { return; }
     }
 
     // Floating buoyant octagonal platform skirts beneath clusters
@@ -874,7 +895,8 @@ fn cs_place_cities(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (!hitFloat && floatingMode < 1.5) {
       sinkM = max(1.0, sinkSlope * footM * 0.72);
     }
-    let bSeedMod = h.z + select(select(0.0, 2.0, hitConstr), 4.0, hitBlue);
+    let bStateOff = select(select(select(select(0.0, 2.0, hitConstr), 4.0, hitBlue), 6.0, hitHoloOk), 8.0, hitHoloBad);
+    let bSeedMod = h.z + bStateOff;
     let bHScale = select(select(1.0, 0.45, hitConstr), 0.35, hitBlue);
     emitCityInst(varId, posE, baseY - sinkM, posN, bldgH * bHScale, footM, baseYaw, bSeedMod);
     return;
@@ -896,7 +918,8 @@ fn cs_place_cities(@builtin(global_invocation_id) gid: vec3<u32>) {
     else if (h.x < 0.78) { iVar = 18u; iH = mix(18.0, 32.0, h.z); }
     let footM = mix(15.0, 22.0, h.y);
     let sinkM = max(1.0, sinkSlope * footM * 0.72);
-    let iSeedMod = h.z + select(select(0.0, 2.0, hitConstr), 4.0, hitBlue);
+    let iStateOff = select(select(select(select(0.0, 2.0, hitConstr), 4.0, hitBlue), 6.0, hitHoloOk), 8.0, hitHoloBad);
+    let iSeedMod = h.z + iStateOff;
     let iHScale = select(select(1.0, 0.45, hitConstr), 0.35, hitBlue);
     emitCityInst(iVar, posE, heightM - sinkM, posN, iH * iHScale, footM, baseYaw, iSeedMod);
     return;
@@ -981,13 +1004,14 @@ fn cs_place_cities(@builtin(global_invocation_id) gid: vec3<u32>) {
 }
 
 // ── Translucent Geodesic Dome Shell Compute Placement ───────────────────────
-fn emitDome(posE: f32, baseY: f32, posN: f32, domeH: f32, domeR: f32, isMain: f32, seedJ: f32) {
+fn emitDome(posE: f32, baseY: f32, posN: f32, domeH: f32, domeR: f32, dState: f32, seedJ: f32, tintRgb: vec3<f32>, stylePacked: f32) {
   let slot = atomicAdd(&domeIndirectArgs[1u], 1u);
   if (slot >= DOME_MAX_INSTANCES) { return; }
   atomicAdd(&domeIndirectArgs[6u], 1u);
   var d: DomeInstance;
   d.posAndHeight = vec4<f32>(posE, baseY, posN, domeH);
-  d.radMeta = vec4<f32>(domeR, isMain, seedJ, 1.0);
+  d.radMeta = vec4<f32>(domeR, dState, seedJ, 1.0);
+  d.tintAndStyle = vec4<f32>(tintRgb, stylePacked);
   domePlaceOut[slot] = d;
 }
 
@@ -1025,21 +1049,25 @@ fn cs_place_domes(@builtin(global_invocation_id) gid: vec3<u32>) {
 
   let coreRM = cp.dirAndCore.w * R;
   let dFlags = cityPointFlags(cp);
-  let dState = select(select(1.0, 2.0, (dFlags & CITY_FLAG_UNDER_CONSTRUCTION) != 0u), 3.0, (dFlags & CITY_FLAG_BLUEPRINT) != 0u);
+  let dState = select(select(select(select(1.0, 2.0, (dFlags & CITY_FLAG_UNDER_CONSTRUCTION) != 0u), 3.0, (dFlags & CITY_FLAG_BLUEPRINT) != 0u), 4.0, (dFlags & CITY_FLAG_HOLOGRAM_OK) != 0u), 5.0, (dFlags & CITY_FLAG_HOLOGRAM_BAD) != 0u);
   let lmD = cityPointLandmarkType(cp);
   if (lmD == 12u || lmD == 13u) {
-    emitDome(posE, baseY - 1.5, posN, 76.0, 172.0, dState, cp.radiiAndMeta.y);
+    emitDome(posE, baseY - 1.5, posN, 76.0, 172.0, dState, cp.radiiAndMeta.y, vec3<f32>(0.0), 0.15);
     return;
   }
   if ((dFlags & CITY_FLAG_DOME_SHELL) != 0u) {
     let shellR = clamp(coreRM, 180.0, 1350.0);
-    let shellH = max(135.0, shellR * 0.44);
-    emitDome(posE, baseY - 2.5, posN, shellH, shellR, dState, cp.radiiAndMeta.y);
+    let customH = cp.spaceport.w;
+    let shellH = select(max(135.0, shellR * 0.44), clamp(customH, 40.0, 520.0), customH > 1.0);
+    let tier01 = clamp(cp.oceanPort.x, 0.0, 1.0);
+    let isFlatTop = cp.oceanPort.y > 0.5;
+    let stylePacked = tier01 * 0.95 + select(0.0, 2.0, isFlatTop);
+    emitDome(posE, baseY - 2.5, posN, shellH, shellR, dState, cp.radiiAndMeta.y, cp.spaceport.xyz, stylePacked);
     return;
   }
   let domeR = clamp(coreRM * 1.10, 220.0, 580.0);
   let domeH = max(135.0, domeR * 0.42);
-  emitDome(posE, baseY - 2.5, posN, domeH, domeR, dState, cp.radiiAndMeta.y);
+  emitDome(posE, baseY - 2.5, posN, domeH, domeR, dState, cp.radiiAndMeta.y, vec3<f32>(0.0), 0.25);
 
   // Two smaller suburban cluster domes, strictly avoiding any Spaceport launch pad!
   let subR = clamp(domeR * 0.36, 95.0, 190.0);
@@ -1058,7 +1086,7 @@ fn cs_place_domes(@builtin(global_invocation_id) gid: vec3<u32>) {
       let srb = u32(sr.x) * 4489u;
       sY = bakedSamples[srb + clamp(u32(floor(sr.z)), 0u, 65u) * 67u + clamp(u32(floor(sr.y)), 0u, 65u)].w;
     }
-    emitDome(sE, sY - 2.0, sN, domeH * 0.46, subR, 0.0, fract(cp.radiiAndMeta.y + f32(k) * 0.37));
+    emitDome(sE, sY - 2.0, sN, domeH * 0.46, subR, 0.0, fract(cp.radiiAndMeta.y + f32(k) * 0.37), vec3<f32>(0.0), 0.20);
   }
 }
 
@@ -1140,9 +1168,11 @@ fn evalCityVS(in: CityVSIn, iid: u32, isLod1: bool) -> CityVSOut {
 fn fs_city(in: CityVSOut) -> @location(0) vec4<f32> {
   let matTag = in.uv.x;
   let rawSeed = in.cMeta.x;
-  let isBlueprint = rawSeed >= 3.5;
+  let isHoloBad = rawSeed >= 7.5;
+  let isHoloOk = rawSeed >= 5.5 && rawSeed < 7.5;
+  let isBlueprint = rawSeed >= 3.5 && rawSeed < 5.5;
   let isConstructing = rawSeed >= 1.5 && rawSeed < 3.5;
-  let seedJ = select(select(rawSeed, rawSeed - 2.0, isConstructing), rawSeed - 4.0, isBlueprint);
+  let seedJ = select(select(select(select(rawSeed, rawSeed - 2.0, isConstructing), rawSeed - 4.0, isBlueprint), rawSeed - 6.0, isHoloOk), rawSeed - 8.0, isHoloBad);
   let varIdF = in.cMeta.y;
   let camDist = in.cMeta.z;
   let techLevel = clamp(u.colonyStyle.y, 0.0, 1.0);
@@ -1562,6 +1592,14 @@ fn fs_city(in: CityVSOut) -> @location(0) vec4<f32> {
   } else if (isBlueprint) {
     let edgeGlow = pow(1.0 - max(0.0, dot(N, V)), 1.6);
     lit = mix(vec3<f32>(0.08, 0.52, 0.84), vec3<f32>(0.42, 0.94, 1.0), edgeGlow);
+  } else if (isHoloOk) {
+    let scan = 0.72 + 0.28 * sin(in.localPosM.y * 0.32 - u.cameraMeta.w * 5.0);
+    let edgeGlow = pow(1.0 - max(0.0, dot(N, V)), 1.5);
+    lit = mix(vec3<f32>(0.06, 0.66, 0.38), vec3<f32>(0.36, 1.0, 0.66), edgeGlow) * scan;
+  } else if (isHoloBad) {
+    let scan = 0.72 + 0.28 * sin(in.localPosM.y * 0.32 - u.cameraMeta.w * 6.5);
+    let edgeGlow = pow(1.0 - max(0.0, dot(N, V)), 1.5);
+    lit = mix(vec3<f32>(0.78, 0.12, 0.16), vec3<f32>(1.0, 0.38, 0.32), edgeGlow) * scan;
   }
   lit = lit / (vec3<f32>(0.90) + lit * 0.38);
 
@@ -1580,7 +1618,8 @@ struct DomeVSOut {
   @location(1) normalLocal: vec3<f32>,
   @location(2) uv: vec2<f32>,
   @location(3) objPos: vec3<f32>,
-  @location(4) dMeta: vec2<f32>, // .x = alphaFade, .y = isMain
+  @location(4) dMeta: vec2<f32>, // .x = alphaFade, .y = dState
+  @location(5) dTint: vec4<f32>, // .rgb = custom tint, .w = tier01*0.95 + (isFlatTop ? 2.0 : 0.0)
 };
 
 fn evalDomeVS(in: CityVSIn, iid: u32, isLod1: bool) -> DomeVSOut {
@@ -1603,14 +1642,25 @@ fn evalDomeVS(in: CityVSIn, iid: u32, isLod1: bool) -> DomeVSOut {
   }
   let r = inst.radMeta.x;
   let h = inst.posAndHeight.w;
-  let lp = vec3<f32>(in.pos.x * r, in.pos.y * h, in.pos.z * r);
+  let isFlatTop = inst.tintAndStyle.w >= 1.5;
+  var posYUnit = in.pos.y;
+  var nLocal = vec3<f32>(in.normal.x * h, in.normal.y * r, in.normal.z * h);
+  if (isFlatTop) {
+    // Flat-topped crater dome canopy with crisp level roof plateau & beveled rim
+    posYUnit = min(in.pos.y, 0.56) / 0.56;
+    if (in.pos.y >= 0.55) {
+      nLocal = vec3<f32>(0.0, 1.0, 0.0);
+    }
+  }
+  let lp = vec3<f32>(in.pos.x * r, posYUnit * h, in.pos.z * r);
   let relPos = baseRel + lp;
   out.pos = u.viewProj * vec4<f32>(relPos, 1.0);
   out.relPos = relPos;
-  out.normalLocal = normalize(vec3<f32>(in.normal.x * h, in.normal.y * r, in.normal.z * h));
+  out.normalLocal = normalize(nLocal);
   out.uv = in.uv;
   out.objPos = in.pos;
   out.dMeta = vec2<f32>(altFade, inst.radMeta.y);
+  out.dTint = inst.tintAndStyle;
   return out;
 }
 
@@ -1620,6 +1670,8 @@ fn evalDomeVS(in: CityVSIn, iid: u32, isLod1: bool) -> DomeVSOut {
 @fragment
 fn fs_dome(in: DomeVSOut) -> @location(0) vec4<f32> {
   let techLevel = clamp(u.colonyStyle.y, 0.0, 1.0);
+  let isFlatTop = in.dTint.w >= 1.5;
+  let tier01 = clamp(select(in.dTint.w, in.dTint.w - 2.0, isFlatTop) / 0.95, 0.0, 1.0);
   let N = normalize(in.normalLocal);
   let V = normalize(-in.relPos);
   let L = normalize(u.sunDir.xyz);
@@ -1628,30 +1680,50 @@ fn fs_dome(in: DomeVSOut) -> @location(0) vec4<f32> {
   let dayFactor = smoothstep(-0.16, 0.28, L.y);
   let nightFactor = 1.0 - smoothstep(-0.10, 0.22, L.y);
 
-  // Heavy geodesic frame ribbing at 2050s (tech=0) fading to near-seamless canopy at high tech (tech=1)
+  // Structural ribs & collar thicken continuously with environmental tier01
   let latGrid = abs(fract(in.uv.y * 8.0) - 0.5);
   let ang = atan2(in.objPos.z, in.objPos.x);
   let lonGrid = abs(fract(ang * 2.546) - 0.5);
   let poleFade = smoothstep(0.08, 0.26, length(in.objPos.xz));
-  let ribWidth = mix(0.064, 0.014, techLevel);
+  let baseRibW = mix(0.064, 0.018, techLevel) * mix(1.0, 2.25, tier01);
   let gridDist = min(latGrid, mix(1.0, lonGrid, poleFade));
-  let ribStrength = (1.0 - smoothstep(ribWidth * 0.5, ribWidth, gridDist)) * mix(0.92, 0.14, techLevel);
+  let ribStrength = (1.0 - smoothstep(baseRibW * 0.5, baseRibW, gridDist)) * mix(0.92, 0.28, techLevel * (1.0 - tier01 * 0.7));
+  let collarBand = 1.0 - smoothstep(mix(0.04, 0.12, tier01), mix(0.06, 0.15, tier01), in.uv.y);
 
-  let isDomeBlueprint = in.dMeta.y >= 2.5;
-  let isDomeConstructing = in.dMeta.y >= 1.5 && in.dMeta.y < 2.5;
-  var glassCol = mix(vec3<f32>(0.38, 0.78, 0.94), u.atmo.rgb, 0.30);
-  var ribCol = mix(vec3<f32>(0.58, 0.64, 0.70), vec3<f32>(0.76, 0.90, 0.98), techLevel);
+  let dState = in.dMeta.y;
+  let isDomeHoloBad = dState >= 4.5;
+  let isDomeHoloOk = dState >= 3.5 && dState < 4.5;
+  let isDomeBlueprint = dState >= 2.5 && dState < 3.5;
+  let isDomeConstructing = dState >= 1.5 && dState < 2.5;
+  let hasCustomTint = dot(in.dTint.rgb, in.dTint.rgb) > 0.001;
+  var glassCol = select(mix(vec3<f32>(0.38, 0.78, 0.94), u.atmo.rgb, 0.30), in.dTint.rgb, hasCustomTint);
+  var ribCol = mix(vec3<f32>(0.54, 0.60, 0.66), vec3<f32>(0.76, 0.90, 0.98), techLevel);
+  if (hasCustomTint) {
+    ribCol = mix(ribCol, in.dTint.rgb, 0.32);
+  }
+  let collarCol = mix(vec3<f32>(0.28, 0.32, 0.36), vec3<f32>(0.18, 0.20, 0.24), tier01);
+  var holoPulse: f32 = 1.0;
   if (isDomeConstructing) {
     glassCol = vec3<f32>(0.92, 0.64, 0.18);
     ribCol = vec3<f32>(0.98, 0.74, 0.22);
   } else if (isDomeBlueprint) {
     glassCol = vec3<f32>(0.22, 0.86, 1.0);
     ribCol = vec3<f32>(0.48, 0.96, 1.0);
+  } else if (isDomeHoloOk) {
+    holoPulse = 0.78 + 0.22 * sin(u.cameraMeta.w * 5.0 + in.uv.y * 18.0);
+    glassCol = vec3<f32>(0.10, 0.88, 0.48);
+    ribCol = vec3<f32>(0.38, 1.0, 0.66);
+  } else if (isDomeHoloBad) {
+    holoPulse = 0.78 + 0.22 * sin(u.cameraMeta.w * 6.5 + in.uv.y * 18.0);
+    glassCol = vec3<f32>(0.92, 0.16, 0.20);
+    ribCol = vec3<f32>(1.0, 0.38, 0.34);
   }
-  let spec = pow(max(0.0, dot(N, H)), 72.0) * 0.85 * dayFactor;
+  let spec = pow(max(0.0, dot(N, H)), 72.0) * (0.82 + tier01 * 0.28) * dayFactor;
   let nightGlow = mix(vec3<f32>(0.95, 0.80, 0.48), vec3<f32>(0.42, 0.88, 1.0), techLevel) * nightFactor * 0.28;
-  let col = mix(glassCol * (0.35 + 0.65 * dayFactor) + vec3<f32>(spec) + nightGlow, ribCol, ribStrength);
-  let baseAlpha = select(0.10 + fresnel * 0.38 + ribStrength * 0.52, 0.08 + fresnel * 0.28 + ribStrength * 0.65, isDomeConstructing || isDomeBlueprint);
-  let alpha = clamp(baseAlpha * in.dMeta.x, 0.0, 0.78);
+  var col = mix(glassCol * (0.35 + 0.65 * dayFactor) + vec3<f32>(spec) + nightGlow, ribCol, ribStrength) * holoPulse;
+  col = mix(col, collarCol, collarBand * select(0.88, 0.35, isDomeHoloOk || isDomeHoloBad));
+  let tierGlassBoost = tier01 * 0.14;
+  let baseAlpha = select(0.10 + tierGlassBoost + fresnel * 0.38 + ribStrength * 0.52 + collarBand * 0.28, 0.10 + fresnel * 0.28 + ribStrength * 0.65, isDomeConstructing || isDomeBlueprint || isDomeHoloOk || isDomeHoloBad);
+  let alpha = clamp(baseAlpha * in.dMeta.x, 0.0, 0.86);
   return vec4<f32>(col, alpha);
 }

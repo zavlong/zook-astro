@@ -17,6 +17,8 @@ import { clamp } from '../../core/math/mathUtils';
 import { advanceBlendedOrbitalCoord, DAYS_PER_MONTH } from '../../sim/propulsion';
 import { generateAiOrders } from './aiPlanner';
 import { advanceDailySimCityConstruction } from './simCityEngine';
+import { computeShipPassengerCapacity } from './designerCatalog';
+import { autoPlaceSurfacePin, districtToSurfacePinKind } from './surfacePins';
 import {
   AEROSTAT_MODULES,
   computeTileClaimCost,
@@ -723,6 +725,7 @@ function stepShipQueueByDays(
       const def = SHIP_CLASSES[sq.shipClass];
       const design = sq.designId ? state.shipDesigns.find((d) => d.id === sq.designId) : undefined;
       const faction = getFactionById(state, sq.factionId);
+      const stockPax = computeShipPassengerCapacity(sq.shipClass, design?.modules);
       state.fleets.push({
         id: `fl-${state.nextEntitySeq++}`,
         name: `${faction?.shortName ?? 'UNS'} ${design?.name ?? def.label} ${state.nextEntitySeq}`,
@@ -741,6 +744,8 @@ function stepShipQueueByDays(
         defense: design?.defense ?? def.defense,
         canEnterAtmosphere: design?.canEnterAtmosphere ?? def.canEnterAtmosphere,
         isFtl: design?.isFtl ?? def.isFtl,
+        passengerCapacity: design?.passengerCapacity ?? stockPax.passengerCapacity,
+        prefabModules: design?.prefabModules ?? stockPax.prefabModules,
       });
       launchedCount++;
       if (faction?.isPlayer) {
@@ -790,6 +795,9 @@ function advanceConstructions(
 ): void {
   for (const body of state.bodies) {
     for (const cell of body.voronoiCells) {
+      if (cell.bootstrapMonthsRemaining && cell.bootstrapMonthsRemaining > 0) {
+        cell.bootstrapMonthsRemaining = Math.max(0, cell.bootstrapMonthsRemaining - 1);
+      }
       if (!cell.construction) continue;
       cell.construction.monthsRemaining -= 1;
       if (cell.construction.monthsRemaining <= 0) {
@@ -797,6 +805,25 @@ function advanceConstructions(
         const faction = getFactionById(state, cell.construction.factionId);
         cell.district = done;
         cell.construction = null;
+        cell.surfaceGraphVersion = (cell.surfaceGraphVersion ?? 0) + 1;
+        if (faction) {
+          const pinKind = districtToSurfacePinKind(done);
+          const alreadyHasPin = Boolean(
+            cell.surfacePins?.some((p) => p.districtType === done || p.kind === pinKind)
+          );
+          if (!alreadyHasPin) {
+            const placed = autoPlaceSurfacePin(state, faction.id, body.id, cell.id, pinKind);
+            const pCell = placed.bodies
+              .find((b) => b.id === body.id)
+              ?.voronoiCells.find((c) => c.id === cell.id);
+            if (pCell?.surfacePins) {
+              cell.surfacePins = pCell.surfacePins;
+              cell.surfaceRoads = pCell.surfaceRoads;
+              cell.surfaceUtilities = pCell.surfaceUtilities;
+              state.nextEntitySeq = placed.nextEntitySeq;
+            }
+          }
+        }
         if (faction?.isPlayer) {
           pushEvent(
             state,

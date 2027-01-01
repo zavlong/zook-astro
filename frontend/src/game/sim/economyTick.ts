@@ -14,6 +14,7 @@ import {
   RESEARCH_FIELDS,
   RESOURCE_KEYS,
 } from './catalog';
+import { computeDomeMetrics } from './domeMechanics';
 import { isFleetInTransit } from './fleetTransit';
 import { computeTileAreaDistrictRollup, POWER_PLANT_BUILDING_SPECS } from './simCityEngine';
 import { buildPregeneratedCityPins } from './surfacePins';
@@ -447,6 +448,17 @@ export function runMonthlyEconomy(state: GameState): void {
             }
             applySecondaryConversion(faction.resources, flow, pIn, pOut, 1.0, body, state);
             addResearch(spec.research, (body.isHomeworld ? researchMult : 1.0) * cnt);
+          }
+
+          // Continuous Pressurized Dome upkeep (energy from habitability delta, oxygen from ppO₂ delta)
+          if (!cell.bootstrapMonthsRemaining || cell.bootstrapMonthsRemaining <= 0) {
+            const estR = Math.max(120_000, (body.radiusEarth || 1) * 637_100);
+            for (const dp of cell.surfacePins) {
+              if (dp.kind !== 'dome_core' || dp.isDraft || (dp.constructionDaysRemaining ?? 0) > 0) continue;
+              const dm = computeDomeMetrics(dp, cell, body, state, estR);
+              flow.energy -= dm.energyUpkeepPerMo;
+              flow.oxygen -= dm.oxygenUpkeepPerMo;
+            }
           }
         }
       }

@@ -31,6 +31,8 @@ const CITY_LANDMARK_SHIFT: u32 = 11u;
 const CITY_LANDMARK_MASK: u32 = 31u << 11u;
 const CITY_FLAG_DOME_SHELL: u32 = 65536u;
 const CITY_FLAG_DOME_CLIPPED: u32 = 131072u;
+const CITY_FLAG_HOLOGRAM_OK: u32 = 262144u;
+const CITY_FLAG_HOLOGRAM_BAD: u32 = 524288u;
 
 // 64 bytes (4 × vec4<f32>) per discrete city seed in a read-only storage buffer.
 struct CityPoint {

@@ -35,6 +35,13 @@ import {
   type FieldContext,
 } from './planetFieldSampler';
 import { getEarthCityAnchorPopM } from './tileOverview';
+import {
+  DEFAULT_CRATER_DOME_ROOF_M,
+  DEFAULT_DOME_HEIGHT_M,
+  findAvailableDomeForAutoQueue,
+  isTileUninhabitableForOpenAir,
+  requiresPressurizedDomeOnHostileTile,
+} from './domeMechanics';
 import { computeUtilityLineCost, doesTileRequireOxygenGrid } from './simCitySpatial';
 import type {
   DistrictType,
@@ -425,8 +432,28 @@ export function scorePinSuitability(
 
   let suitable = true;
   let score = 0.5;
-  let reason = isFlattened ? 'Flattened pad' : coveringDome ? 'Pressurized dome interior' : 'Suitable terrain';
+  let reason = isFlattened ? 'Flattened pad' : coveringDome ? 'Inside Pressurized Dome (50% hab floor)' : 'Suitable terrain';
   let upkeepMult = coveringDome && doesTileRequireOxygenGrid(cell, body) ? 0.70 : 1.0;
+
+  // Non-industrial structures require an active Pressurized Dome on uninhabitable tiles
+  if (
+    isTileUninhabitableForOpenAir(cell, body) &&
+    requiresPressurizedDomeOnHostileTile(kind, subVariant) &&
+    !coveringDome &&
+    !isFloatingWaterPinKind(kind)
+  ) {
+    return {
+      score: 0,
+      suitable: false,
+      reason:
+        kind === 'agriculture_brush'
+          ? 'Requires Pressurized Dome (or Hydroponic Greenhouses)'
+          : 'Requires Pressurized Dome',
+      deltaMW: spec.baseMW,
+      deltaPopCap: Math.round(spec.basePopCap * (0.65 + hab * 0.7)),
+      deltaUpkeep: Math.round(spec.baseUpkeep * (1 + (1 - hab) * 0.8) * 10) / 10,
+    };
+  }
 
   if (isFloatingWaterPinKind(kind)) {
     if (s.isIce) {
@@ -498,7 +525,13 @@ export function scorePinSuitability(
       reason = `Too steep (flat ${Math.round(effectiveFlatness * 100)}%) — flatten or use Crater Dome`;
     } else {
       score = effectiveFlatness * 0.7 + (s.isIce ? 0.05 : 0.3);
-      reason = isFlattened ? 'Flattened pad' : s.isIce ? 'Flat icecap foundation' : 'Firm ground';
+      reason = coveringDome
+        ? 'Inside Pressurized Dome (50% hab floor)'
+        : isFlattened
+          ? 'Flattened pad'
+          : s.isIce
+            ? 'Flat icecap foundation'
+            : 'Firm ground';
     }
   } else if (kind === 'agriculture_brush') {
     if (subVariant === 'hydroponic') {
@@ -907,14 +940,57 @@ export function autoPlaceSurfacePin(
   const existing = cell.surfacePins ?? [];
   const fieldCtx = createFieldContext(body, state.seed);
   const resolvedR = compressSurfaceRadiusM(Math.max(0.2, body.radiusEarth || 1.0) * 6_371_000);
-  const { dir: bestDir, evalRes: bestEval, radiusRad } = findBestAutoPinDir(
-    cell,
-    body,
-    kind,
-    existing,
-    fieldCtx,
-    resolvedR
-  );
+  const needsDome =
+    isTileUninhabitableForOpenAir(cell, body) &&
+    requiresPressurizedDomeOnHostileTile(kind);
+  let bestDir: [number, number, number];
+  let bestEval: PinSuitabilityResult;
+  let radiusRad: number;
+
+  if (needsDome) {
+    const avail = findAvailableDomeForAutoQueue(cell, resolvedR);
+    if (!avail) {
+      return state;
+    }
+    const domeR = avail.dome.radiusRad;
+    const dM = avail.dome.localDir;
+    const upRef: [number, number, number] = Math.abs(dM[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0];
+    let ex = upRef[1] * dM[2] - upRef[2] * dM[1];
+    let ey = upRef[2] * dM[0] - upRef[0] * dM[2];
+    let ez = upRef[0] * dM[1] - upRef[1] * dM[0];
+    const eLen = Math.hypot(ex, ey, ez) || 1;
+    ex /= eLen; ey /= eLen; ez /= eLen;
+    const nx = dM[1] * ez - dM[2] * ey;
+    const ny = dM[2] * ex - dM[0] * ez;
+    const nz = dM[0] * ey - dM[1] * ex;
+    const existingInside = existing.filter(
+      (p) => p.kind !== 'dome_core' && Math.acos(Math.max(-1, Math.min(1, dot3(p.localDir, dM)))) <= domeR
+    ).length;
+    const ang = existingInside * 2.399963;
+    const off = existingInside === 0 ? 0 : Math.min(domeR * 0.56, domeR * (0.28 + 0.08 * existingInside));
+    bestDir = normalizeDir3([
+      dM[0] + (ex * Math.cos(ang) + nx * Math.sin(ang)) * off,
+      dM[1] + (ey * Math.cos(ang) + ny * Math.sin(ang)) * off,
+      dM[2] + (ez * Math.cos(ang) + nz * Math.sin(ang)) * off,
+    ]);
+    radiusRad = Math.min(SURFACE_PIN_CATALOG[kind].defaultRadiusM / resolvedR, domeR * 0.55);
+    bestEval = scorePinSuitability(bestDir, kind, cell, body, fieldCtx);
+    if (!bestEval.suitable) {
+      bestEval = { ...bestEval, suitable: true, reason: 'Inside Pressurized Dome (50% hab floor)' };
+    }
+  } else {
+    const picked = findBestAutoPinDir(
+      cell,
+      body,
+      kind,
+      existing,
+      fieldCtx,
+      resolvedR
+    );
+    bestDir = picked.dir;
+    bestEval = picked.evalRes;
+    radiusRad = picked.radiusRad;
+  }
 
   const pinId = `pin-${state.nextEntitySeq}`;
   let seq = state.nextEntitySeq + 1;
@@ -999,7 +1075,13 @@ export function autoPlaceSurfacePin(
 
   const nextCells = body.voronoiCells.map((c, i) =>
     i === cIdx
-      ? { ...c, surfacePins: [...existing, pin], surfaceRoads: nextRoads, surfaceUtilities: nextUtils }
+      ? {
+          ...c,
+          surfacePins: [...existing, pin],
+          surfaceRoads: nextRoads,
+          surfaceUtilities: nextUtils,
+          surfaceGraphVersion: (c.surfaceGraphVersion ?? 0) + 1,
+        }
       : c
   );
   const nextBodies = state.bodies.map((b, i) =>
@@ -1044,7 +1126,13 @@ export function placeManualSurfacePin(
     ev
   );
   const nextCells = body.voronoiCells.map((c, i) =>
-    i === cIdx ? { ...c, surfacePins: [...existing, pin] } : c
+    i === cIdx
+      ? {
+          ...c,
+          surfacePins: [...existing, pin],
+          surfaceGraphVersion: (c.surfaceGraphVersion ?? 0) + 1,
+        }
+      : c
   );
   const nextBodies = state.bodies.map((b, i) =>
     i === bIdx ? { ...b, voronoiCells: nextCells } : b
@@ -1204,6 +1292,9 @@ export function surfacePinsToCityPoints(
       } else if (p.kind === 'dome_core') {
         // Standalone pressurized geodesic dome shell — never auto-spawns city buildings inside!
         const domeR = clampPinRad(p.radiusRad, 520, 180, 1350, R);
+        const isFlatTopDome = p.subVariant === 'crater_dome';
+        const domeHeightM = p.domeHeightM ?? (isFlatTopDome ? DEFAULT_CRATER_DOME_ROOF_M : Math.max(DEFAULT_DOME_HEIGHT_M * 0.7, domeR * R * 0.38));
+        const tier01 = Math.max(0, Math.min(1, ((p.domeTier ?? 1) - 1) / 3));
         out.push({
           dir: p.localDir,
           lat: p.lat,
@@ -1215,6 +1306,10 @@ export function surfacePinsToCityPoints(
           isFloating: isFloatingTile,
           isDomed: true,
           isDomeShell: true,
+          domeColorHex: p.domeColorHex,
+          domeHeightM,
+          domeTier01: tier01,
+          isFlatTopDome,
           buildState,
           name,
         });

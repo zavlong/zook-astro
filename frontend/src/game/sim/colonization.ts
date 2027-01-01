@@ -12,6 +12,8 @@
 import { DAYS_PER_MONTH } from '../../sim/propulsion';
 import { solveInterceptTrajectory } from '../../sim/interceptTrajectory';
 import { computeTileClaimCost, SHIP_CLASSES } from './catalog';
+import { computeShipPassengerCapacity } from './designerCatalog';
+import { isTileUninhabitableForOpenAir } from './domeMechanics';
 import { canAfford, spendResources } from './economyTick';
 import {
   computeDynamicShipSpeed,
@@ -181,23 +183,25 @@ export function dispatchColonizeTile(
   const faction = state.factions.find((f) => f.id === factionId);
   if (!body || !cell || !faction) return { state, mode: 'blocked' };
 
+  const isFriendlyMigration = cell.ownerFactionId === factionId;
   const reach = evaluateTileClaimReachability(body, cell, factionId, faction.unlockedTechs);
   const isHardBlocked =
-    cell.ownerFactionId !== null || (cell.isOcean && !hasExtremeHabitats(faction.unlockedTechs));
+    (cell.ownerFactionId !== null && !isFriendlyMigration) ||
+    (cell.isOcean && !hasExtremeHabitats(faction.unlockedTechs));
   const canUseOffWorldShip =
-    !reach.allowed && !isHardBlocked && isOffWorldNonAdjacentColonizable(body, cell, faction.unlockedTechs);
-  if ((!reach.allowed && !canUseOffWorldShip) || cell.pendingClaim) {
+    !reach.allowed && !isHardBlocked && !isFriendlyMigration && isOffWorldNonAdjacentColonizable(body, cell, faction.unlockedTechs);
+  if ((!isFriendlyMigration && !reach.allowed && !canUseOffWorldShip) || (!isFriendlyMigration && cell.pendingClaim)) {
     return { state, mode: 'blocked' };
   }
 
-  const claimCost = computeTileClaimCost(body, cell, faction);
-  if (!canAfford(faction.resources, claimCost)) {
+  const claimCost = isFriendlyMigration ? {} : computeTileClaimCost(body, cell, faction);
+  if (!isFriendlyMigration && !canAfford(faction.resources, claimCost)) {
     return { state, mode: 'blocked' };
   }
 
   // Same-planet local expansion: no Colony Ship required or built for adjacent/sea-reachable
   // tiles unless player explicitly targeted a specific Colony Ship (e.g. Landing Zone popup / reroute).
-  if (reach.allowed && hasLocalColonyOnBody(body, factionId) && !opts?.preferredFleetId) {
+  if (!isFriendlyMigration && reach.allowed && hasLocalColonyOnBody(body, factionId) && !opts?.preferredFleetId) {
     const queued = queueOrderWithUpfrontCost(state, factionId, {
       kind: 'claim_tile',
       bodyId,
@@ -208,6 +212,9 @@ export function dispatchColonizeTile(
   }
 
   const idleShip = findBestIdleColonyShip(state, factionId, bodyId, opts?.preferredFleetId);
+  if (isFriendlyMigration && !idleShip) {
+    return { state, mode: 'blocked' };
+  }
   const targetDir = (cell.localDir ?? cell.dir).slice(0, 3) as [number, number, number];
 
   // Case A/B: Idle Colony Ship available -> de-orbit immediately OR dispatch on 3D Keplerian transit
@@ -216,12 +223,14 @@ export function dispatchColonizeTile(
     const etaDays = isHere ? DEORBIT_DAYS : estimateTransitDays(state, idleShip, body, simT);
     const arrivalDay = simDay + etaDays;
 
-    const nextFactions = state.factions.map((f) => {
-      if (f.id !== factionId) return f;
-      const res = { ...f.resources };
-      spendResources(res, claimCost);
-      return { ...f, resources: res };
-    });
+    const nextFactions = isFriendlyMigration
+      ? state.factions
+      : state.factions.map((f) => {
+          if (f.id !== factionId) return f;
+          const res = { ...f.resources };
+          spendResources(res, claimCost);
+          return { ...f, resources: res };
+        });
 
     const nextFleets = state.fleets.map((fl) =>
       fl.id !== idleShip.id
@@ -239,31 +248,34 @@ export function dispatchColonizeTile(
               arrivalDay,
               deorbitDaysRemaining: isHere ? DEORBIT_DAYS : undefined,
               holdingOrbit: false,
+              missionKind: isFriendlyMigration ? 'forced_migration' as const : 'found_colony' as const,
             },
           }
     );
 
-    const nextBodies = state.bodies.map((b) =>
-      b.id !== bodyId
-        ? b
-        : {
-            ...b,
-            voronoiCells: b.voronoiCells.map((c) =>
-              c.id !== cellId
-                ? c
-                : {
-                    ...c,
-                    pendingClaim: {
-                      factionId,
-                      fleetId: idleShip.id,
-                      arrivalDay,
-                      etaDays,
-                      isDeorbiting: isHere,
-                    },
-                  }
-            ),
-          }
-    );
+    const nextBodies = isFriendlyMigration
+      ? state.bodies
+      : state.bodies.map((b) =>
+          b.id !== bodyId
+            ? b
+            : {
+                ...b,
+                voronoiCells: b.voronoiCells.map((c) =>
+                  c.id !== cellId
+                    ? c
+                    : {
+                        ...c,
+                        pendingClaim: {
+                          factionId,
+                          fleetId: idleShip.id,
+                          arrivalDay,
+                          etaDays,
+                          isDeorbiting: isHere,
+                        },
+                      }
+                ),
+              }
+        );
 
     return {
       state: { ...state, factions: nextFactions, fleets: nextFleets, bodies: nextBodies },
@@ -400,8 +412,14 @@ export function advanceDailyColonization(
       continue;
     }
 
-    // First ship to arrive claims the tile & deploys Outpost Anchor `SurfacePin`!
-    if (cell.ownerFactionId === null) {
+    const design = fl.designId ? next.shipDesigns.find((d) => d.id === fl.designId) : undefined;
+    const stockCap = computeShipPassengerCapacity(fl.shipClass, design?.modules);
+    const paxCap = Math.max(1_000, fl.passengerCapacity ?? design?.passengerCapacity ?? stockCap.passengerCapacity);
+    const prefabs = fl.prefabModules ?? design?.prefabModules ?? stockCap.prefabModules;
+
+    // Case 1: Friendly already-colonized tile -> Forced Migration (ship SURVIVES for reuse!)
+    if (cell.ownerFactionId === fl.factionId) {
+      const prevPop = Math.max(0, cell.population ?? 0);
       next = {
         ...next,
         bodies: next.bodies.map((b) =>
@@ -412,18 +430,70 @@ export function advanceDailyColonization(
                 voronoiCells: b.voronoiCells.map((c) =>
                   c.id !== cell.id
                     ? c
-                    : { ...c, ownerFactionId: fl.factionId, pendingClaim: null }
+                    : {
+                        ...c,
+                        population: prevPop + paxCap,
+                        pendingClaim: null,
+                        surfaceGraphVersion: (c.surfaceGraphVersion ?? 0) + 1,
+                      }
                 ),
               }
         ),
       };
-      next = autoPlaceSurfacePin(next, fl.factionId, body.id, cell.id, 'dome_core');
-      const landedAfterDome = next.bodies
-        .find((b) => b.id === body.id)
-        ?.voronoiCells.find((c) => c.id === cell.id);
-      const domeAnchor = landedAfterDome?.surfacePins?.[landedAfterDome.surfacePins.length - 1]?.localDir;
-      if (domeAnchor) {
-        next = placeManualSurfacePin(next, fl.factionId, body.id, cell.id, 'downtown_seed', domeAnchor);
+      fleetUpdates.set(fl.id, { ...fl, colonizeMission: null });
+      changedCount++;
+      newEvents.push({
+        id: `ev-mig-${simDay}-${fl.id}`,
+        kind: 'tile_claim',
+        month: next.month,
+        title: `Migration Complete: ${cell.name}`,
+        detail: `${fl.name} transferred +${paxCap.toLocaleString()} colonists to ${cell.name} on ${body.name} and returned to orbit.`,
+        bodyId: body.id,
+      });
+      continue;
+    }
+
+    // Case 2: Unclaimed tile -> Found Colony (sets population, deploys prefabs, bootstrap flag, EXPENDS ship!)
+    if (cell.ownerFactionId === null) {
+      const needsDome = isTileUninhabitableForOpenAir(cell, body);
+      next = {
+        ...next,
+        bodies: next.bodies.map((b) =>
+          b.id !== body.id
+            ? b
+            : {
+                ...b,
+                voronoiCells: b.voronoiCells.map((c) =>
+                  c.id !== cell.id
+                    ? c
+                    : {
+                        ...c,
+                        ownerFactionId: fl.factionId,
+                        pendingClaim: null,
+                        population: paxCap,
+                        bootstrapMonthsRemaining: 6,
+                        surfaceGraphVersion: (c.surfaceGraphVersion ?? 0) + 1,
+                      }
+                ),
+              }
+        ),
+      };
+      if (needsDome) {
+        next = autoPlaceSurfacePin(next, fl.factionId, body.id, cell.id, 'dome_core');
+        const landedAfterDome = next.bodies
+          .find((b) => b.id === body.id)
+          ?.voronoiCells.find((c) => c.id === cell.id);
+        const domeAnchor = landedAfterDome?.surfacePins?.[landedAfterDome.surfacePins.length - 1]?.localDir;
+        if (domeAnchor) {
+          next = placeManualSurfacePin(next, fl.factionId, body.id, cell.id, 'downtown_seed', domeAnchor);
+        }
+      } else {
+        next = autoPlaceSurfacePin(next, fl.factionId, body.id, cell.id, 'downtown_seed');
+      }
+      // Auto-deploy prefab modules carried in the ship's hold (`isManual: false`)
+      for (const prefabKind of prefabs) {
+        if (prefabKind === 'dome_core' || prefabKind === 'downtown_seed') continue;
+        next = autoPlaceSurfacePin(next, fl.factionId, body.id, cell.id, prefabKind);
       }
       deployedFleetIds.add(fl.id);
       changedCount++;
@@ -432,7 +502,7 @@ export function advanceDailyColonization(
         kind: 'tile_claim',
         month: next.month,
         title: `Outpost Deployed: ${cell.name}`,
-        detail: `${fl.name} landed on ${body.name} and founded an outpost.`,
+        detail: `${fl.name} landed ${paxCap.toLocaleString()} colonists on ${body.name} and deployed starting prefabs.`,
         bodyId: body.id,
       });
     } else {

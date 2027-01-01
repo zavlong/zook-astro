@@ -894,12 +894,12 @@ describe('SimCity Phase 1 — area-measured districts, escrow, blueprints, const
     };
     const domePlaced = placeSimCityPinWithEscrow(sMars, player.id, mars.id, marsLand.id, 'dome_core', marsDir, 440 / R, R);
     expect(domePlaced.ok, domePlaced.reason).toBe(true);
-    const uniPlaced = placeSimCityPinWithEscrow(domePlaced.state, player.id, mars.id, marsLand.id, 'university', offDir, 220 / R, R);
+    const uniPlaced = placeSimCityPinWithEscrow(domePlaced.state, player.id, mars.id, marsLand.id, 'alloy_foundry', offDir, 220 / R, R);
     expect(uniPlaced.ok, uniPlaced.reason).toBe(true);
 
     const mBody1 = uniPlaced.state.bodies.find((b) => b.id === mars.id)!;
     const mCell1 = mBody1.voronoiCells.find((c) => c.id === marsLand.id)!;
-    const uniPin = mCell1.surfacePins!.find((p) => p.kind === 'university')!;
+    const uniPin = mCell1.surfacePins!.find((p) => p.kind === 'alloy_foundry')!;
     const isoConn = evaluateTileSpatialConnectivity(mCell1, mBody1, [], R).byPinId[uniPin.id];
     expect(isoConn.roadConnected).toBe(false);
     expect(isoConn.powerConnected).toBe(false);

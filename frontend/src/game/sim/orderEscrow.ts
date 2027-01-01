@@ -20,6 +20,11 @@ import {
   SHIP_CLASSES,
 } from './catalog';
 import { canAfford, spendResources } from './economyTick';
+import {
+  findAvailableDomeForAutoQueue,
+  isDistrictNonIndustrial,
+  isTileUninhabitableForOpenAir,
+} from './domeMechanics';
 import { canBuildShipAtBody } from './habitabilityRules';
 import { evaluateFleetUpgrade, getShipUpgradeOption } from './shipRefit';
 import { evaluateTileClaimReachability } from './tileReachability';
@@ -167,6 +172,10 @@ export function queueOrderWithUpfrontCost(
     if (def.requiresTech && !unlocked.includes(def.requiresTech)) return state;
     if ((cell.isOcean || cell.isIce) && !unlocked.includes('extreme_habitats')) return state;
     if (def.requiresCoastalOrOcean && !cell.isCoastal && !cell.isOcean) return state;
+    if (isTileUninhabitableForOpenAir(cell, body) && isDistrictNonIndustrial(order.district)) {
+      const estR = Math.max(120_000, (body.radiusEarth || 1) * 637_100);
+      if (!findAvailableDomeForAutoQueue(cell, estR)) return state;
+    }
     if (def.maxPerBody) {
       const existingCount = body.voronoiCells.filter(
         (c) =>

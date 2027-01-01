@@ -134,6 +134,7 @@ export interface ColonyMission {
   deorbitDaysRemaining?: number;
   holdingOrbit?: boolean;
   blockedCellName?: string;
+  missionKind?: 'found_colony' | 'forced_migration';
 }
 
 export type SurfacePinKind =
@@ -238,6 +239,14 @@ export interface SurfacePin {
   sitingBonusPct?: number;
   /** Reason for the localized siting output bonus. */
   sitingBonusReason?: string;
+  /** Custom glass/strut tint hex for pressurized domes. */
+  domeColorHex?: string;
+  /** Roof height / clearance `h` in meters (`dome_core`); for Crater Domes controls `h_above`. */
+  domeHeightM?: number;
+  /** Detected crater bowl depth `h_below` in meters for flat-topped Crater Domes. */
+  craterDepthM?: number;
+  /** Continuous-curve structural engineering tier (`1..4`) for pressurized domes. */
+  domeTier?: number;
 }
 
 export type SurfaceUtilityKind = 'power_line' | 'oxygen_pipe';
@@ -344,6 +353,12 @@ export interface VoronoiCell {
   terrainFlattens?: TerrainFlattenPad[];
   /** IDs of deleted pre-existing (pregenerated) buildings hidden permanently on this tile. */
   deletedPregenIds?: string[];
+  /** Explicit seeded/migrated colony population (overrides heuristic baseline when set). */
+  population?: number;
+  /** Temporary bootstrap grace period (months) so newly founded outposts do not decay before power/O₂ hookup. */
+  bootstrapMonthsRemaining?: number;
+  /** Monotonically incremented dirty counter for event-driven `SurfaceGraph` cache invalidation. */
+  surfaceGraphVersion?: number;
   bonusResource: GameResourceKey | null;
   bonusMultiplier: number;
   ownerFactionId: string | null;
@@ -463,6 +478,10 @@ export interface FleetUnit {
   transitTotalMonths?: number;
   /** Active physical colonization mission or holding-orbit wait state. */
   colonizeMission?: ColonyMission | null;
+  /** Colony ship passenger capacity determined by hull size & habitation modules. */
+  passengerCapacity?: number;
+  /** Prefab surface modules carried in the ship's hold for auto-deployment upon founding a colony. */
+  prefabModules?: SurfacePinKind[];
 }
 
 export interface ShipConstructionOrder {
@@ -537,6 +556,10 @@ export interface ShipModuleDef {
   thrustN?: number;
   exhaustVelocityMs?: number;
   powerDrawKw?: number;
+  /** Colonist passenger capacity granted by habitation modules. */
+  habCapacity?: number;
+  /** Prefab surface pins carried for initial outpost auto-deployment. */
+  prefabModules?: SurfacePinKind[];
 }
 
 export interface ShipDesign {
@@ -555,6 +578,8 @@ export interface ShipDesign {
   isFtl: boolean;
   propulsion?: ShipPropulsionSpec;
   kinematics?: DerivedKinematics;
+  passengerCapacity?: number;
+  prefabModules?: SurfacePinKind[];
 }
 
 export type StationChassis = 'orbital' | 'aerostat';

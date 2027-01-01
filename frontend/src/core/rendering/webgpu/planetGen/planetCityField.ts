@@ -56,6 +56,8 @@ export const CITY_LANDMARK_SHIFT = 11;
 export const CITY_LANDMARK_MASK = 31 << CITY_LANDMARK_SHIFT; // 5 bits (0..31)
 export const CITY_FLAG_DOME_SHELL = 65536; // 1 << 16 (standalone empty pressurized dome enclosure)
 export const CITY_FLAG_DOME_CLIPPED = 131072; // 1 << 17 (clips city/zone buildings & ground strictly inside covering dome shell(s))
+export const CITY_FLAG_HOLOGRAM_OK = 262144; // 1 << 18 (live green valid placement hologram)
+export const CITY_FLAG_HOLOGRAM_BAD = 524288; // 1 << 19 (live red blocked placement hologram)
 
 export type CityLandmarkType =
   | 0
@@ -148,8 +150,16 @@ export interface CityPoint {
   isDomeShell?: boolean;
   /** True when this city/zone sits inside a dome shell and must clip buildings/ground strictly at the dome rim. */
   isDomeClipped?: boolean;
-  /** Optional SimCity build state (`complete` | `constructing` | `blueprint`). */
-  buildState?: 'complete' | 'constructing' | 'blueprint';
+  /** Optional SimCity build state (`complete` | `constructing` | `blueprint` | `hologram_ok` | `hologram_bad`). */
+  buildState?: 'complete' | 'constructing' | 'blueprint' | 'hologram_ok' | 'hologram_bad';
+  /** Custom dome glass/strut tint hex for pressurized dome shells. */
+  domeColorHex?: string;
+  /** Dome roof height / clearance `h` in meters. */
+  domeHeightM?: number;
+  /** Continuous dome structural tier `[0..1]` controlling strut thickness, glass & foundation collar. */
+  domeTier01?: number;
+  /** True for flat-topped crater domes. */
+  isFlatTopDome?: boolean;
 }
 
 export type ColonyCitySite = CityPoint;
@@ -559,6 +569,15 @@ export function sampleColonyCitySitesCpu(
  * Packs up to `MAX_COLONY_CITIES` `CityPoint` entries into a 4096-byte storage buffer
  * (`4 × vec4<f32>` = 16 floats per city).
  */
+function parseHexRgb01(hex?: string): [number, number, number] {
+  if (!hex) return [0, 0, 0];
+  const clean = hex.trim().replace(/^#/, '');
+  if (clean.length !== 6) return [0, 0, 0];
+  const n = Number.parseInt(clean, 16);
+  if (!Number.isFinite(n)) return [0, 0, 0];
+  return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
+}
+
 export function packCityPointsStorage(
   sites: readonly CityPoint[] | undefined,
   target: Float32Array,
@@ -585,7 +604,9 @@ export function packCityPointsStorage(
         (s.isDomeShell ? CITY_FLAG_DOME_SHELL : 0) |
         (s.isDomeClipped ? CITY_FLAG_DOME_CLIPPED : 0) |
         (s.buildState === 'constructing' ? CITY_FLAG_UNDER_CONSTRUCTION : 0) |
-        (s.buildState === 'blueprint' ? CITY_FLAG_BLUEPRINT : 0);
+        (s.buildState === 'blueprint' ? CITY_FLAG_BLUEPRINT : 0) |
+        (s.buildState === 'hologram_ok' ? CITY_FLAG_HOLOGRAM_OK : 0) |
+        (s.buildState === 'hologram_bad' ? CITY_FLAG_HOLOGRAM_BAD : 0);
       target[base + 0] = s.dir[0];
       target[base + 1] = s.dir[1];
       target[base + 2] = s.dir[2];
@@ -596,14 +617,26 @@ export function packCityPointsStorage(
       const roadOff = Math.max(0, Math.min(8191, (s.roadOffset ?? 0) | 0));
       const roadCnt = Math.max(0, Math.min(255, (s.roadCount ?? 0) | 0));
       target[base + 7] = (roadOff << 8) | roadCnt;
-      target[base + 8] = hasSp ? s.spaceportPos![0] : 0;
-      target[base + 9] = hasSp ? s.spaceportPos![1] : 0;
-      target[base + 10] = hasSp ? s.spaceportPos![2] : 0;
-      target[base + 11] = hasSp ? s.spaceportRadius! : 0;
-      target[base + 12] = hasOp ? s.oceanPortPos![0] : 0;
-      target[base + 13] = hasOp ? s.oceanPortPos![1] : 0;
-      target[base + 14] = hasOp ? s.oceanPortPos![2] : 0;
-      target[base + 15] = hasOp ? s.oceanPortRadius! : 0;
+      if (s.isDomeShell && !hasSp && !hasOp) {
+        const [cr, cg, cb] = parseHexRgb01(s.domeColorHex);
+        target[base + 8] = cr;
+        target[base + 9] = cg;
+        target[base + 10] = cb;
+        target[base + 11] = s.domeHeightM ?? 0;
+        target[base + 12] = s.domeTier01 ?? 0;
+        target[base + 13] = s.isFlatTopDome ? 1 : 0;
+        target[base + 14] = 0;
+        target[base + 15] = 0;
+      } else {
+        target[base + 8] = hasSp ? s.spaceportPos![0] : 0;
+        target[base + 9] = hasSp ? s.spaceportPos![1] : 0;
+        target[base + 10] = hasSp ? s.spaceportPos![2] : 0;
+        target[base + 11] = hasSp ? s.spaceportRadius! : 0;
+        target[base + 12] = hasOp ? s.oceanPortPos![0] : 0;
+        target[base + 13] = hasOp ? s.oceanPortPos![1] : 0;
+        target[base + 14] = hasOp ? s.oceanPortPos![2] : 0;
+        target[base + 15] = hasOp ? s.oceanPortRadius! : 0;
+      }
     } else {
       target.fill(0, base, base + CITY_POINT_FLOATS);
     }

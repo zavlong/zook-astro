@@ -23,6 +23,7 @@ import type {
   StationBayId,
   StationChassis,
   StationDesign,
+  SurfacePinKind,
 } from './types';
 
 export const EMPIRE_TRAITS: readonly EmpireTraitDef[] = [
@@ -157,9 +158,11 @@ export const SHIP_MODULES: readonly ShipModuleDef[] = [
   { id: 'rtg_array', category: 'power', label: 'RTG Core', cost: { alloys: 4, actinides: 2 }, upkeep: { actinides: 0.1 }, hullBonus: 5, attackBonus: 0, defenseBonus: 1, speedBonus: 0, dryMassT: 6, powerDrawKw: -52 },
   { id: 'fission_bus', category: 'power', label: 'Compact Fission', cost: { alloys: 10, actinides: 5, electronics: 4 }, upkeep: { actinides: 0.25 }, hullBonus: 12, attackBonus: 4, defenseBonus: 2, speedBonus: 0.15, dryMassT: 14, powerDrawKw: -95 },
   // Cargo / Habitat
-  { id: 'payload_pod', category: 'cargo', label: 'Light Payload', cost: { alloys: 3, polymers: 2 }, upkeep: {}, hullBonus: 5, attackBonus: 0, defenseBonus: 0, speedBonus: 0, dryMassT: 5, fuelMassT: 15 },
-  { id: 'hab_ring', category: 'cargo', label: 'Crew Habitat', cost: { alloys: 8, polymers: 6, food: 4 }, upkeep: { food: 0.4 }, hullBonus: 20, attackBonus: 0, defenseBonus: 3, speedBonus: -0.05, dryMassT: 22 },
-  { id: 'cryo_bay', category: 'cargo', label: 'Cryo Cargo Bay', cost: { alloys: 10, polymers: 5, water: 4 }, upkeep: { energy: 0.3 }, hullBonus: 18, attackBonus: 0, defenseBonus: 2, speedBonus: -0.05, dryMassT: 14, fuelMassT: 90 },
+  { id: 'payload_pod', category: 'cargo', label: 'Light Payload', cost: { alloys: 3, polymers: 2 }, upkeep: {}, hullBonus: 5, attackBonus: 0, defenseBonus: 0, speedBonus: 0, dryMassT: 5, fuelMassT: 15, habCapacity: 4_000, prefabModules: ['solar_brush'] },
+  { id: 'colony_berths', category: 'cargo', label: 'Colonist Berths', cost: { alloys: 6, polymers: 5, food: 3 }, upkeep: { food: 0.25 }, hullBonus: 12, attackBonus: 0, defenseBonus: 1, speedBonus: 0, dryMassT: 14, habCapacity: 14_000, prefabModules: ['solar_brush'] },
+  { id: 'hab_ring', category: 'cargo', label: 'Crew Habitat', cost: { alloys: 8, polymers: 6, food: 4 }, upkeep: { food: 0.4 }, hullBonus: 20, attackBonus: 0, defenseBonus: 3, speedBonus: -0.05, dryMassT: 22, habCapacity: 28_000, prefabModules: ['solar_brush'] },
+  { id: 'cryo_bay', category: 'cargo', label: 'Cryo Cargo Bay', cost: { alloys: 10, polymers: 5, water: 4 }, upkeep: { energy: 0.3 }, hullBonus: 18, attackBonus: 0, defenseBonus: 2, speedBonus: -0.05, dryMassT: 14, fuelMassT: 90, habCapacity: 20_000, prefabModules: ['mining_rig'] },
+  { id: 'arcology_cryo_pod', category: 'cargo', label: 'Arcology Cryo-Pod', cost: { alloys: 18, polymers: 14, electronics: 6, food: 8 }, upkeep: { energy: 0.5, food: 0.5 }, hullBonus: 30, attackBonus: 0, defenseBonus: 4, speedBonus: -0.08, dryMassT: 36, habCapacity: 85_000, prefabModules: ['solar_brush', 'agriculture_brush'] },
   // Sensors
   { id: 'optical_mast', category: 'sensors', label: 'Optical Mast', cost: { electronics: 3 }, upkeep: {}, hullBonus: 0, attackBonus: 1, defenseBonus: 0, speedBonus: 0, dryMassT: 2, powerDrawKw: 4 },
   { id: 'lidar_suite', category: 'sensors', label: 'LIDAR & SAR', cost: { electronics: 6, lanthanides: 2 }, upkeep: { energy: 0.2 }, hullBonus: 0, attackBonus: 3, defenseBonus: 2, speedBonus: 0, dryMassT: 4, powerDrawKw: 8 },
@@ -266,6 +269,60 @@ export function getHullBadge(hullId: ShipClassId): 'ATMO' | 'ORBITAL' | 'FTL ONL
   return 'ORBITAL';
 }
 
+export function computeShipPassengerCapacity(
+  hullId: ShipClassId,
+  modules?: Partial<Record<ShipSlotCategory, string>>
+): { passengerCapacity: number; prefabModules: SurfacePinKind[] } {
+  const hullSizeMult: Record<ShipClassId, number> = {
+    probe: 0,
+    lander: 1.0,
+    shuttle: 0.55,
+    freighter: 1.35,
+    colony_ark: 3.6,
+    corvette: 0.2,
+    frigate: 0.35,
+    ftl_vessel: 1.5,
+  };
+  const mult = hullSizeMult[hullId] ?? 0;
+  if (mult <= 0) return { passengerCapacity: 0, prefabModules: [] };
+
+  let baseCap = hullId === 'colony_ark' ? 35_000 : hullId === 'lander' ? 12_000 : 0;
+  const prefabs = new Set<SurfacePinKind>(
+    hullId === 'colony_ark'
+      ? ['solar_brush', 'agriculture_brush']
+      : hullId === 'lander'
+        ? ['solar_brush']
+        : []
+  );
+
+  // Module quality scaling (power + sensors support denser life support)
+  let qualityMult = 1.0;
+  if (modules) {
+    if (modules.power === 'rtg_array') qualityMult += 0.12;
+    else if (modules.power === 'fission_bus') qualityMult += 0.25;
+    if (modules.sensors === 'lidar_suite') qualityMult += 0.06;
+    else if (modules.sensors === 'deep_relay') qualityMult += 0.12;
+
+    for (const cat of SHIP_SLOT_CATEGORIES) {
+      const mod = SHIP_MODULES.find((m) => m.id === modules[cat]);
+      if (!mod) continue;
+      if (mod.habCapacity && mod.habCapacity > 0) baseCap += mod.habCapacity;
+      if (mod.prefabModules) {
+        for (const pm of mod.prefabModules) prefabs.add(pm);
+      }
+    }
+  } else if (hullId === 'lander') {
+    baseCap = 15_000;
+  } else if (hullId === 'colony_ark') {
+    baseCap = 120_000;
+  }
+
+  return {
+    passengerCapacity: Math.max(0, Math.round((baseCap * mult * qualityMult) / 500) * 500),
+    prefabModules: Array.from(prefabs),
+  };
+}
+
 export function computeShipDesignStats(
   hullId: ShipClassId,
   modules: Record<ShipSlotCategory, string>,
@@ -318,6 +375,7 @@ export function computeShipDesignStats(
     powerDrawKw,
   };
   const kinematics = deriveShipKinematics(propulsion);
+  const { passengerCapacity, prefabModules } = computeShipPassengerCapacity(hullId, modules);
 
   return {
     id,
@@ -335,6 +393,8 @@ export function computeShipDesignStats(
     isFtl: hull.isFtl,
     propulsion,
     kinematics,
+    passengerCapacity,
+    prefabModules,
   };
 }
 

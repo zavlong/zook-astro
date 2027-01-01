@@ -12,6 +12,15 @@
  */
 
 import { DISTRICTS } from './catalog';
+import {
+  computeDomeMetrics,
+  computeEffectiveHabitabilityForPin,
+  detectCraterFootprintAtDir,
+  evaluateDomeHostilityAndTech,
+  findCoveringActiveDome,
+  findPinsInsideDome,
+  type DomeMetrics,
+} from './domeMechanics';
 import { canAfford, spendResources } from './economyTick';
 import { refundResources } from './orderEscrow';
 import { createFieldContext, dirToLatLonDeg, normalizeDir3 } from './planetFieldSampler';
@@ -609,6 +618,10 @@ export function placeSimCityPinWithEscrow(
     densityCap?: SurfacePinDensityCap;
     archTheme?: number;
     specialization?: SurfacePinSpecialization;
+    domeColorHex?: string;
+    domeHeightM?: number;
+    craterDepthM?: number;
+    domeTier?: number;
   }
 ): PlaceEscrowResult {
   const bIdx = state.bodies.findIndex((b) => b.id === bodyId);
@@ -647,12 +660,27 @@ export function placeSimCityPinWithEscrow(
     }
   }
   const fieldCtx = createFieldContext(body, state.seed);
+  let domeTier: number | undefined = opts?.domeTier;
+  let craterDepthM: number | undefined = opts?.craterDepthM;
+  let finalRadiusRad = radiusRad;
+  if (kind === 'dome_core') {
+    const hostEval = evaluateDomeHostilityAndTech(cell, body, state, faction.unlockedTechs);
+    if (!hostEval.unlocked) {
+      return { state, ok: false, reason: hostEval.reason ?? 'Requires higher dome tech' };
+    }
+    domeTier = hostEval.tier;
+    if (opts?.subVariant === 'crater_dome') {
+      const detected = detectCraterFootprintAtDir(dir, fieldCtx, resolvedRadiusM);
+      finalRadiusRad = detected.radiusM / Math.max(1000, resolvedRadiusM);
+      craterDepthM = detected.depthBelowM;
+    }
+  }
   const ev = scorePinSuitability(dir, kind, cell, body, fieldCtx, {
     subVariant: opts?.subVariant,
   });
   if (!ev.suitable) return { state, ok: false, reason: ev.reason };
 
-  const areaKm2 = computePinAreaKm2(radiusRad, resolvedRadiusM);
+  const areaKm2 = computePinAreaKm2(finalRadiusRad, resolvedRadiusM);
   const cost = computeSurfacePinCost(kind, areaKm2);
   const isDraft = Boolean(opts?.isDraft);
   if (!isDraft && !canAfford(faction.resources, cost)) {
@@ -669,7 +697,7 @@ export function placeSimCityPinWithEscrow(
     localDir: dir,
     lat: Math.round(latDeg * 100) / 100,
     lon: Math.round(lonDeg * 100) / 100,
-    radiusRad,
+    radiusRad: finalRadiusRad,
     isManual: true,
     locked: true,
     deltaMW: ev.deltaMW,
@@ -688,6 +716,10 @@ export function placeSimCityPinWithEscrow(
     specialization: opts?.specialization,
     sitingBonusPct: ev.sitingBonusPct,
     sitingBonusReason: ev.sitingBonusReason,
+    domeColorHex: kind === 'dome_core' ? opts?.domeColorHex : undefined,
+    domeHeightM: kind === 'dome_core' ? opts?.domeHeightM : undefined,
+    craterDepthM: kind === 'dome_core' ? craterDepthM : undefined,
+    domeTier,
   };
 
   const nextFactions = isDraft
@@ -704,7 +736,13 @@ export function placeSimCityPinWithEscrow(
       : {
           ...b,
           voronoiCells: b.voronoiCells.map((c, j) =>
-            j !== cIdx ? c : { ...c, surfacePins: [...(c.surfacePins ?? []), pin] }
+            j !== cIdx
+              ? c
+              : {
+                  ...c,
+                  surfacePins: [...(c.surfacePins ?? []), pin],
+                  surfaceGraphVersion: (c.surfaceGraphVersion ?? 0) + 1,
+                }
           ),
         }
   );
@@ -1064,6 +1102,10 @@ export interface SurfacePinCustomizationPatch {
   specialization?: SurfacePinSpecialization;
   radiusRad?: number;
   resolvedRadiusM?: number;
+  domeColorHex?: string;
+  domeHeightM?: number;
+  craterDepthM?: number;
+  domeTier?: number;
 }
 
 export function updateSimCityPinCustomization(
@@ -1093,6 +1135,16 @@ export function updateSimCityPinCustomization(
     if ('densityCap' in patch) next.densityCap = patch.densityCap;
     if ('specialization' in patch) next.specialization = patch.specialization;
     if ('archTheme' in patch) next.archTheme = patch.archTheme ?? undefined;
+    if ('domeColorHex' in patch) next.domeColorHex = patch.domeColorHex;
+    if ('domeHeightM' in patch && typeof patch.domeHeightM === 'number' && Number.isFinite(patch.domeHeightM)) {
+      next.domeHeightM = patch.domeHeightM;
+    }
+    if ('craterDepthM' in patch && typeof patch.craterDepthM === 'number' && Number.isFinite(patch.craterDepthM)) {
+      next.craterDepthM = patch.craterDepthM;
+    }
+    if ('domeTier' in patch && typeof patch.domeTier === 'number' && Number.isFinite(patch.domeTier)) {
+      next.domeTier = patch.domeTier;
+    }
     if (
       typeof patch.radiusRad === 'number' &&
       Number.isFinite(patch.radiusRad) &&
@@ -1117,7 +1169,13 @@ export function updateSimCityPinCustomization(
           : {
               ...b,
               voronoiCells: b.voronoiCells.map((c, j) =>
-                j !== cIdx ? c : { ...c, surfacePins: nextPins }
+                j !== cIdx
+                  ? c
+                  : {
+                      ...c,
+                      surfacePins: nextPins,
+                      surfaceGraphVersion: (c.surfaceGraphVersion ?? 0) + 1,
+                    }
               ),
             }
       ),
@@ -1455,25 +1513,41 @@ export function advanceDailySimCityConstruction(
 
       bodyChanged = true;
       changed = true;
+      let cellCompleted = 0;
       const nextPins = c.surfacePins?.map((p) => {
         if (p.isDraft || (p.constructionDaysRemaining ?? 0) <= 0) return p;
         const nextRem = Math.max(0, (p.constructionDaysRemaining ?? 0) - elapsedDays);
-        if (nextRem === 0) completedCount++;
+        if (nextRem === 0) {
+          completedCount++;
+          cellCompleted++;
+        }
         return { ...p, constructionDaysRemaining: nextRem };
       });
       const nextRoads = c.surfaceRoads?.map((r) => {
         if (r.isDraft || (r.constructionDaysRemaining ?? 0) <= 0) return r;
         const nextRem = Math.max(0, (r.constructionDaysRemaining ?? 0) - elapsedDays);
-        if (nextRem === 0) completedCount++;
+        if (nextRem === 0) {
+          completedCount++;
+          cellCompleted++;
+        }
         return { ...r, constructionDaysRemaining: nextRem };
       });
       const nextUtils = c.surfaceUtilities?.map((u) => {
         if (u.isDraft || (u.constructionDaysRemaining ?? 0) <= 0) return u;
         const nextRem = Math.max(0, (u.constructionDaysRemaining ?? 0) - elapsedDays);
-        if (nextRem === 0) completedCount++;
+        if (nextRem === 0) {
+          completedCount++;
+          cellCompleted++;
+        }
         return { ...u, constructionDaysRemaining: nextRem };
       });
-      return { ...c, surfacePins: nextPins, surfaceRoads: nextRoads, surfaceUtilities: nextUtils };
+      return {
+        ...c,
+        surfacePins: nextPins,
+        surfaceRoads: nextRoads,
+        surfaceUtilities: nextUtils,
+        surfaceGraphVersion: cellCompleted > 0 ? (c.surfaceGraphVersion ?? 0) + 1 : c.surfaceGraphVersion,
+      };
     });
     return bodyChanged ? { ...b, voronoiCells: nextCells } : b;
   });
@@ -1537,7 +1611,7 @@ export function computePinEconomicImpact(
   const areaScale = isAreaMeasuredPinKind(pin.kind)
     ? Math.max(0.25, (pin.areaKm2 ?? REFERENCE_DISTRICT_AREA_KM2) / REFERENCE_DISTRICT_AREA_KM2)
     : 1;
-  const hab01 = cell.isOcean || isFloatingWaterPinKind(pin.kind) ? 0.72 : Math.max(0.05, cell.habitability ?? 0.65);
+  const hab01 = cell.isOcean || isFloatingWaterPinKind(pin.kind) ? 0.72 : computeEffectiveHabitabilityForPin(pin, cell, _body);
   const mult = Math.round((0.55 + 0.65 * hab01) * 100) / 100;
   const tracksPopulation = isResidentialPinKind(pin.kind);
 
@@ -1611,6 +1685,9 @@ export interface BuildingTooltipStats {
   connectivity?: PinConnectivityStatus;
   sitingBonusPct?: number;
   sitingBonusReason?: string;
+  insideActiveDome?: boolean;
+  domeMetrics?: DomeMetrics;
+  domeContents?: Array<{ id: string; label: string; kind: SurfacePinKind }>;
 }
 
 const HUB_BASE_EMPLOYMENT: Partial<Record<SurfacePinKind, number>> = {
@@ -1673,11 +1750,30 @@ export function computeBuildingTooltipStats(
 
   const districtId = pin.districtType ?? mapPinKindToDistrict(pin.kind);
   const def = districtId ? DISTRICTS[districtId] : null;
-  const hab01 = cell.isOcean || isFloatingWaterPinKind(pin.kind) ? 0.72 : Math.max(0.05, cell.habitability ?? 0.65);
+  const insideActiveDome =
+    pin.kind !== 'dome_core' &&
+    Boolean(findCoveringActiveDome(pin.localDir, cell, { excludePinId: pin.id }));
+  const hab01 = cell.isOcean || isFloatingWaterPinKind(pin.kind) ? 0.72 : computeEffectiveHabitabilityForPin(pin, cell, body);
   const mult = Math.round((0.55 + 0.65 * hab01) * 100) / 100;
   const areaScale = isAreaMeasuredPinKind(pin.kind)
     ? Math.max(0.25, (pin.areaKm2 ?? REFERENCE_DISTRICT_AREA_KM2) / REFERENCE_DISTRICT_AREA_KM2)
     : 1;
+  const estR = Math.max(120_000, (body.radiusEarth || 1) * 637_100);
+  const domeMetrics =
+    pin.kind === 'dome_core'
+      ? computeDomeMetrics(pin, cell, body, _state, estR)
+      : undefined;
+  const domeContents =
+    pin.kind === 'dome_core'
+      ? findPinsInsideDome(pin, [
+          ...(cell.surfacePins ?? []),
+          ...buildPregeneratedCityPins(body, cell, _state.seed, estR),
+        ]).map((ip) => ({
+          id: ip.id,
+          label: ip.label ?? SURFACE_PIN_CATALOG[ip.kind].label,
+          kind: ip.kind,
+        }))
+      : undefined;
 
   const impact = computePinEconomicImpact(pin, cell, body);
   const cityTotalPop = Math.max(1, cityTotals?.population ?? Math.max(impact.population, 100_000));
@@ -1713,9 +1809,11 @@ export function computeBuildingTooltipStats(
     outputs.population = Math.round((isPregen ? Math.max(0.5, impact.population / 3_500_000) : 1.0) * 10) / 10;
     inputs.energy = isPregen ? Math.max(1, Math.round((impact.population / 2_500_000) * 10) / 10) : 2;
     inputs.food = isPregen ? Math.max(1, Math.round((impact.population / 2_800_000) * 10) / 10) : 1.5;
-  } else if (pin.kind === 'dome_core') {
-    inputs.energy = 2;
-    inputs.oxygen = 1;
+  } else if (pin.kind === 'dome_core' && domeMetrics) {
+    inputs.energy = domeMetrics.energyUpkeepPerMo;
+    if (domeMetrics.oxygenUpkeepPerMo > 0) {
+      inputs.oxygen = domeMetrics.oxygenUpkeepPerMo;
+    }
   } else if (pin.kind === 'residential_brush') {
     outputs.population = Math.round(0.35 * areaScale * 10) / 10;
     outputs.money = Math.round(1.4 * areaScale * 10) / 10;
@@ -1730,7 +1828,6 @@ export function computeBuildingTooltipStats(
 
   applySpecializationModifiers(pin.kind, pin.subVariant, pin.specialization, inputs, outputs, research);
 
-  const estR = Math.max(120_000, (body.radiusEarth || 1) * 637_100);
   const conn = evaluateTileSpatialConnectivity(
     cell,
     body,
@@ -1799,12 +1896,44 @@ export function computeBuildingTooltipStats(
     inputs,
     outputs,
     research,
-    upkeepPowerMW: Math.max(0, Math.round(Math.max(0, -pin.deltaMW) * areaScale * 10) / 10),
+    upkeepPowerMW: domeMetrics
+      ? domeMetrics.energyUpkeepPerMo
+      : Math.max(0, Math.round(Math.max(0, -pin.deltaMW) * areaScale * 10) / 10),
     upkeepCredits: Math.round(pin.deltaUpkeep * areaScale * 10) / 10,
-    upkeepLifeSupport: styleLabel === 'Open-Air' ? 0 : Math.round((1 - hab01) * 3.5 * areaScale * 10) / 10,
+    upkeepLifeSupport: domeMetrics
+      ? domeMetrics.oxygenUpkeepPerMo
+      : styleLabel === 'Open-Air' ? 0 : Math.round((1 - hab01) * 3.5 * areaScale * 10) / 10,
     canBulldoze: true,
     connectivity: conn,
     sitingBonusPct: pin.sitingBonusPct,
     sitingBonusReason: pin.sitingBonusReason,
+    insideActiveDome,
+    domeMetrics,
+    domeContents,
   };
+}
+
+/** One-click helper for macro Tile Overview to erect a starting Pressurized Dome on a tile. */
+export function placeSingleDomeFromMacro(
+  state: GameState,
+  factionId: string,
+  bodyId: string,
+  cellId: string
+): PlaceEscrowResult {
+  const body = state.bodies.find((b) => b.id === bodyId);
+  const cell = body?.voronoiCells.find((c) => c.id === cellId);
+  if (!body || !cell) return { state, ok: false, reason: 'Invalid tile' };
+  const resolvedR = Math.max(120_000, (body.radiusEarth || 1) * 637_100);
+  const radiusRad = 520 / resolvedR;
+  return placeSimCityPinWithEscrow(
+    state,
+    factionId,
+    bodyId,
+    cellId,
+    'dome_core',
+    cell.localDir ?? cell.dir,
+    radiusRad,
+    resolvedR,
+    { subVariant: 'surface_dome', domeHeightM: 165 }
+  );
 }

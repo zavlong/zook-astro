@@ -717,9 +717,10 @@ export function createCanvasPropState(
     usage: GPUBufferUsage.STORAGE | GPUBufferUsage.INDIRECT | GPUBufferUsage.COPY_DST,
   });
 
+  const DOME_INSTANCE_STRIDE = 48; // 3 × vec4<f32>: posAndHeight, radMeta, tintAndStyle
   const domeInstancesBuf = device.createBuffer({
     label: 'terrainDomeInstancesBuf',
-    size: DOME_MAX_INSTANCES * CITY_INSTANCE_STRIDE,
+    size: DOME_MAX_INSTANCES * DOME_INSTANCE_STRIDE,
     usage: GPUBufferUsage.STORAGE,
   });
   const domeIndirectResetU32 = new Uint32Array(2 * 5);

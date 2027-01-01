@@ -92,6 +92,11 @@ export function LandingZoneModal({
                   In Orbit · {DEORBIT_DAYS}d De-Orbit
                 </Badge>
               )}
+              {(fleet.passengerCapacity ?? 0) > 0 && (
+                <Badge tone="signal" variant="soft">
+                  {fleet.passengerCapacity!.toLocaleString()} Colonists
+                </Badge>
+              )}
             </div>
           </div>
           <button
@@ -149,6 +154,7 @@ export function LandingZoneModal({
           {sites.map(({ cell, owner, ov, reach, effectiveAllowed }) => {
             const isSel = cell.id === selectedCellId;
             const pending = Boolean(cell.pendingClaim);
+            const isFriendly = owner?.id === player.id;
             const claimable = !owner && !pending && effectiveAllowed;
             return (
               <button
@@ -172,7 +178,7 @@ export function LandingZoneModal({
                   )}
                   {owner && (
                     <span className="font-mono text-[9px] font-semibold" style={{ color: owner.colorHex }}>
-                      {owner.shortName}
+                      {isFriendly ? 'Migrate (Reuse)' : owner.shortName}
                     </span>
                   )}
                   {pending && (
@@ -211,10 +217,23 @@ export function LandingZoneModal({
               variant="primary"
               size="sm"
               icon={<Rocket className="size-3.5" />}
-              disabled={!selected || Boolean(selected.owner || selected.cell.pendingClaim || !selected.reach.allowed)}
+              disabled={
+                !selected ||
+                Boolean(
+                  selected.cell.pendingClaim ||
+                    (selected.owner && selected.owner.id !== player.id) ||
+                    (!selected.owner && !selected.effectiveAllowed)
+                )
+              }
               onClick={() => selected && onDeploy(selected.cell.id)}
             >
-              {isAlreadyHere ? `Deploy Here (${DEORBIT_DAYS}d)` : 'Dispatch & Deploy'}
+              {selected?.owner?.id === player.id
+                ? isAlreadyHere
+                  ? `Migrate (+${Math.round((fleet.passengerCapacity ?? 15000) / 1000)}K · Reuse)`
+                  : 'Dispatch Migration (Reuse)'
+                : isAlreadyHere
+                  ? `Deploy Here (${DEORBIT_DAYS}d)`
+                  : 'Dispatch & Deploy'}
             </Button>
           </div>
         </div>

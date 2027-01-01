@@ -13,6 +13,11 @@
 
 import { X } from 'lucide-react';
 import { cx } from '../../core/utils/cx';
+import {
+  DOME_COLOR_PRESETS,
+  MAX_DOME_HEIGHT_M,
+  MIN_DOME_HEIGHT_M,
+} from '../sim/domeMechanics';
 import { isAreaMeasuredPinKind } from '../sim/simCityEngine';
 import type {
   SurfaceBridgeStyle,
@@ -70,6 +75,11 @@ export interface SimCityCustomizePopoverProps {
   utilityUnderground: boolean;
   openAirFarmLocked?: boolean;
   unlockedTechs: readonly string[];
+  domeHeightM?: number;
+  domeColorHex?: string;
+  empireColorHex?: string;
+  onSetDomeHeightM?: (h: number) => void;
+  onSetDomeColorHex?: (hex: string) => void;
   onSelectTool: (tool: TerrainEditTool) => void;
   onSetBrushMult: (mult: number) => void;
   onSetSubVariant: (v: SurfacePinSubVariant) => void;
@@ -102,6 +112,11 @@ export function SimCityCustomizePopover({
   utilityUnderground,
   openAirFarmLocked = false,
   unlockedTechs,
+  domeHeightM = 165,
+  domeColorHex = '#38bdf8',
+  empireColorHex,
+  onSetDomeHeightM,
+  onSetDomeColorHex,
   onSelectTool,
   onSetBrushMult,
   onSetSubVariant,
@@ -225,25 +240,78 @@ export function SimCityCustomizePopover({
       )}
 
       {isDome && (
-        <div className="flex flex-col gap-1">
-          <span className={sectionTitle}>Dome Variant</span>
-          <div className="flex flex-wrap gap-1">
-            <button
-              type="button"
-              onClick={() => onSetSubVariant('surface_dome')}
-              className={chip(subVariant !== 'crater_dome')}
-            >
-              Surface Dome
-            </button>
-            <button
-              type="button"
-              onClick={() => onSetSubVariant('crater_dome')}
-              className={chip(subVariant === 'crater_dome')}
-              title="Spans steep crater rims & basins with -15% upkeep"
-            >
-              Crater Dome (Steep/Rims)
-            </button>
+        <div className="flex flex-col gap-1.5">
+          <div className="flex flex-col gap-1">
+            <span className={sectionTitle}>Dome Variant</span>
+            <div className="flex flex-wrap gap-1">
+              <button
+                type="button"
+                onClick={() => onSetSubVariant('surface_dome')}
+                className={chip(subVariant !== 'crater_dome')}
+              >
+                Surface Dome
+              </button>
+              <button
+                type="button"
+                onClick={() => onSetSubVariant('crater_dome')}
+                className={chip(subVariant === 'crater_dome')}
+                title="Locks radius to crater rim & adds flat-top roof clearance slider (-15% upkeep)"
+              >
+                Crater Dome (Flat-Top)
+              </button>
+            </div>
           </div>
+          {onSetDomeHeightM && (
+            <label className="flex flex-col gap-0.5">
+              <div className="flex items-center justify-between">
+                <span className={sectionTitle}>
+                  {subVariant === 'crater_dome' ? 'Roof Height / Clearance (h)' : 'Dome Height (h)'}
+                </span>
+                <span className="font-mono text-[8.5px] text-signal zk-num">{Math.round(domeHeightM)} m</span>
+              </div>
+              <input
+                type="range"
+                min={MIN_DOME_HEIGHT_M}
+                max={MAX_DOME_HEIGHT_M}
+                step={5}
+                value={Math.round(domeHeightM)}
+                aria-label="Dome height"
+                onChange={(e) => onSetDomeHeightM(Number(e.target.value))}
+                className="w-full h-1 accent-sky-400 cursor-pointer"
+              />
+            </label>
+          )}
+          {onSetDomeColorHex && (
+            <div className="flex flex-col gap-1">
+              <span className={sectionTitle}>Glass / Strut Tint</span>
+              <div className="flex items-center gap-1 flex-wrap">
+                {DOME_COLOR_PRESETS.map((p) => (
+                  <button
+                    key={p.hex}
+                    type="button"
+                    title={p.label}
+                    onClick={() => onSetDomeColorHex(p.hex)}
+                    style={{ backgroundColor: p.hex }}
+                    className={cx(
+                      'size-5 rounded-full border cursor-pointer transition-transform',
+                      domeColorHex.toLowerCase() === p.hex.toLowerCase()
+                        ? 'border-white scale-110 ring-1 ring-white/80'
+                        : 'border-white/25 hover:scale-110'
+                    )}
+                  />
+                ))}
+                {empireColorHex && (
+                  <button
+                    type="button"
+                    onClick={() => onSetDomeColorHex(empireColorHex)}
+                    className={chip(domeColorHex.toLowerCase() === empireColorHex.toLowerCase())}
+                  >
+                    Empire
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
         </div>
       )}
 

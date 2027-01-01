@@ -330,119 +330,184 @@ export interface TileSpatialConnectivity {
   totalPins: number;
 }
 
-function bfsReachablePinIndices(
+export interface SurfaceGraph {
+  versionKey: string;
+  pinIds: string[];
+  roadParent: number[];
+  powerParent: number[];
+  oxygenParent: number[];
+  connectivity: TileSpatialConnectivity;
+}
+
+class UnionFind {
+  parent: number[];
+  rank: number[];
+  constructor(n: number) {
+    this.parent = Array.from({ length: n }, (_, i) => i);
+    this.rank = new Array<number>(n).fill(0);
+  }
+  find(x: number): number {
+    let r = x;
+    while (this.parent[r] !== r) r = this.parent[r];
+    let c = x;
+    while (this.parent[c] !== r) {
+      const next = this.parent[c];
+      this.parent[c] = r;
+      c = next;
+    }
+    return r;
+  }
+  union(a: number, b: number): void {
+    const ra = this.find(a);
+    const rb = this.find(b);
+    if (ra === rb) return;
+    if (this.rank[ra] < this.rank[rb]) this.parent[ra] = rb;
+    else if (this.rank[ra] > this.rank[rb]) this.parent[rb] = ra;
+    else {
+      this.parent[rb] = ra;
+      this.rank[ra]++;
+    }
+  }
+}
+
+function buildUnionFindConnectivity(
   pins: readonly SurfacePin[],
   rootIndices: readonly number[],
   edgeLines: readonly { points: readonly [number, number, number][] }[],
   resolvedRadiusM: number,
   allowMarineHop: boolean
-): Set<number> {
+): { parent: number[]; reached: Set<number> } {
+  const n = pins.length;
+  const uf = new UnionFind(n);
   const reached = new Set<number>();
-  const queue: number[] = [];
-  for (const r of rootIndices) {
-    if (!reached.has(r)) {
-      reached.add(r);
-      queue.push(r);
-    }
-  }
-  if (queue.length === 0) return reached;
+  if (n === 0 || rootIndices.length === 0) return { parent: uf.parent, reached };
 
   const adjTol = 420 / resolvedRadiusM;
   const marineTol = 1800 / resolvedRadiusM;
   const pinLinePad = 260 / resolvedRadiusM;
   const lineLineTol = 220 / resolvedRadiusM;
 
-  // Build connected components of active lines
-  const activeLines = edgeLines.filter((l) => l.points.length >= 2);
-  const lineToPins: number[][] = activeLines.map(() => []);
-  const pinToLines: number[][] = pins.map(() => []);
-  for (let li = 0; li < activeLines.length; li++) {
-    const pts = activeLines[li].points;
-    for (let pi = 0; pi < pins.length; pi++) {
-      if (pinTouchesPolyline(pins[pi], pts, pinLinePad)) {
-        lineToPins[li].push(pi);
-        pinToLines[pi].push(li);
-      }
-    }
-  }
-  const visitedLines = new Set<number>();
-
-  while (queue.length > 0) {
-    const cur = queue.shift()!;
-    const pA = pins[cur];
-    const isDraftA = Boolean(pA.isDraft);
-
-    // 1. Direct physical adjacency (+ marine ferry hop for floating/seaport)
-    for (let nb = 0; nb < pins.length; nb++) {
-      if (reached.has(nb)) continue;
-      const pB = pins[nb];
-      if (isDraftA && !pB.isDraft) continue;
+  // 1. Direct physical pin adjacency (+ marine ferry hop for floating/seaport)
+  for (let i = 0; i < n; i++) {
+    const pA = pins[i];
+    if (pA.isDraft) continue;
+    for (let j = i + 1; j < n; j++) {
+      const pB = pins[j];
+      if (pB.isDraft) continue;
       const d = angularDistRad(pA.localDir, pB.localDir);
       const touchAdj = d <= pA.radiusRad + pB.radiusRad + adjTol;
       const touchMarine =
         allowMarineHop && MARINE_KINDS.has(pA.kind) && MARINE_KINDS.has(pB.kind) && d <= marineTol;
-      if (touchAdj || touchMarine) {
-        reached.add(nb);
-        queue.push(nb);
-      }
+      if (touchAdj || touchMarine) uf.union(i, j);
     }
+  }
 
-    // 2. Transit via road/utility polyline graph (only non-draft pins propagate through lines)
-    if (isDraftA) continue;
-    const lineQueue: number[] = [];
-    for (const li of pinToLines[cur]) {
-      if (!visitedLines.has(li)) {
-        visitedLines.add(li);
-        lineQueue.push(li);
+  // 2. Union pins linked by road/corridor/utility polylines using Union-Find (NO A*!)
+  const activeLines = edgeLines.filter((l) => l.points.length >= 2);
+  if (activeLines.length > 0) {
+    const lineUf = new UnionFind(activeLines.length);
+    for (let i = 0; i < activeLines.length; i++) {
+      for (let j = i + 1; j < activeLines.length; j++) {
+        if (polylinesTouch(activeLines[i].points, activeLines[j].points, lineLineTol)) {
+          lineUf.union(i, j);
+        }
       }
     }
-    while (lineQueue.length > 0) {
-      const li = lineQueue.shift()!;
-      for (const np of lineToPins[li]) {
-        if (!reached.has(np)) {
-          reached.add(np);
-          queue.push(np);
-        }
-      }
-      for (let lj = 0; lj < activeLines.length; lj++) {
-        if (visitedLines.has(lj)) continue;
-        if (polylinesTouch(activeLines[li].points, activeLines[lj].points, lineLineTol)) {
-          visitedLines.add(lj);
-          lineQueue.push(lj);
-        }
+    const compAnchorPin = new Map<number, number>();
+    for (let li = 0; li < activeLines.length; li++) {
+      const pts = activeLines[li].points;
+      const comp = lineUf.find(li);
+      for (let pi = 0; pi < n; pi++) {
+        if (pins[pi].isDraft) continue;
+        if (!pinTouchesPolyline(pins[pi], pts, pinLinePad)) continue;
+        const prev = compAnchorPin.get(comp);
+        if (prev === undefined) compAnchorPin.set(comp, pi);
+        else uf.union(prev, pi);
       }
     }
   }
 
-  return reached;
+  const rootComponents = new Set<number>();
+  for (const r of rootIndices) {
+    if (r >= 0 && r < n) rootComponents.add(uf.find(r));
+  }
+  for (let i = 0; i < n; i++) {
+    if (rootComponents.has(uf.find(i))) reached.add(i);
+  }
+  return { parent: uf.parent, reached };
 }
 
-/**
- * Evaluates road/logistics, power-line, and pressurized O₂ pipeline connectivity
- * for every pin on a tile. Connected nodes run at 100%; isolated suffer ~50%
- * road penalty, -30% no-power penalty, and (on unbreathable worlds) -30% no-O₂ penalty.
- */
-export function evaluateTileSpatialConnectivity(
+const surfaceGraphWeakCache = new WeakMap<VoronoiCell, { key: string; graph: SurfaceGraph }>();
+const surfaceGraphKeyCache = new Map<string, { key: string; graph: SurfaceGraph }>();
+
+function makeSurfaceGraphKey(
   cell: VoronoiCell,
   body: WorldBody,
   pregenPins: readonly SurfacePin[],
   resolvedRadiusM: number
-): TileSpatialConnectivity {
+): string {
+  const pins = cell.surfacePins ?? [];
+  const roads = cell.surfaceRoads ?? [];
+  const utils = cell.surfaceUtilities ?? [];
+  const draftCount =
+    pins.filter((p) => p.isDraft).length +
+    roads.filter((r) => r.isDraft).length +
+    utils.filter((u) => u.isDraft).length;
+  const builtCount =
+    pins.filter((p) => (p.constructionDaysRemaining ?? 0) <= 0).length +
+    roads.filter((r) => (r.constructionDaysRemaining ?? 0) <= 0).length +
+    utils.filter((u) => (u.constructionDaysRemaining ?? 0) <= 0).length;
+  const domeCount = pins.filter((p) => p.kind === 'dome_core' && !p.isDraft).length;
+  return `${body.id}|${cell.id}|v${cell.surfaceGraphVersion ?? 0}|p${pins.length}|pg${pregenPins.length}|r${roads.length}|u${utils.length}|d${draftCount}|b${builtCount}|dm${domeCount}|R${Math.round(resolvedRadiusM)}|ox${doesTileRequireOxygenGrid(cell, body) ? 1 : 0}`;
+}
+
+/**
+ * Event-driven cached `SurfaceGraph` built with Union-Find over pin adjacency and
+ * road/tube/utility links. Automatically invalidates only on dirty events
+ * (`surfaceGraphVersion` bump or structural count changes) — zero per-frame rebuilds.
+ */
+export function getOrBuildTileSurfaceGraph(
+  cell: VoronoiCell,
+  body: WorldBody,
+  pregenPins: readonly SurfacePin[],
+  resolvedRadiusM: number
+): SurfaceGraph {
+  const key = makeSurfaceGraphKey(cell, body, pregenPins, resolvedRadiusM);
+  const weakHit = surfaceGraphWeakCache.get(cell);
+  if (weakHit && weakHit.key === key) return weakHit.graph;
+
+  const mapId = `${body.id}:${cell.id}`;
+  const keyHit = surfaceGraphKeyCache.get(mapId);
+  if (keyHit && keyHit.key === key) {
+    surfaceGraphWeakCache.set(cell, keyHit);
+    return keyHit.graph;
+  }
+
   const R = Math.max(1000, resolvedRadiusM);
   const requiresOxygen = doesTileRequireOxygenGrid(cell, body);
   const allPins = [...(cell.surfacePins ?? []), ...pregenPins];
   const byPinId: Record<string, PinConnectivityStatus> = {};
 
   if (allPins.length === 0) {
-    return {
-      requiresOxygen,
-      byPinId,
-      connectedCount: 0,
-      isolatedCount: 0,
-      unpoweredCount: 0,
-      noOxygenCount: 0,
-      totalPins: 0,
+    const emptyGraph: SurfaceGraph = {
+      versionKey: key,
+      pinIds: [],
+      roadParent: [],
+      powerParent: [],
+      oxygenParent: [],
+      connectivity: {
+        requiresOxygen,
+        byPinId,
+        connectedCount: 0,
+        isolatedCount: 0,
+        unpoweredCount: 0,
+        noOxygenCount: 0,
+        totalPins: 0,
+      },
     };
+    surfaceGraphWeakCache.set(cell, { key, graph: emptyGraph });
+    surfaceGraphKeyCache.set(mapId, { key, graph: emptyGraph });
+    return emptyGraph;
   }
 
   const activeRoads: SurfaceRoadStroke[] = (cell.surfaceRoads ?? []).filter((r) => !r.isDraft);
@@ -453,7 +518,6 @@ export function evaluateTileSpatialConnectivity(
 
   const isEarthTile = Boolean(body.isHomeworld && !cell.isIce);
 
-  // Anchor roots for Road / Logistics connectivity
   let roadRoots = allPins
     .map((p, idx) => (!p.isDraft && ANCHOR_KINDS.has(p.kind) ? idx : -1))
     .filter((i) => i >= 0);
@@ -461,7 +525,6 @@ export function evaluateTileSpatialConnectivity(
     roadRoots = allPins.map((_, idx) => idx);
   }
 
-  // Power source roots
   const powerRoots = allPins
     .map((p, idx) => {
       if (p.isDraft) return -1;
@@ -473,7 +536,6 @@ export function evaluateTileSpatialConnectivity(
     })
     .filter((i) => i >= 0);
 
-  // Oxygen source roots (only needed when requiresOxygen === true)
   const oxygenRoots = allPins
     .map((p, idx) => {
       if (p.isDraft) return -1;
@@ -483,16 +545,11 @@ export function evaluateTileSpatialConnectivity(
     })
     .filter((i) => i >= 0);
 
-  const roadReached = bfsReachablePinIndices(allPins, roadRoots, activeRoads, R, true);
-  const powerReached =
-    powerRoots.length > 0
-      ? bfsReachablePinIndices(allPins, powerRoots, powerLines, R, false)
-      : new Set<number>();
-  const oxygenReached = !requiresOxygen
-    ? new Set<number>(allPins.map((_, i) => i))
-    : oxygenRoots.length > 0
-      ? bfsReachablePinIndices(allPins, oxygenRoots, oxygenLines, R, false)
-      : new Set<number>();
+  const roadUF = buildUnionFindConnectivity(allPins, roadRoots, activeRoads, R, true);
+  const powerUF = buildUnionFindConnectivity(allPins, powerRoots, powerLines, R, false);
+  const oxygenUF = !requiresOxygen
+    ? { parent: allPins.map((_, i) => i), reached: new Set<number>(allPins.map((_, i) => i)) }
+    : buildUnionFindConnectivity(allPins, oxygenRoots, oxygenLines, R, false);
 
   let connectedCount = 0;
   let isolatedCount = 0;
@@ -501,9 +558,9 @@ export function evaluateTileSpatialConnectivity(
 
   for (let i = 0; i < allPins.length; i++) {
     const pin = allPins[i];
-    const roadConnected = roadReached.has(i);
-    const powerConnected = powerReached.has(i);
-    const oxygenConnected = !requiresOxygen || oxygenReached.has(i);
+    const roadConnected = roadUF.reached.has(i);
+    const powerConnected = powerUF.reached.has(i);
+    const oxygenConnected = !requiresOxygen || oxygenUF.reached.has(i);
 
     let connectivityMult = 1.0;
     const badges: string[] = [];
@@ -539,13 +596,37 @@ export function evaluateTileSpatialConnectivity(
     };
   }
 
-  return {
-    requiresOxygen,
-    byPinId,
-    connectedCount,
-    isolatedCount,
-    unpoweredCount,
-    noOxygenCount,
-    totalPins: allPins.length,
+  const graph: SurfaceGraph = {
+    versionKey: key,
+    pinIds: allPins.map((p) => p.id),
+    roadParent: roadUF.parent,
+    powerParent: powerUF.parent,
+    oxygenParent: oxygenUF.parent,
+    connectivity: {
+      requiresOxygen,
+      byPinId,
+      connectedCount,
+      isolatedCount,
+      unpoweredCount,
+      noOxygenCount,
+      totalPins: allPins.length,
+    },
   };
+  const entry = { key, graph };
+  surfaceGraphWeakCache.set(cell, entry);
+  surfaceGraphKeyCache.set(mapId, entry);
+  return graph;
+}
+
+/**
+ * Evaluates road/logistics, power-line, and pressurized O₂ pipeline connectivity
+ * for every pin on a tile via the cached event-driven Union-Find `SurfaceGraph`.
+ */
+export function evaluateTileSpatialConnectivity(
+  cell: VoronoiCell,
+  body: WorldBody,
+  pregenPins: readonly SurfacePin[],
+  resolvedRadiusM: number
+): TileSpatialConnectivity {
+  return getOrBuildTileSurfaceGraph(cell, body, pregenPins, resolvedRadiusM).connectivity;
 }

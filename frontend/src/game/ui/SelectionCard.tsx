@@ -55,7 +55,12 @@ import {
   isFleetInTransit,
 } from '../sim/fleetTransit';
 import { evaluateBodyAccess, canBuildShipAtBody } from '../sim/habitabilityRules';
-import { previewColonizeDispatch } from '../sim/colonization';
+import { findBestIdleColonyShip, previewColonizeDispatch } from '../sim/colonization';
+import {
+  findAvailableDomeForAutoQueue,
+  isDistrictNonIndustrial,
+  isTileUninhabitableForOpenAir,
+} from '../sim/domeMechanics';
 import { evaluateFleetUpgrade, formatShipTier } from '../sim/shipRefit';
 import { computePlanetMacroRollup, computeTileOverview, formatGasFormula } from '../sim/tileOverview';
 import { evaluateTileClaimReachability } from '../sim/tileReachability';
@@ -87,6 +92,7 @@ export interface SelectionCardProps {
   onDestroyDistrict?: (bodyId: string, cellId: string) => void;
   onReplaceDistrict?: (bodyId: string, cellId: string, nextDistrict: DistrictType) => void;
   onRenameTile?: (bodyId: string, cellId: string, newName: string) => void;
+  onBuildDome?: (bodyId: string, cellId: string) => void;
   onColonizeTile?: (bodyId: string, cellId: string) => void;
   onCancelPendingClaim?: (bodyId: string, cellId: string) => void;
   onRerouteHoldingShip?: (fleetId: string, nextCellId: string) => void;
@@ -108,6 +114,7 @@ export function SelectionCard({
   onDestroyDistrict,
   onReplaceDistrict,
   onRenameTile,
+  onBuildDome,
   onColonizeTile,
   onCancelPendingClaim,
   onRerouteHoldingShip,
@@ -833,6 +840,21 @@ export function SelectionCard({
                       </span>
                     )}
                   </Button>
+                  {isPlayerOwned && onColonizeTile && (() => {
+                    const migShip = findBestIdleColonyShip(state, player.id, body.id);
+                    if (!migShip || (migShip.passengerCapacity ?? 0) <= 0) return null;
+                    return (
+                      <Button
+                        size="xs"
+                        variant="accent"
+                        icon={<Rocket className="size-3" />}
+                        title={`Forced Migration via ${migShip.name} (+${migShip.passengerCapacity!.toLocaleString()} colonists, ship reused)`}
+                        onClick={() => onColonizeTile(body.id, cell.id)}
+                      >
+                        Migrate (+{Math.round(migShip.passengerCapacity! / 1000)}K)
+                      </Button>
+                    );
+                  })()}
                 </div>
               )}
 
@@ -943,8 +965,27 @@ export function SelectionCard({
               })()}
 
               {/* Build districts ONLY after tile is claimed by the player */}
-              {buildable && (
+              {buildable && (() => {
+                const hostileOpenAir = isTileUninhabitableForOpenAir(cell, body);
+                const estR = Math.max(120_000, (body.radiusEarth || 1) * 637_100);
+                const availDome = hostileOpenAir ? findAvailableDomeForAutoQueue(cell, estR) : null;
+                return (
                 <div className="flex flex-col gap-1">
+                  {cell.bootstrapMonthsRemaining && cell.bootstrapMonthsRemaining > 0 && (
+                    <div className="rounded-sm border border-ok/40 bg-ok/10 px-2 py-1 font-mono text-[9px] text-ok">
+                      Outpost Bootstrap ({cell.bootstrapMonthsRemaining}m grace period)
+                    </div>
+                  )}
+                  {hostileOpenAir && !availDome && (
+                    <div className="rounded-sm border border-warn/45 bg-warn/10 px-2 py-1.5 flex items-center justify-between gap-2 font-mono text-[9px] text-warn">
+                      <span>Build a Pressurized Dome first for habitable districts.</span>
+                      {onBuildDome && (
+                        <Button size="xs" variant="accent" onClick={() => onBuildDome(body.id, cell.id)}>
+                          Build Dome
+                        </Button>
+                      )}
+                    </div>
+                  )}
                   {(cell.isOcean || cell.isIce) && (
                     <div className="flex items-center gap-1.5 font-mono text-[8.5px] uppercase tracking-wider text-ink-3">
                       {cell.isOcean && <Badge tone="signal" variant="soft">FLOATING</Badge>}
@@ -952,7 +993,8 @@ export function SelectionCard({
                     </div>
                   )}
                   {DISTRICT_LIST.map((def) => {
-                    const blockReason = isDistrictBlocked(def);
+                    const needsDome = hostileOpenAir && isDistrictNonIndustrial(def.id) && !availDome;
+                    const blockReason = isDistrictBlocked(def) ?? (needsDome ? 'Build a Pressurized Dome first' : null);
                     const techOk = !blockReason;
                     const afford = canAfford(player.resources, def.cost);
                     return (
@@ -964,6 +1006,9 @@ export function SelectionCard({
                           <div className="flex items-center gap-1.5">
                             <DistrictIcon district={def.id} size={12} className="text-signal" />
                             <span className="text-[11px] font-medium text-ink truncate">{def.label}</span>
+                            {needsDome && (
+                              <span className="text-[7.5px] font-mono text-warn uppercase">Dome</span>
+                            )}
                           </div>
                           <ResourceCostStrip cost={def.cost} resources={player.resources} iconSize={10} />
                           <ResourceFlowStrip inputs={def.inputs} outputs={def.outputs} research={def.research} iconSize={10} />
@@ -988,7 +1033,8 @@ export function SelectionCard({
                     );
                   })}
                 </div>
-              )}
+                );
+              })()}
 
               {/* Spaceport Ship Launch Queue (collapse zero-g hulls!) */}
               {cell.district === 'spaceport' && cell.ownerFactionId === player.id && (
@@ -1498,12 +1544,17 @@ export function SelectionCard({
                         </span>
                       </div>
                     </div>
-                    {(etaBadge || hasRoute || modTag) && (
+                    {(etaBadge || hasRoute || modTag || (fl.passengerCapacity ?? 0) > 0) && (
                       <div className="flex items-center justify-between gap-1.5 pt-1 border-t border-line/60">
-                        <div className="flex items-center gap-1.5">
+                        <div className="flex items-center gap-1.5 flex-wrap">
                           {etaBadge && (
                             <span className="px-1.5 py-px rounded-[3px] bg-accent/15 border border-accent/40 font-mono text-[9px] text-accent">
                               ETA {etaBadge}
+                            </span>
+                          )}
+                          {(fl.passengerCapacity ?? 0) > 0 && (
+                            <span className="px-1.5 py-px rounded-[3px] bg-ok/15 border border-ok/40 font-mono text-[8.5px] text-ok">
+                              Colonists: {Math.round(fl.passengerCapacity! / 1000)}K
                             </span>
                           )}
                           {modTag && (
