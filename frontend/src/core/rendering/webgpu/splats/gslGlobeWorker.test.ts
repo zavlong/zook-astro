@@ -52,21 +52,46 @@ describe('gslGlobeWorker procedural 3DGS generators', () => {
     }
   });
 
-  it('generates 3 stratified Fibonacci volumetric cloud shells with zonal anisotropy', () => {
-    const data = generateGslGlobeWorkerData({ kind: 'clouds', count: 300, seed: 42, radius: 1.0 });
-    expect(data.centers.length).toBe(300 * 3);
-    expect(data.scales.length).toBe(300 * 3);
-    expect(data.quaternions.length).toBe(300 * 4);
-    expect(data.opacities.length).toBe(300);
+  it('generates 5 stratified Fibonacci volumetric cloud shells (1.009..1.032 Rp) with curl-stretched anisotropy', () => {
+    expect(GSL_CLOUD_SHELL_RADII).toEqual([1.009, 1.014, 1.019, 1.025, 1.032]);
 
-    const minR = Math.min(...GSL_CLOUD_SHELL_RADII) - 0.005;
-    const maxR = Math.max(...GSL_CLOUD_SHELL_RADII) + 0.005;
+    const count = 500;
+    const data = generateGslGlobeWorkerData({ kind: 'clouds', count, seed: 42, radius: 1.0 });
+    expect(data.centers.length).toBe(count * 3);
+    expect(data.scales.length).toBe(count * 3);
+    expect(data.quaternions.length).toBe(count * 4);
+    expect(data.opacities.length).toBe(count);
+
+    const shellCounts = [0, 0, 0, 0, 0];
+    const shellAspectSums = [0, 0, 0, 0, 0];
+    const q = new THREE.Quaternion();
+    const localZ = new THREE.Vector3();
+    const radial = new THREE.Vector3();
     let zonalLongerCount = 0;
 
-    for (let i = 0; i < 300; i++) {
-      const r = Math.hypot(data.centers[i * 3], data.centers[i * 3 + 1], data.centers[i * 3 + 2]);
-      expect(r).toBeGreaterThanOrEqual(minR);
-      expect(r).toBeLessThanOrEqual(maxR);
+    for (let i = 0; i < count; i++) {
+      const shellIdx = i % 5;
+      const expectedR = GSL_CLOUD_SHELL_RADII[shellIdx];
+      const cx = data.centers[i * 3];
+      const cy = data.centers[i * 3 + 1];
+      const cz = data.centers[i * 3 + 2];
+      const r = Math.hypot(cx, cy, cz);
+
+      // Each puff stays tightly inside its own altitude deck (no inter-shell bleed).
+      expect(Math.abs(r - expectedR)).toBeLessThanOrEqual(0.0015);
+      shellCounts[shellIdx]++;
+
+      q.set(
+        data.quaternions[i * 4],
+        data.quaternions[i * 4 + 1],
+        data.quaternions[i * 4 + 2],
+        data.quaternions[i * 4 + 3]
+      );
+      expect(q.length()).toBeCloseTo(1.0, 4);
+
+      radial.set(cx / r, cy / r, cz / r);
+      localZ.set(0, 0, 1).applyQuaternion(q);
+      expect(localZ.dot(radial)).toBeGreaterThan(0.999);
 
       const sx = data.scales[i * 3];
       const sy = data.scales[i * 3 + 1];
@@ -74,14 +99,25 @@ describe('gslGlobeWorker procedural 3DGS generators', () => {
       expect(sx).toBeGreaterThan(sz);
       expect(sy).toBeGreaterThan(sz);
       if (sx > sy) zonalLongerCount++;
+      shellAspectSums[shellIdx] += sx / Math.max(1e-6, sy);
       expect(data.opacities[i]).toBeCloseTo(0.85, 5);
     }
 
-    // Majority of trade-wind/cirrus cloud ellipsoids should be zonally elongated (sx > sy).
-    expect(zonalLongerCount).toBeGreaterThan(240);
+    // All 5 decks evenly populated (100 puffs per deck).
+    expect(shellCounts).toEqual([100, 100, 100, 100, 100]);
+
+    // Majority of trade-wind/cyclone/cirrus cloud ellipsoids are elongated along flow.
+    expect(zonalLongerCount).toBeGreaterThan(420);
+
+    // Upper cirrus veils (shell 4) have noticeably higher stretch anisotropy than low cumulus (shell 0).
+    const lowCumulusAspect = shellAspectSums[0] / shellCounts[0];
+    const upperCirrusAspect = shellAspectSums[4] / shellCounts[4];
+    expect(upperCirrusAspect).toBeGreaterThan(lowCumulusAspect * 1.8);
 
     // Deterministic output for identical seed.
-    const dup = buildGlobeCloudProceduralSplats(300, 42, 1.0);
+    const dup = buildGlobeCloudProceduralSplats(count, 42, 1.0);
     expect(dup.centers).toEqual(data.centers);
+    expect(dup.scales).toEqual(data.scales);
+    expect(dup.quaternions).toEqual(data.quaternions);
   });
 });

@@ -123,6 +123,7 @@ export class GslGlobeController {
   private readonly physA = new THREE.Vector4(0.48, 273.15, 0.35, 1.0);
   private readonly flagsA = new THREE.Vector4(1.0, 1.0, 0.0, 0.0);
   private readonly tuningA = new THREE.Vector4(1.0, 42.0, 0.0, 0.0);
+  private readonly cloudShadowA = new THREE.Vector4(0.45, 0.12, 0.0, 1.0);
   private readonly cloudParams = new THREE.Vector4(0.45, 1.0, 1.0, 0.0);
   private readonly motionParams = new THREE.Vector4(1.0, 42.0, 0.12, 0.0);
 
@@ -250,6 +251,8 @@ export class GslGlobeController {
     this.tuningA.x = cfg.splatSizeScale;
     this.cloudParams.x = cfg.palette.isNoSurface ? 0.0 : cfg.cloudCoverage;
     this.cloudParams.z = cfg.splatSizeScale;
+    this.cloudShadowA.x = this.cloudParams.x;
+    this.cloudShadowA.w = cfg.displayLayer === 0 && !cfg.palette.isNoSurface && cfg.cloudCoverage > 0.005 ? 1.0 : 0.0;
     this.lightDir.copy(cfg.lightDir);
     if (cfg.colonyIntensity !== undefined) {
       this.flagsA.w = cfg.colonyIntensity;
@@ -296,11 +299,13 @@ export class GslGlobeController {
     this.tuningA.y = params.planetSeed & 0xffff;
     this.tuningA.z = palette.isNoSurface ? 1.0 : 0.0;
 
+    const bandFactor = Math.min(1, Math.max(0, (params.rotationBands - 1) / 8));
+    this.cloudShadowA.y = bandFactor;
     this.cloudParams.w = this.hasAtlas && this.atlasTexture ? 1.0 : 0.0;
     this.motionParams.set(
       this.radius,
       params.planetSeed & 0xffff,
-      Math.min(1, Math.max(0, (params.rotationBands - 1) / 8)),
+      bandFactor,
       this.timeSec
     );
 
@@ -368,12 +373,15 @@ export class GslGlobeController {
 
     if (this.surfaceMesh && this.surfaceMesh.visible) {
       this.tuningA.w = this.timeSec;
+      this.cloudShadowA.x = this.cloudParams.x;
+      this.cloudShadowA.z = this.cloudMesh ? this.cloudMesh.rotation.y : 0;
       this.extractInvRotation(this.surfaceMesh.matrixWorld, this.surfInvRot);
       this.surfaceMesh.setParameter('planetOrigin', this.planetOrigin);
       this.surfaceMesh.setParameter('cameraPos', this.cameraWorldPos);
       this.surfaceMesh.setParameter('invMeshRot', this.surfInvRot);
       this.surfaceMesh.setParameter('lightDir', this.lightDir);
       this.surfaceMesh.setParameter('tuningA', this.tuningA);
+      this.surfaceMesh.setParameter('cloudShadowA', this.cloudShadowA);
     }
 
     if (this.cloudMesh && this.cloudMesh.visible) {
@@ -445,6 +453,7 @@ export class GslGlobeController {
     mesh.setParameter('physA', this.physA);
     mesh.setParameter('flagsA', this.flagsA);
     mesh.setParameter('tuningA', this.tuningA);
+    mesh.setParameter('cloudShadowA', this.cloudShadowA);
   }
 
   private pushCloudParameters(): void {

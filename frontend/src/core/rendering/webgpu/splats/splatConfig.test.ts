@@ -7,6 +7,8 @@ import {
   updateGraphicsSettings,
 } from '../../graphicsSettings';
 import {
+  GLOBE_CLOUD_MAX_CAPACITY,
+  GROUND_CLOUD_SORT_MAX_CAPACITY,
   GROUND_SURFACE_MAX_CAPACITY,
   SOA_BYTES_PER_SPLAT,
   SOA_MAX_SINGLE_BUFFER_BYTES_PER_SPLAT,
@@ -67,22 +69,37 @@ describe('splatConfig & graphicsSettings integration', () => {
     expect(reset.splatDof).toBe(false);
   });
 
-  it('scales SoA 3DGS surface, grass, mist/motes, canopy, cloud, and globe budgets from 100k to 4.0M', () => {
+  it('scales SoA 3DGS surface, grass, wood, shrub, canopy, cloud, nebula, and globe budgets from 100k to 4.0M', () => {
+    expect(GROUND_CLOUD_SORT_MAX_CAPACITY).toBe(98_304);
+    expect(GLOBE_CLOUD_MAX_CAPACITY).toBe(260_000);
+
     const low = resolveSplatBudget(
-      { terrainDetail: 'high', cloudsQuality: 'high', volumetricSplats: 'full', splatCountTarget: 100_000 },
+      { terrainDetail: 'low', cloudsQuality: 'high', volumetricSplats: 'full', splatCountTarget: 100_000 },
       'webgpu'
     );
-    const mid500k = resolveSplatBudget(
-      { terrainDetail: 'high', cloudsQuality: 'high', volumetricSplats: 'full', splatCountTarget: 500_000 },
+    const full1M = resolveSplatBudget(
+      { terrainDetail: 'high', cloudsQuality: 'high', volumetricSplats: 'full', splatCountTarget: 1_000_000 },
+      'webgpu'
+    );
+    const hybrid1M = resolveSplatBudget(
+      { terrainDetail: 'high', cloudsQuality: 'high', volumetricSplats: 'hybrid', splatCountTarget: 1_000_000 },
       'webgpu'
     );
     const high2M = resolveSplatBudget(
       { terrainDetail: 'high', cloudsQuality: 'high', volumetricSplats: 'full', splatCountTarget: 2_000_000 },
       'webgpu'
     );
-    const max4M = resolveSplatBudget(
-      { terrainDetail: 'high', cloudsQuality: 'high', volumetricSplats: 'full', splatCountTarget: 4_000_000 },
+    const max4MFull = resolveSplatBudget(
+      { terrainDetail: 'ultra', cloudsQuality: 'high', volumetricSplats: 'full', splatCountTarget: 4_000_000 },
       'webgpu'
+    );
+    const max4MHybrid = resolveSplatBudget(
+      { terrainDetail: 'ultra', cloudsQuality: 'high', volumetricSplats: 'hybrid', splatCountTarget: 4_000_000 },
+      'webgpu'
+    );
+    const gl2Low = resolveSplatBudget(
+      { terrainDetail: 'medium', cloudsQuality: 'high', volumetricSplats: 'full', splatCountTarget: 100_000 },
+      'webgl2'
     );
     const gl2 = resolveSplatBudget(
       { terrainDetail: 'high', cloudsQuality: 'high', volumetricSplats: 'full', splatCountTarget: 4_000_000 },
@@ -94,39 +111,77 @@ describe('splatConfig & graphicsSettings integration', () => {
     );
 
     expect(high2M.surfaceSplatBudget).toBe(2_000_000);
-    expect(max4M.surfaceSplatBudget).toBe(GROUND_SURFACE_MAX_CAPACITY);
-    expect(max4M.terrainSubDiv).toBeGreaterThan(high2M.terrainSubDiv);
-    expect(high2M.lod0PuffsPerTree).toBeGreaterThan(low.lod0PuffsPerTree);
+    expect(max4MFull.surfaceSplatBudget).toBe(GROUND_SURFACE_MAX_CAPACITY);
+
+    // Terrain subdivision stays cleanly within 2..8 for seamless Rings 0..5.
+    expect(low.terrainSubDiv).toBe(2);
+    expect(max4MFull.terrainSubDiv).toBe(8);
+    expect(max4MFull.terrainSubDiv).toBeGreaterThan(high2M.terrainSubDiv);
+
+    // Aggressive LOD0 (520..1800) & LOD1 (140..320) canopy budgets.
+    expect(low.lod0PuffsPerTree).toBe(520);
+    expect(max4MFull.lod0PuffsPerTree).toBe(1800);
+    expect(low.lod1PuffsPerTree).toBe(140);
+    expect(max4MFull.lod1PuffsPerTree).toBe(320);
     expect(high2M.canopySplatsPerTree).toBe(high2M.lod0PuffsPerTree);
 
-    // Grass blade & atmospheric mist/mote budgets scale monotonically and stay exact multiples of 64.
-    expect(low.grassBladeBudget % 64).toBe(0);
-    expect(mid500k.grassBladeBudget % 64).toBe(0);
-    expect(high2M.grassBladeBudget % 64).toBe(0);
-    expect(max4M.grassBladeBudget % 64).toBe(0);
-    expect(mid500k.grassBladeBudget).toBeGreaterThan(low.grassBladeBudget);
-    expect(high2M.grassBladeBudget).toBeGreaterThan(mid500k.grassBladeBudget);
-    expect(max4M.grassBladeBudget).toBeGreaterThan(high2M.grassBladeBudget);
-    expect(max4M.grassBladeBudget).toBeLessThanOrEqual(max4M.surfaceSplatBudget * 0.25);
+    // Aggressive grass budgets: hybrid ~600k @ 1M -> ~2.2M @ 4M; full ~480k @ 1M -> ~1.7M @ 4M; multiples of 64.
+    for (const b of [low, full1M, hybrid1M, high2M, max4MFull, max4MHybrid]) {
+      expect(b.grassBladeBudget % 64).toBe(0);
+      expect(b.heroWoodCap % 64).toBe(0);
+      expect(b.shrubSplatCap % 64).toBe(0);
+      expect(b.atmoDustSplats % 64).toBe(0);
+    }
+    expect(hybrid1M.grassBladeBudget).toBeGreaterThanOrEqual(580_000);
+    expect(hybrid1M.grassBladeBudget).toBeLessThanOrEqual(680_000);
+    expect(max4MHybrid.grassBladeBudget).toBeGreaterThanOrEqual(2_150_000);
+    expect(max4MHybrid.grassBladeBudget).toBeLessThanOrEqual(2_200_000);
+    expect(full1M.grassBladeBudget).toBeGreaterThanOrEqual(460_000);
+    expect(full1M.grassBladeBudget).toBeLessThanOrEqual(540_000);
+    expect(max4MFull.grassBladeBudget).toBeGreaterThanOrEqual(1_680_000);
+    expect(max4MFull.grassBladeBudget).toBeLessThanOrEqual(1_700_000);
+    expect(hybrid1M.grassBladeBudget).toBeGreaterThan(full1M.grassBladeBudget);
+    expect(max4MHybrid.grassBladeBudget).toBeGreaterThan(max4MFull.grassBladeBudget);
 
-    expect(low.atmoDustSplats % 64).toBe(0);
-    expect(max4M.atmoDustSplats % 64).toBe(0);
-    expect(max4M.atmoDustSplats).toBeGreaterThan(low.atmoDustSplats);
+    // New heroWoodCap (~8%, min 16_384) & shrubSplatCap (~10%, min 24_576).
+    expect(low.heroWoodCap).toBe(16_384);
+    expect(low.shrubSplatCap).toBe(24_576);
+    expect(full1M.heroWoodCap).toBe(80_000);
+    expect(full1M.shrubSplatCap).toBe(99_968);
+    expect(max4MFull.heroWoodCap).toBe(320_000);
+    expect(max4MFull.shrubSplatCap).toBe(400_000);
+
+    // Volumetric 3DGS nebula budgets: 60k..240k WebGPU, 20k..65k WebGL2.
+    expect(low.nebulaSplats).toBe(60_000);
+    expect(max4MFull.nebulaSplats).toBe(240_000);
+    expect(gl2Low.nebulaSplats).toBe(20_000);
+    expect(gl2.nebulaSplats).toBe(65_000);
+
+    // Fractal ground sky clouds: 16_384..81_920 capped at GROUND_CLOUD_SORT_MAX_CAPACITY.
+    expect(low.groundSkyCloudSplats).toBe(16_384);
+    expect(max4MFull.groundSkyCloudSplats).toBe(81_920);
+    expect(max4MFull.groundSkyCloudSplats).toBeLessThanOrEqual(GROUND_CLOUD_SORT_MAX_CAPACITY);
+
+    // Atmospheric mist/mote budgets.
+    expect(max4MFull.atmoDustSplats).toBeGreaterThan(low.atmoDustSplats);
     expect(gl2.atmoDustSplats).toBeLessThanOrEqual(8_192);
 
     // Hard WebGPU invariant: every single SoA storage buffer stays strictly <= 128 MiB at 4M splats.
-    const maxSingleBufferMiB = (max4M.surfaceSplatBudget * SOA_MAX_SINGLE_BUFFER_BYTES_PER_SPLAT) / (1024 * 1024);
+    const maxSingleBufferMiB = (max4MFull.surfaceSplatBudget * SOA_MAX_SINGLE_BUFFER_BYTES_PER_SPLAT) / (1024 * 1024);
     expect(maxSingleBufferMiB).toBeLessThanOrEqual(WEBGPU_MAX_SINGLE_BUFFER_MIB);
-    expect(max4M.vramEstimateMb).toBe(Math.round((max4M.surfaceSplatBudget * SOA_BYTES_PER_SPLAT) / (1024 * 1024)));
-    expect(max4M.vramEstimateMb).toBeGreaterThan(high2M.vramEstimateMb);
+    expect(max4MFull.vramEstimateMb).toBe(Math.round((max4MFull.surfaceSplatBudget * SOA_BYTES_PER_SPLAT) / (1024 * 1024)));
+    expect(max4MFull.vramEstimateMb).toBeGreaterThan(high2M.vramEstimateMb);
 
-    expect(max4M.globeCloudSplats).toBe(120_000);
-    expect(max4M.globeSurfaceSplats).toBe(450_000);
+    // 5-deck orbital globe clouds: 60k..260k WebGPU, 12k..36k WebGL2.
+    expect(low.globeCloudSplats).toBe(60_000);
+    expect(max4MFull.globeCloudSplats).toBe(GLOBE_CLOUD_MAX_CAPACITY);
+    expect(max4MFull.globeSurfaceSplats).toBe(450_000);
     expect(gl2.surfaceSplatBudget).toBe(500_000);
-    expect(gl2.globeCloudSplats).toBeLessThanOrEqual(20_000);
-    expect(gl2.globeCloudSplats).toBeLessThan(max4M.globeCloudSplats);
+    expect(gl2Low.globeCloudSplats).toBe(12_000);
+    expect(gl2.globeCloudSplats).toBe(36_000);
+    expect(gl2.globeCloudSplats).toBeLessThan(max4MFull.globeCloudSplats);
     expect(gl2.globeSurfaceSplats).toBeLessThanOrEqual(120_000);
-    expect(gl2.globeSurfaceSplats).toBeLessThan(max4M.globeSurfaceSplats);
+    expect(gl2.globeSurfaceSplats).toBeLessThan(max4MFull.globeSurfaceSplats);
     expect(cloudsOff.groundSkyCloudSplats).toBe(0);
     expect(cloudsOff.globeCloudSplats).toBe(0);
     expect(formatSplatCount(500_000)).toBe('500k');
@@ -134,16 +189,16 @@ describe('splatConfig & graphicsSettings integration', () => {
     expect(splatCountToStepIndex(1_000_000)).toBe(3);
   });
 
-  it('generates deterministic unit-normalized Fibonacci cloud and globe surface surfel attributes', () => {
-    const a = generateGlobeCloudSplatAttributes(120, 1337);
-    const b = generateGlobeCloudSplatAttributes(120, 1337);
+  it('generates deterministic unit-normalized 5-deck Fibonacci cloud and globe surface surfel attributes', () => {
+    const a = generateGlobeCloudSplatAttributes(150, 1337);
+    const b = generateGlobeCloudSplatAttributes(150, 1337);
     expect(a.centerDir).toEqual(b.centerDir);
     const shells = new Set<number>();
-    for (let i = 0; i < 120; i++) {
+    for (let i = 0; i < 150; i++) {
       expect(Math.hypot(a.centerDir[i * 3], a.centerDir[i * 3 + 1], a.centerDir[i * 3 + 2])).toBeCloseTo(1.0, 4);
       shells.add(a.altScale[i * 4 + 3]);
     }
-    expect(shells.size).toBe(3);
+    expect(shells.size).toBe(5);
 
     const sa = generateGlobeSurfaceSplatAttributes(200, 42);
     const sb = generateGlobeSurfaceSplatAttributes(200, 42);

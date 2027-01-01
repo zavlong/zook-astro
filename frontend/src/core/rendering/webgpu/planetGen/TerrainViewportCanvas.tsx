@@ -1057,7 +1057,9 @@ export const TerrainViewportCanvas = React.forwardRef<
               ringMetaBuf,
               bakedSamplesBuf,
               bakedLandformsBuf,
-              bakedNormalsBuf
+              bakedNormalsBuf,
+              curGpu.propState.shrubInstancesBuf,
+              curGpu.propState.shrubIndirectBuf
             );
           }
           // Force clean prop placement pass on next frame

@@ -37,6 +37,7 @@ import {
   splatCountToStepIndex,
   useSplatTelemetry,
 } from './splatConfig';
+import { SplatDebugNebulaPane } from './SplatDebugNebulaPane';
 import type { VolumetricSplatsMode } from '../../graphicsSettings';
 
 interface SplatPresetWorld {
@@ -118,7 +119,7 @@ function makeWorld(
 }
 
 const PRESET_WORLDS: readonly SplatPresetWorld[] = [
-  makeWorld('earth', 'Temperate Earth-like', 'Cumulus decks, temperate oak groves, crisp oceans', 42891, 0.46, 288, 1.0, '#60a5fa', '#2f6e3c', 1.0, 58, { lat: 24.5, lon: 14.2 }),
+  makeWorld('earth', 'Temperate Earth-like', 'Cumulus decks, temperate oak groves, crisp oceans', 42891, 0.46, 288, 1.0, '#60a5fa', '#2f6e3c', 1.0, 58, { lat: 26.2, lon: 18.4 }),
   makeWorld('ammonia', 'Alien Ammonia Forest', 'Dense amber haze, teal cryo-canopies, twilight clouds', 91733, 0.62, 224, 1.8, '#58c4ff', '#1e8a7a', 0.85, 42, { lat: 18.0, lon: -42.5 }),
   makeWorld('storm', 'Storm Super-Earth', 'Heavy multi-shell cloud bands & tropical rainforest', 66104, 0.78, 302, 2.6, '#8ab4f8', '#22703a', 1.35, 76, { lat: 8.2, lon: 88.0 }),
   makeWorld('savanna', 'Golden Savanna', 'Scattered fair-weather puffs & umbrella acacia canopies', 11209, 0.28, 297, 0.9, '#fbbf24', '#868b33', 0.92, 28, { lat: -12.0, lon: 25.0 }),
@@ -158,7 +159,7 @@ export const SplatDebugView: React.FC = () => {
   const fps = useGpuFps(350);
   const splatTel = useSplatTelemetry();
 
-  const [viewMode, setViewMode] = useState<'globe-ab' | 'ground'>('globe-ab');
+  const [viewMode, setViewMode] = useState<'globe-ab' | 'ground' | 'nebula'>('globe-ab');
   const [groundCamMode, setGroundCamMode] = useState<'first-person' | 'overview'>('first-person');
   const [worldIdx, setWorldIdx] = useState(0);
   const [cloudCoverage, setCloudCoverage] = useState(PRESET_WORLDS[0].cloudCoverage);
@@ -169,8 +170,11 @@ export const SplatDebugView: React.FC = () => {
   const manualCoordsRef = useRef(false);
 
   useEffect(() => {
-    if (gfx.volumetricSplats === 'off') {
-      updateGraphicsSettings({ volumetricSplats: 'full', splatCountTarget: 1_000_000 });
+    if (gfx.volumetricSplats === 'off' || gfx.splatCountTarget < 1_000_000) {
+      updateGraphicsSettings({
+        volumetricSplats: gfx.volumetricSplats === 'off' ? 'full' : gfx.volumetricSplats,
+        splatCountTarget: 2_000_000,
+      });
     }
   }, []);
 
@@ -258,6 +262,7 @@ export const SplatDebugView: React.FC = () => {
           {([
             { id: 'globe-ab', label: 'Globe A/B' },
             { id: 'ground', label: 'Ground Terrain' },
+            { id: 'nebula', label: 'NEBULA 3DGS' },
           ] as const).map((m) => (
             <button
               key={m.id}
@@ -385,7 +390,7 @@ export const SplatDebugView: React.FC = () => {
               {autoSpin ? 'Spin On' : 'Spin Off'}
             </button>
           </div>
-        ) : (
+        ) : viewMode === 'ground' ? (
           <div className="inline-flex items-center gap-2">
             <div className="inline-flex rounded border border-white/15 bg-black/40 p-0.5">
               {([{ id: 'first-person', label: 'First-Person' }, { id: 'overview', label: 'Overview' }] as const).map((cm) => (
@@ -401,7 +406,7 @@ export const SplatDebugView: React.FC = () => {
                 onChange={(e) => setTimeOfDayDeg(Number(e.target.value))} className="w-16 accent-[#f5b84c]" />
             </label>
           </div>
-        )}
+        ) : null}
 
         <a
           href="/"
@@ -448,6 +453,8 @@ export const SplatDebugView: React.FC = () => {
               />
             </section>
           </div>
+        ) : viewMode === 'nebula' ? (
+          <SplatDebugNebulaPane />
         ) : (
           <div className="relative h-full w-full">
             <div className="pointer-events-none absolute top-3 left-3 z-10 px-2.5 py-1 rounded border border-[#f5b84c]/45 bg-black/75 backdrop-blur font-mono text-[10.5px] uppercase tracking-[0.1em] text-[#f5b84c]">
@@ -473,6 +480,7 @@ export const SplatDebugView: React.FC = () => {
         <span>Surface: <strong className="text-[#58c4ff]">{formatSplatCount(splatTel.groundSurfaceSplats > 0 ? splatTel.groundSurfaceSplats : budget.surfaceSplatBudget)}</strong></span>
         <span>Globe: <strong className="text-[#58c4ff]">{formatSplatCount(budget.globeSurfaceSplats)}</strong></span>
         <span>Clouds: <strong className="text-[#58c4ff]">{formatSplatCount(budget.globeCloudSplats)}</strong></span>
+        <span>Nebula: <strong className="text-[#58c4ff]">{formatSplatCount(budget.nebulaSplats)}</strong></span>
         <span>Sky: <strong className="text-[#58c4ff]">{formatSplatCount(splatTel.groundSkySplats > 0 ? splatTel.groundSkySplats : budget.groundSkyCloudSplats)}</strong></span>
         <span>SoA VRAM: <strong className="text-emerald-300">~{splatTel.vramEstimateMb > 0 ? splatTel.vramEstimateMb : budget.vramEstimateMb} MB</strong></span>
         {splatTel.lastSortMs > 0 && <span>Sort: <strong className="text-[#f5b84c]">{splatTel.lastSortMs.toFixed(2)} ms</strong></span>}

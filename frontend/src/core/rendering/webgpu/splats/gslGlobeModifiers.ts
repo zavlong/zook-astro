@@ -1,26 +1,24 @@
 /**
  * Zook Astro — `gaussian-splat-lite` TSL `SplatModifier`s for Orbital Globes
  *
- * Uses strictly `three/tsl` nodes + integer `textureLoad(atlasTexture, ivec2(texelF)).depth(layerIdx)`
- * so the exact same modifiers execute identically on BOTH WebGPU compute and
- * WebGL2 fallback inside Three.js `WebGPURenderer`.
+ * Strictly `three/tsl` nodes + integer `textureLoad(atlasTexture, ivec2(texelF)).depth(layerIdx)`
+ * for identical execution on BOTH WebGPU compute and WebGL2 fallback.
  *
- *  - Surface Modifier (`'full'` mode): super-Gaussian `shapeAmount = 0.85` solid
- *    surfels, real 3D radial relief displacement (`1.0 + altNorm * 0.024`),
- *    biome/ocean/snow/ice/lava/gas-giant/night-city shading, ocean specular
- *    glints, atmospheric Fresnel limb scattering, and live Day/Terminator/Night.
- *  - Cloud Modifier (`'hybrid'` & `'full'` modes): zonal wind drift + cyclone
- *    swirls, 3-step optical-depth (`tau`) sun-marching self-shadowing, silver-
- *    lining forward scatter (`pow(max(0, dot(ray, sun)), 12)`), terminator
- *    reddening, and crisp coverage thresholding matching `cloudCoverage`.
+ *  - Surface Modifier (`'full'`): super-Gaussian `shapeAmount = 0.85` surfels,
+ *    radial relief, biome/ocean/ice/lava/gas/night-city shading, ocean glints,
+ *    Fresnel limb scattering, AND real moving soft cast cloud shadows!
+ *  - Cloud Modifier (`'hybrid'` & `'full'`): 5-deck stratified shells (`1.009..1.032 Rp`),
+ *    multi-octave curl/cyclone eye walls, 4-step 3D sun-marching self-shadowing,
+ *    high-contrast sunlit tops vs cool blue-grey undersides, vivid golden-crimson
+ *    terminator glow, and soft volumetric limb stacking.
  */
 
 import * as THREE from 'three';
 import { SplatModifier } from 'gaussian-splat-lite';
 import type { Node } from 'three/webgpu';
 import {
-  If, abs, clamp, cos, dot, exp, float, floor, fract, int, ivec2, length,
-  max, mix, normalize, pow, sin, smoothstep, step, textureLoad, uint,
+  If, abs, clamp, cos, cross, dot, exp, float, floor, fract, int, ivec2,
+  length, max, mix, normalize, pow, sin, smoothstep, step, textureLoad, uint,
   vec2, vec3, vec4,
 } from 'three/tsl';
 import { TILE_ALLOC_SIZE, TILE_INTERIOR_SIZE } from '../planetGen/tileAtlasAllocator';
@@ -40,10 +38,16 @@ function noise3(p: Node<'vec3'>): Node<'float'> {
   return mix(mix(nx00, nx10, u.y), mix(nx01, nx11, u.y), u.z);
 }
 
+/** Rotates a 3D unit direction around local Y by `ang` radians. */
+function rotY(v: Node<'vec3'>, ang: Node<'float'>): Node<'vec3'> {
+  const ca = cos(ang);
+  const sa = sin(ang);
+  return vec3(v.x.mul(ca).sub(v.z.mul(sa)), v.y, v.x.mul(sa).add(v.z.mul(ca)));
+}
+
 /**
  * Samples Zook Astro's `RGBA16F` cube-sphere `DataArrayTexture` via integer
- * `textureLoad(atlasTexture, ivec2(texelF)).depth(layerIdx)` (proven safe in
- * compute/vertex/fragment stages on both WebGPU and WebGL2).
+ * `textureLoad(atlasTexture, ivec2(texelF)).depth(layerIdx)` (WebGPU + WebGL2 safe).
  */
 function loadCubeAtlasTexel(
   atlasTexture: THREE.DataArrayTexture,
@@ -80,19 +84,13 @@ function loadCubeAtlasTexel(
   layerF.assign(mix(layerF, uLayers0.w, step(2.5, faceF)));
   layerF.assign(mix(layerF, uLayers1.x, step(3.5, faceF)));
   layerF.assign(mix(layerF, uLayers1.y, step(4.5, faceF)));
-  const layerIdx = int(layerF.add(0.5));
-
-  const texelF = clamp(
-    vec2(fu, fv).mul(TILE_INTERIOR_SIZE).add(1.0),
-    vec2(0.0),
-    vec2(TILE_ALLOC_SIZE - 1.0)
-  );
-  return textureLoad(atlasTexture, ivec2(texelF)).depth(layerIdx) as unknown as Node<'vec4'>;
+  const texelF = clamp(vec2(fu, fv).mul(TILE_INTERIOR_SIZE).add(1.0), vec2(0.0), vec2(TILE_ALLOC_SIZE - 1.0));
+  return textureLoad(atlasTexture, ivec2(texelF)).depth(int(layerF.add(0.5))) as unknown as Node<'vec4'>;
 }
 
 /**
- * Evaluates advected, zonally sheared + Coriolis-swirled 3-octave cloud FBM on
- * the unit sphere for both density thresholding and multi-step sun marching.
+ * Evaluates advected, zonally sheared + multi-octave Coriolis curl/cyclone spiral
+ * eye-wall 4-octave FBM on the unit sphere (shared by cloud decks and cast shadows).
  */
 function evalAdvectedCloudField(
   localDir: Node<'vec3'>,
@@ -100,42 +98,36 @@ function evalAdvectedCloudField(
   bandFactor: Node<'float'>,
   timeSec: Node<'float'>
 ): Node<'float'> {
-  const zonalSpeed = float(0.014).add(cos(localDir.y.mul(3.14159)).mul(0.010)).mul(float(0.65).add(bandFactor));
-  const angle = timeSec.mul(zonalSpeed);
-  const ca = cos(angle);
-  const sa = sin(angle);
-  const adv = vec3(
-    localDir.x.mul(ca).sub(localDir.z.mul(sa)),
-    localDir.y,
-    localDir.x.mul(sa).add(localDir.z.mul(ca))
-  );
+  const zonalSpeed = float(0.015).add(cos(localDir.y.mul(3.14159)).mul(0.012)).mul(float(0.65).add(bandFactor));
+  const adv = rotY(localDir, timeSec.mul(zonalSpeed));
 
-  // Subtle Coriolis cyclone swirl warp scaled by latitude.
-  const swirlFreq = adv.mul(3.6).add(vec3(seedShift, seedShift.mul(-0.4), seedShift.mul(0.7)));
-  const w1 = noise3(swirlFreq).sub(0.5);
-  const w2 = noise3(swirlFreq.add(vec3(5.2, -3.1, 4.7))).sub(0.5);
-  const coriolis = localDir.y.mul(0.28).add(0.08);
-  const warped = normalize(
-    adv.add(vec3(w1.mul(coriolis), w2.mul(0.11), w1.negate().mul(coriolis)))
-  );
+  // Dual-scale Coriolis curl / cyclone spiral vortex warp
+  const seedVec = vec3(seedShift, seedShift.mul(-0.42), seedShift.mul(0.71));
+  const s1 = adv.mul(3.4).add(seedVec);
+  const w1 = vec3(noise3(s1).sub(0.5), noise3(s1.add(vec3(5.2, -3.1, 4.7))).sub(0.5), noise3(s1.add(vec3(-4.4, 2.8, -5.3))).sub(0.5));
+  const curl1 = cross(adv, w1);
+  const s2 = adv.mul(7.6).add(curl1.mul(1.8)).add(seedVec.mul(1.6));
+  const w2 = vec3(noise3(s2).sub(0.5), noise3(s2.add(vec3(3.7, -6.1, 2.9))).sub(0.5), noise3(s2.add(vec3(-2.5, 4.9, -3.8))).sub(0.5));
+  const curl2 = cross(adv, w2);
 
-  const bandY = mix(float(3.1), float(7.8), bandFactor);
-  const p = vec3(
-    warped.x.mul(3.2).add(seedShift),
-    warped.y.mul(bandY).sub(seedShift.mul(0.35)),
-    warped.z.mul(3.2).add(seedShift.mul(0.65))
-  );
+  const coriolis = float(0.16).add(abs(localDir.y).mul(0.42));
+  const warped = normalize(adv.add(curl1.mul(coriolis)).add(curl2.mul(0.14)));
+
+  const bandY = mix(float(3.2), float(8.4), bandFactor);
+  const p = vec3(warped.x.mul(3.5).add(seedShift), warped.y.mul(bandY).sub(seedShift.mul(0.35)), warped.z.mul(3.5).add(seedShift.mul(0.65)));
   const n0 = noise3(p);
   const n1 = noise3(p.mul(2.15).add(vec3(4.3, -2.7, 1.9)));
-  const n2 = noise3(p.mul(4.6).add(vec3(-3.1, 6.2, -2.4)));
-  return clamp(n0.mul(0.54).add(n1.mul(0.31)).add(n2.mul(0.15)), 0.0, 1.0);
+  const n2 = noise3(p.mul(4.55).add(vec3(-3.1, 6.2, -2.4)));
+  const n3 = noise3(p.mul(9.2).add(vec3(2.4, -5.1, 4.8)));
+  // Subtle crisp spiral eye-wall carving where mid-frequency curl ridges peak
+  const rawFbm = n0.mul(0.46).add(n1.mul(0.28)).add(n2.mul(0.17)).add(n3.mul(0.09));
+  const ridgeCarve = float(1.0).sub(abs(n1.mul(2.0).sub(1.0))).mul(0.08);
+  return clamp(rawFbm.add(ridgeCarve).sub(0.03), 0.0, 1.0);
 }
 
 /**
- * Creates the Orbital Planet Surface `SplatModifier` (`'full'` 3DGS mode).
- *
- * Notice all scalar floats are packed cleanly into `vec4` uniforms (`physA`,
- * `flagsA`, `tuningA`) to stay lean under WebGPU and WebGL2 uniform limits.
+ * Creates the Orbital Planet Surface `SplatModifier` (`'full'` 3DGS mode)
+ * with real moving soft cast cloud shadows projected along `localL`.
  */
 export function createGslGlobeSurfaceModifier(
   atlasTexture: THREE.DataArrayTexture | null
@@ -164,6 +156,8 @@ export function createGslGlobeSurfaceModifier(
       flagsA: { type: 'vec4', value: new THREE.Vector4(1.0, 1.0, 0.0, 0.0) },
       /** `(sizeScale, seedLow, isNoSurface, timeSec)` */
       tuningA: { type: 'vec4', value: new THREE.Vector4(1.0, 42.0, 0.0, 0.0) },
+      /** `(cloudCoverage, bandFactor, cloudDriftY, cloudShadowEnabled)` */
+      cloudShadowA: { type: 'vec4', value: new THREE.Vector4(0.45, 0.12, 0.0, 1.0) },
     },
     tsl: (splat, u) => {
       const worldRel = splat.center.sub(u.planetOrigin);
@@ -171,7 +165,6 @@ export function createGslGlobeSurfaceModifier(
       const toCamFromOrigin = normalize(u.cameraPos.sub(u.planetOrigin));
       const facing = dot(worldN, toCamFromOrigin);
 
-      // Cull deep back-hemisphere surfels while preserving a generous limb silhouette.
       If(facing.lessThan(float(-0.38)), () => {
         splat.scale.assign(vec3(0.0));
         splat.color.a.assign(float(0.0));
@@ -180,12 +173,10 @@ export function createGslGlobeSurfaceModifier(
         const freezingK = u.physA.y;
         const atmoOpacity = u.physA.z;
         const radius = u.physA.w;
-
         const hasBiosphere = u.flagsA.x;
         const hasLiquid = u.flagsA.y;
         const isMolten = u.flagsA.z;
         const colonyIntensity = u.flagsA.w;
-
         const sizeScale = clamp(u.tuningA.x, 0.5, 1.8);
         const seedLow = u.tuningA.y;
         const isNoSurface = u.tuningA.z;
@@ -221,57 +212,33 @@ export function createGslGlobeSurfaceModifier(
           1.0
         );
 
-        // True 3D radial relief displacement along continents, mountains & limb silhouettes!
         const reliefR = radius.mul(float(1.0).add(altNorm.mul(0.024).mul(float(1.0).sub(isNoSurface))));
         splat.center.assign(u.planetOrigin.add(worldN.mul(reliefR)));
-
-        // Super-Gaussian flat-top solid surfel coverage (zero stipple holes).
         splat.shapeAmount.assign(float(0.85));
         splat.scale.mulAssign(vec3(sizeScale, sizeScale, sizeScale));
         splat.color.a.assign(float(1.0));
 
-        // Biome, ocean, coastal shelf, beach, flora, snow/ice, lava & gas-giant shading.
         const hasFreeze = step(1.0, freezingK).mul(float(1.0).sub(isMolten)).mul(float(1.0).sub(isNoSurface));
         const seaIce = smoothstep(freezingK.add(2.0), freezingK.sub(12.0), tempK).mul(hasFreeze).mul(isOcean);
-        const landSnow = smoothstep(freezingK.add(4.0), freezingK.sub(18.0), tempK)
-          .mul(hasFreeze)
-          .mul(float(1.0).sub(isOcean));
-        const forest = smoothstep(0.36, 0.56, moist)
-          .mul(float(1.0).sub(smoothstep(0.38, 0.74, altNorm)))
-          .mul(hasBiosphere)
-          .mul(float(1.0).sub(isNoSurface));
+        const landSnow = smoothstep(freezingK.add(4.0), freezingK.sub(18.0), tempK).mul(hasFreeze).mul(float(1.0).sub(isOcean));
+        const forest = smoothstep(0.36, 0.56, moist).mul(float(1.0).sub(smoothstep(0.38, 0.74, altNorm))).mul(hasBiosphere).mul(float(1.0).sub(isNoSurface));
 
         const shallowShelf = float(1.0).sub(smoothstep(0.0, 0.24, depthNorm));
-        const oceanCol = mix(
-          mix(u.oceanShallow, u.oceanDeep, smoothstep(0.02, 0.78, depthNorm)),
-          u.oceanShallow.mul(1.14),
-          shallowShelf.mul(0.42)
-        );
-        const rockGrain = n2.sub(0.5).mul(0.16);
-        const landCol = mix(u.landLow, u.landHigh, smoothstep(0.16, 0.76, altNorm))
-          .mul(float(1.0).add(rockGrain))
-          .toVar();
+        const oceanCol = mix(mix(u.oceanShallow, u.oceanDeep, smoothstep(0.02, 0.78, depthNorm)), u.oceanShallow.mul(1.14), shallowShelf.mul(0.42));
+        const landCol = mix(u.landLow, u.landHigh, smoothstep(0.16, 0.76, altNorm)).mul(float(1.0).add(n2.sub(0.5).mul(0.16))).toVar();
         landCol.assign(mix(landCol, u.flora, forest.mul(0.86)));
 
-        const beachMask = float(1.0)
-          .sub(smoothstep(0.0, 0.05, altNorm))
-          .mul(hasOcean)
-          .mul(float(1.0).sub(isMolten));
+        const beachMask = float(1.0).sub(smoothstep(0.0, 0.05, altNorm)).mul(hasOcean).mul(float(1.0).sub(isMolten));
         landCol.assign(mix(landCol, mix(u.landLow.mul(1.15), vec3(0.78, 0.72, 0.56), 0.40), beachMask.mul(0.62)));
         landCol.assign(mix(landCol, u.ice, landSnow.mul(0.95)));
 
         const surfCol = mix(landCol, mix(oceanCol, u.ice, seaIce), isOcean).toVar();
-
-        // Banded gas/ice giant fallback when `isNoSurface > 0.5`.
         const bandT = smoothstep(0.24, 0.76, sin(localDir.y.mul(16.0).add(n0.mul(3.4))).mul(0.5).add(0.5));
-        const gasCol = mix(u.oceanDeep, u.landLow, bandT);
-        surfCol.assign(mix(surfCol, gasCol, isNoSurface));
+        surfCol.assign(mix(surfCol, mix(u.oceanDeep, u.landLow, bandT), isNoSurface));
 
-        // Deterministic micro-jitter from splat seed.
         const seedF = float(splat.seed.bitAnd(uint(0xffff))).div(65535.0);
         const jittered = surfCol.mul(float(0.965).add(seedF.mul(0.07)));
 
-        // World-space Day / Terminator / Night lighting + specular + Fresnel limb scattering.
         const L = normalize(u.lightDir);
         const V = normalize(u.cameraPos.sub(splat.center));
         const rawNdl = dot(worldN, L);
@@ -279,12 +246,40 @@ export function createGslGlobeSurfaceModifier(
         const H = normalize(L.add(V));
         const starTint = mix(vec3(1.0), u.starColor, 0.30);
 
-        const oceanSpec = isOcean
-          .mul(float(1.0).sub(seaIce))
-          .mul(float(1.0).sub(isMolten))
-          .mul(pow(max(float(0.0), dot(worldN, H)), 36.0))
-          .mul(0.65)
-          .mul(ndl);
+        // Project real moving soft cloud shadows onto planet surfels shifted along `localL`
+        const cloudCov = clamp(u.cloudShadowA.x, 0.0, 1.0);
+        const cloudShadowMul = float(1.0).toVar();
+        If(
+          cloudCov.greaterThan(float(0.015))
+            .and(u.cloudShadowA.w.greaterThan(float(0.5)))
+            .and(rawNdl.greaterThan(float(-0.04)))
+            .and(isNoSurface.lessThan(float(0.5))),
+          () => {
+            const localL = normalize(u.invMeshRot.mul(L));
+            const driftNeg = u.cloudShadowA.z.negate();
+            const cDir = rotY(localDir, driftNeg);
+            const cL = rotY(localL, driftNeg);
+            const shDir = normalize(cDir.add(cL.mul(0.022)));
+            const shProc = evalAdvectedCloudField(shDir, seedLow.mul(0.013), u.cloudShadowA.y, timeSec);
+            const shField = shProc.toVar();
+            if (atlasTexture) {
+              If(u.hasAtlas.greaterThan(0.5), () => {
+                const shAtlas = clamp(loadCubeAtlasTexel(atlasTexture, shDir, u.layers0, u.layers1).a, 0.0, 1.0);
+                shField.assign(mix(shAtlas, shProc, float(0.32)));
+              });
+            }
+            const shThresh = mix(float(0.84), float(0.20), cloudCov);
+            const shDens = smoothstep(shThresh.sub(0.06), shThresh.add(0.22), shField);
+            const shStrength = shDens
+              .mul(smoothstep(float(0.015), float(0.22), cloudCov))
+              .mul(smoothstep(float(-0.02), float(0.24), rawNdl))
+              .mul(0.62);
+            cloudShadowMul.assign(float(1.0).sub(shStrength));
+          }
+        );
+
+        const oceanSpec = isOcean.mul(float(1.0).sub(seaIce)).mul(float(1.0).sub(isMolten))
+          .mul(pow(max(float(0.0), dot(worldN, H)), 36.0)).mul(0.65).mul(ndl).mul(cloudShadowMul);
 
         const termBand = smoothstep(float(-0.18), float(0.04), rawNdl)
           .mul(float(1.0).sub(smoothstep(float(0.04), float(0.28), rawNdl)))
@@ -292,48 +287,28 @@ export function createGslGlobeSurfaceModifier(
         const termTint = mix(vec3(1.0), vec3(1.22, 0.78, 0.52), termBand.mul(0.35));
 
         const fresnel = pow(float(1.0).sub(max(float(0.0), dot(worldN, V))), 3.2);
-        const atmoRim = u.atmo
-          .mul(fresnel)
-          .mul(atmoOpacity)
-          .mul(0.64)
-          .mul(smoothstep(float(-0.22), float(0.45), rawNdl));
+        const atmoRim = u.atmo.mul(fresnel).mul(atmoOpacity).mul(0.64).mul(smoothstep(float(-0.22), float(0.45), rawNdl));
 
-        // Molten volcanic oceans & animated glowing magma fissures.
         const ridge = float(1.0).sub(abs(n1.mul(2.0).sub(1.0)));
         const lavaCrack = smoothstep(0.70, 0.92, ridge.mul(ridge)).mul(float(1.0).sub(isOcean));
         const magmaPulse = float(0.90).add(sin(timeSec.mul(1.4).add(n0.mul(6.28))).mul(0.10));
-        const magmaGlow = mix(u.oceanShallow, u.oceanDeep, depthNorm)
-          .mul(isOcean)
+        const magmaGlow = mix(u.oceanShallow, u.oceanDeep, depthNorm).mul(isOcean)
           .add(vec3(1.0, 0.42, 0.08).mul(lavaCrack).mul(0.90))
-          .mul(isMolten)
-          .mul(float(1.0).sub(isNoSurface))
-          .mul(magmaPulse);
+          .mul(isMolten).mul(float(1.0).sub(isNoSurface)).mul(magmaPulse);
 
-        // Nightside colony city lights along flat habitable coastal/lowland clusters.
         const nightMask = smoothstep(float(0.06), float(-0.18), rawNdl);
         const cityCluster = smoothstep(0.68, 0.88, noise3(localDir.mul(18.0).add(vec3(seedShift, 1.3, -2.1))));
         const citySparks = smoothstep(0.62, 0.90, noise3(localDir.mul(58.0).add(vec3(-1.7, seedShift, 3.3))));
-        const cityEligible = float(1.0)
-          .sub(isOcean)
-          .mul(float(1.0).sub(landSnow))
-          .mul(float(1.0).sub(isMolten))
-          .mul(float(1.0).sub(isNoSurface))
+        const cityEligible = float(1.0).sub(isOcean).mul(float(1.0).sub(landSnow))
+          .mul(float(1.0).sub(isMolten)).mul(float(1.0).sub(isNoSurface))
           .mul(float(1.0).sub(smoothstep(0.32, 0.56, altNorm)));
-        const cityGlow = u.cityColor
-          .mul(cityCluster.mul(0.45).add(cityCluster.mul(citySparks).mul(1.35)))
-          .mul(cityEligible)
-          .mul(nightMask)
-          .mul(colonyIntensity)
-          .mul(1.45);
+        const cityGlow = u.cityColor.mul(cityCluster.mul(0.45).add(cityCluster.mul(citySparks).mul(1.35)))
+          .mul(cityEligible).mul(nightMask).mul(colonyIntensity).mul(1.45);
 
-        const lit = jittered
-          .mul(float(0.012).add(ndl.mul(1.24)))
-          .mul(starTint)
-          .mul(termTint)
-          .add(vec3(oceanSpec))
-          .add(atmoRim)
-          .add(magmaGlow)
-          .add(cityGlow);
+        const directLit = float(0.012).add(ndl.mul(1.24).mul(cloudShadowMul));
+        const shadowBounce = u.atmo.mul(float(1.0).sub(cloudShadowMul)).mul(ndl).mul(0.08);
+        const lit = jittered.mul(directLit).mul(starTint).mul(termTint)
+          .add(shadowBounce).add(vec3(oceanSpec)).add(atmoRim).add(magmaGlow).add(cityGlow);
 
         splat.color.rgb.assign(lit);
       });
@@ -342,12 +317,12 @@ export function createGslGlobeSurfaceModifier(
 }
 
 /**
- * Creates the Orbital Volumetric Cloud `SplatModifier` (`'hybrid'` & `'full'` modes).
+ * Creates the 5-Deck Orbital Volumetric Cloud `SplatModifier` (`'hybrid'` & `'full'`).
  *
- * Implements zonal trade-wind advection + Coriolis cyclone swirls, 3-step
- * sun-marching optical-depth (`tau`) self-shadowing (`infinite-meadow/clouds.js`
- * style), forward silver-lining scatter (`pow(max(0, dot(ray, sun)), 12)`), and
- * terminator reddening.
+ * Implements multi-octave Coriolis curl/cyclone spiral eye walls, 4-step 3D
+ * sun-marching self-shadowing across all 5 shells (`1.009..1.032 Rp`), crisp
+ * sunlit tops vs cool blue-grey shadowed undersides, vivid golden-crimson
+ * terminator glow, and soft limb volumetric stacking.
  */
 export function createGslGlobeCloudModifier(
   atlasTexture: THREE.DataArrayTexture | null
@@ -385,33 +360,30 @@ export function createGslGlobeCloudModifier(
       const toCamFromOrigin = normalize(u.cameraPos.sub(u.planetOrigin));
       const facing = dot(worldN, toCamFromOrigin);
 
-      If(facing.lessThan(float(-0.16)).or(cov.lessThan(float(0.008))), () => {
+      If(facing.lessThan(float(-0.20)).or(cov.lessThan(float(0.008))), () => {
         splat.scale.assign(vec3(0.0));
         splat.color.a.assign(float(0.0));
       }).Else(() => {
         const localDir = normalize(u.invMeshRot.mul(worldRel));
-        // Recover normalized deck altitude [0=low cumulus .. 1=high cirrus] from shell radius.
-        const shellT = clamp(rLen.div(radius).sub(1.008).div(0.020), 0.0, 1.0);
+        // Recover normalized deck altitude [0=low cumulus 1.009 .. 1=upper cirrus 1.032]
+        const shellT = clamp(rLen.div(radius).sub(1.009).div(0.023), 0.0, 1.0);
 
         const procField = evalAdvectedCloudField(localDir, seedShift, bandFactor, timeSec);
         const cloudVal = procField.toVar();
 
         if (atlasTexture) {
           If(hasAtlas.greaterThan(0.5), () => {
-            const atlasCloud = clamp(
-              loadCubeAtlasTexel(atlasTexture, localDir, u.layers0, u.layers1).a,
-              0.0,
-              1.0
-            );
-            // Anchor weather formations to planet atlas while preserving live advected swirls.
-            cloudVal.assign(mix(atlasCloud, procField, float(0.28)));
+            const atlasCloud = clamp(loadCubeAtlasTexel(atlasTexture, localDir, u.layers0, u.layers1).a, 0.0, 1.0);
+            cloudVal.assign(mix(atlasCloud, procField, float(0.32)));
           });
         }
 
         const seedF = float(splat.seed.bitAnd(uint(0xffff))).div(65535.0);
-        const puffVar = float(0.78).add(seedF.mul(0.40));
-        const thresh = mix(float(0.86), float(0.22), cov);
-        const softBand = mix(float(0.08), float(0.16), cov);
+        const puffVar = float(0.80).add(seedF.mul(0.38));
+        // Lower cumulus decks cover broader slabs; upper cirrus veils stay wispy & selective
+        const deckBias = mix(float(-0.04), float(0.07), shellT);
+        const thresh = mix(float(0.84), float(0.20), cov).add(deckBias);
+        const softBand = mix(float(0.07), float(0.15), cov);
         const density = smoothstep(
           thresh.sub(softBand.mul(0.35)),
           thresh.add(softBand),
@@ -425,49 +397,59 @@ export function createGslGlobeCloudModifier(
           const L = normalize(u.lightDir);
           const localL = normalize(u.invMeshRot.mul(L));
 
-          // 3-step optical-depth (`tau`) sun-marching self-shadowing along local sun ray.
-          const d1 = evalAdvectedCloudField(normalize(localDir.add(localL.mul(0.055))), seedShift, bandFactor, timeSec);
-          const d2 = evalAdvectedCloudField(normalize(localDir.add(localL.mul(0.135))), seedShift, bandFactor, timeSec);
-          const d3 = evalAdvectedCloudField(normalize(localDir.add(localL.mul(0.245))), seedShift, bandFactor, timeSec);
-          const occ1 = smoothstep(thresh.sub(0.04), thresh.add(0.18), d1);
-          const occ2 = smoothstep(thresh.sub(0.04), thresh.add(0.18), d2);
-          const occ3 = smoothstep(thresh.sub(0.04), thresh.add(0.18), d3);
-          const tau = occ1.add(occ2.mul(0.85)).add(occ3.mul(0.65)).mul(mix(float(1.32), float(0.62), shellT));
+          // 4-step 3D sun-marching self-shadowing across all 5 shells
+          const d1 = evalAdvectedCloudField(normalize(localDir.add(localL.mul(0.032))), seedShift, bandFactor, timeSec);
+          const d2 = evalAdvectedCloudField(normalize(localDir.add(localL.mul(0.082))), seedShift, bandFactor, timeSec);
+          const d3 = evalAdvectedCloudField(normalize(localDir.add(localL.mul(0.158))), seedShift, bandFactor, timeSec);
+          const d4 = evalAdvectedCloudField(normalize(localDir.add(localL.mul(0.265))), seedShift, bandFactor, timeSec);
+          const o1 = smoothstep(thresh.sub(0.05), thresh.add(0.18), d1);
+          const o2 = smoothstep(thresh.sub(0.05), thresh.add(0.18), d2);
+          const o3 = smoothstep(thresh.sub(0.05), thresh.add(0.18), d3);
+          const o4 = smoothstep(thresh.sub(0.05), thresh.add(0.18), d4);
+          const deckShadowMul = mix(float(1.58), float(0.54), shellT);
+          const tau = o1.add(o2.mul(0.90)).add(o3.mul(0.75)).add(o4.mul(0.58)).mul(deckShadowMul);
 
-          const transmittance = exp(tau.mul(-1.55));
-          const powder = float(1.0).sub(exp(tau.mul(-2.8))).mul(0.30).add(0.70);
-          const selfShadow = clamp(transmittance.mul(powder).add(0.20), 0.18, 1.15);
+          const transmittance = exp(tau.mul(-1.62));
+          const powder = float(1.0).sub(exp(tau.mul(-3.0)).mul(0.36));
+          const litFactor = clamp(transmittance.mul(powder).mul(mix(float(0.72), float(1.26), shellT)), 0.0, 1.25);
 
-          // Forward silver-lining scatter + Day / Terminator reddening / Night lighting.
+          // Forward silver-lining + broad Mie scatter
           const rayFromCam = normalize(splat.center.sub(u.cameraPos));
           const cosScatter = max(float(0.0), dot(rayFromCam, L));
-          const silverLining = pow(cosScatter, 12.0).mul(1.35).add(pow(cosScatter, 3.0).mul(0.24));
+          const silverLining = pow(cosScatter, 14.0).mul(1.55).add(pow(cosScatter, 3.0).mul(0.28));
 
           const ndlGlobe = dot(worldN, L);
-          const dayLit = smoothstep(float(-0.18), float(0.32), ndlGlobe);
-          const termBand = smoothstep(float(-0.18), float(0.02), ndlGlobe)
-            .mul(float(1.0).sub(smoothstep(float(0.02), float(0.24), ndlGlobe)));
+          const dayLit = smoothstep(float(-0.20), float(0.30), ndlGlobe);
+          const termBand = smoothstep(float(-0.20), float(0.02), ndlGlobe)
+            .mul(float(1.0).sub(smoothstep(float(0.02), float(0.26), ndlGlobe)));
 
           const starTint = mix(vec3(1.0), u.starColor, 0.34);
-          const deckLift = float(0.86).add(shellT.mul(0.18));
-          const dayCol = u.cloudColor.mul(starTint).mul(selfShadow).mul(deckLift);
-          const sunsetCol = mix(dayCol, vec3(1.0, 0.56, 0.30).mul(starTint), float(0.55));
-          const nightCol = vec3(0.004, 0.006, 0.012).add(u.atmoColor.mul(0.004));
-          const forwardGlow = u.cloudColor
+          // High-contrast sunlit tops vs cool blue-grey shadowed undersides
+          const shadowUnder = mix(vec3(0.12, 0.17, 0.27), u.atmoColor.mul(0.38), float(0.36))
+            .mul(float(0.68).add(shellT.mul(0.34)));
+          const sunlitTop = u.cloudColor.mul(starTint).mul(float(1.16).add(shellT.mul(0.24)));
+          const dayCol = mix(shadowUnder, sunlitTop, smoothstep(float(0.06), float(0.92), litFactor));
+
+          // Vivid golden-crimson terminator glow
+          const sunsetHue = mix(vec3(0.92, 0.24, 0.22), vec3(1.32, 0.64, 0.24), smoothstep(float(0.15), float(0.85), shellT.add(transmittance.mul(0.45))));
+          const sunsetCol = mix(dayCol, sunsetHue.mul(starTint), float(0.72));
+          const nightCol = vec3(0.004, 0.006, 0.013).add(u.atmoColor.mul(0.005));
+          const forwardGlow = mix(u.cloudColor, vec3(1.35, 0.68, 0.30), termBand.mul(0.70))
             .mul(starTint)
             .mul(silverLining)
-            .mul(dayLit.mul(0.45).add(termBand.mul(0.45)))
-            .mul(float(0.38).add(transmittance.mul(0.62)));
+            .mul(dayLit.mul(0.48).add(termBand.mul(0.68)))
+            .mul(float(0.32).add(transmittance.mul(0.68)));
 
-          const finalRgb = mix(nightCol, mix(dayCol, sunsetCol, termBand.mul(0.44)), dayLit).add(forwardGlow);
+          const finalRgb = mix(nightCol, mix(dayCol, sunsetCol, termBand.mul(0.66)), dayLit).add(forwardGlow);
 
-          // Soft fluffy Gaussian kernel + coverage-reactive scale & alpha.
-          splat.shapeAmount.assign(mix(float(0.14), float(0.04), shellT));
-          const puffScale = sizeScale.mul(mix(float(0.76), float(1.28), density));
+          // Soft fluffy Gaussian kernel + volumetric limb stacking across all 5 shells
+          splat.shapeAmount.assign(mix(float(0.16), float(0.03), shellT));
+          const limbStack = float(1.0).add(pow(float(1.0).sub(clamp(facing, 0.0, 1.0)), 2.4).mul(0.28));
+          const puffScale = sizeScale.mul(mix(float(0.74), float(1.26), density)).mul(limbStack);
           splat.scale.mulAssign(vec3(puffScale, puffScale, puffScale));
 
-          const limbFade = smoothstep(float(-0.14), float(0.14), facing);
-          const deckAlpha = mix(float(0.42), float(0.18), shellT);
+          const limbFade = smoothstep(float(-0.18), float(0.14), facing);
+          const deckAlpha = mix(float(0.40), float(0.14), shellT);
           const outAlpha = clamp(density.mul(deckAlpha).mul(opacity).mul(limbFade), 0.0, 0.72);
           splat.color.rgb.assign(finalRgb);
           splat.color.a.assign(outAlpha);

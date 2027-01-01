@@ -64,3 +64,24 @@ export {
   PROJECTED_SPLAT_BYTES,
   SPLAT_TOTAL_BYTES_PER_SPLAT,
 } from './terrainSplatSortDriver';
+
+export {
+  buildNebulaSplatData,
+  type GslNebulaMode,
+  type GslPlanetaryMorphology,
+  type GslPlanetaryNebulaParams,
+  type GslSectorNebulaParams,
+  type GslNebulaWorkerParams,
+} from './gslNebulaWorker';
+
+export {
+  createGslNebulaModifier,
+  type GslNebulaModifier,
+} from './gslNebulaModifiers';
+
+export {
+  GslNebulaController,
+  isNebulaRendererInitialized,
+  resolveNebulaSplatBudget,
+  type GslNebulaControllerOptions,
+} from './gslNebulaController';
