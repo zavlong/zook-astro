@@ -240,13 +240,11 @@ export function dispatchGroundSplats(
   const atmoActive = atmoDustSplats > 0 && (pressureBar > 0.002 || args.isMolten);
   const waterActive = args.hasLiquid && !args.isNoSurface && args.displayLayer === 0;
   const waterBudget = waterActive ? Math.min(65_536, Math.floor(maxSplats / 48)) : 0;
-  const sunLen = Math.hypot(sunX, sunY, sunZ) || 1;
-  const sunYNorm = sunY / sunLen;
+  // Terrestrial ground aurora now renders via curved-shell volumetric raymarching in terrainSkyDome.wgsl;
+  // keep `emitSkyAuroraPipeline` strictly for Mode B Gas-Giant float-probe cloud canyons (`isNoSurface`).
   const skyAuroraCount = args.isNoSurface
     ? Math.min(98_304, Math.max(32_768, Math.floor((maxSplats * 0.025) / 64) * 64))
-    : !args.isNoSurface && pressureBar > 0.02 && sunYNorm < 0.30
-      ? Math.min(28_672, Math.max(10_240, Math.floor((maxSplats * 0.008) / 64) * 64))
-      : 0;
+    : 0;
   const hasAnimated = floraActive || atmoActive || skyCloudSplats > 0 || waterActive || skyAuroraCount > 0;
   const emitKey = [
     args.planetSeed, args.scatterVersion, args.splatMode, maxSplats, subDiv, grassBladeBudget,

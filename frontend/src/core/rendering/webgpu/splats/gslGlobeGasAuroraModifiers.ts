@@ -362,10 +362,17 @@ export function createGslGlobeAuroraModifier() {
         const precip = sin(h.mul(8.5).add(timeSec.mul(4.6)).add(rayPhase.mul(6.283))).mul(0.24).add(0.76);
         const rayEnergy = clamp(rayBeam.mul(0.62).add(fineRay.mul(0.38)).mul(surge).mul(precip), 0.08, 1.35);
 
-        // Spectroscopic N2/O2 (`427.8 / 557.7 / 630.0 nm`) & Gas/Ice Giant H2/He UV-cyan/violet-magenta ramps
+        // Polychromatic spatial patch tinting aligned with ground volumetric sky aurora (`427.8 / 557.7 / 630.0 nm`)
+        const polyCyan = sin(magLon.mul(2.5).add(timeSec.mul(0.24)).add(seedShift)).mul(0.5).add(0.5);
+        const polyViolet = sin(magLon.mul(3.5).sub(timeSec.mul(0.19)).add(arcNorm.mul(2.2))).mul(0.5).add(0.5);
+        const corePoly = mix(
+          mix(vec3(0.12, 1.48, 0.56), vec3(0.14, 1.24, 1.38), polyCyan.mul(0.45)),
+          vec3(0.52, 0.28, 1.46),
+          polyViolet.mul(0.26)
+        );
         const terrSpec = mix(
-          mix(vec3(0.84, 0.18, 1.48), vec3(0.12, 1.56, 0.58), smoothstep(float(0.08), float(0.22), h)),
-          vec3(1.52, 0.14, 0.28), smoothstep(float(0.54), float(0.76), h)
+          mix(vec3(0.84, 0.18, 1.48), corePoly, smoothstep(float(0.08), float(0.22), h)),
+          vec3(1.48, 0.16, 0.34), smoothstep(float(0.52), float(0.76), h)
         );
         const gasSpec = mix(
           mix(vec3(0.20, 1.24, 1.92), vec3(0.62, 0.32, 1.96), smoothstep(0.14, 0.52, h)),

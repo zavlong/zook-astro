@@ -37,7 +37,7 @@ struct SkyDomeUniforms {
   nebulaAccent: vec4<f32>,
   // 256..271 (.rgb = oceanDeep, .w = underwaterDepthM)
   underwaterColor: vec4<f32>,
-  // 272..287 (.x = planetRadiusKm, .y = isNoSurface, .z = cloudQual, .w = 0)
+  // 272..287 (.x = planetRadiusKm, .y = isNoSurface, .z = cloudQual, .w = auroraIntensity)
   cloudShellParams: vec4<f32>,
   // 288..351 (64 bytes, 16-byte aligned)
   planet: PlanetParams,
@@ -271,6 +271,18 @@ fn fs_main(in: SkyVSOut) -> @location(0) vec4<f32> {
   let corona = pow(mu, mix(135.0, 24.0, atmoDensity)) * (0.55 + 0.65 * (1.0 - atmo * 0.30));
   let horizonVis = smoothstep(-0.06, 0.02, elev);
   sky = sky + (starSoft * 4.2 * disc + starSoft * corona * 1.45) * horizonVis;
+
+  // Curved-thermosphere polychromatic volumetric aurora (additive over stars, behind volumetric clouds)
+  let auroraInt = s.cloudShellParams.w;
+  if (auroraInt > 0.01 && elev > 0.012) {
+    let auroraSeed = u32(s.anchorDir.w) + 6133u;
+    let auroraJitter = skyIgn(in.pos.xy + vec2<f32>(17.3, 31.7));
+    let auroraRgb = evalPolychromaticSkyAurora(
+      ray, sunElev, atmo, pressureBar, s.sunDir.w, auroraInt,
+      abs(s.anchorDir.y), s.cloudShellParams.y > 0.5, auroraSeed, auroraJitter
+    );
+    sky = sky + auroraRgb;
+  }
 
   // Continuous 3D volumetric cloud raymarcher: 20 adaptive steps through 2.0–4.4 km cumulus/stratus
   // + 7.2 km high streaky cirrus deck + subtle crepuscular sun shafts in linear HDR

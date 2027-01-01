@@ -23,6 +23,7 @@ import terrainGroundMaterialsWgsl from './terrainGroundMaterials.wgsl?raw';
 import terrainCityFieldWgsl from './terrainCityField.wgsl?raw';
 import terrainPatchComputeWgsl from './terrainPatchCompute.wgsl?raw';
 import terrainPatchWgsl from './terrainPatch.wgsl?raw';
+import terrainSkyAuroraWgsl from './terrainSkyAurora.wgsl?raw';
 import terrainSkyDomeWgsl from './terrainSkyDome.wgsl?raw';
 import terrainWaterWgsl from './terrainWater.wgsl?raw';
 import terrainStormMapsWgsl from '../splats/terrainStormMaps.wgsl?raw';
@@ -137,6 +138,7 @@ import {
   type CanvasHdrPostState,
   type SharedHdrPostResources,
 } from '../splats/terrainHdrPost';
+import { resolveAuroraIntensity } from '../splats/gslGlobeGasAuroraModifiers';
 import { recordGpuFrame } from '../createWebGPURenderer';
 
 export interface TerrainViewportCanvasHandle {
@@ -159,6 +161,7 @@ export interface TerrainViewportCanvasProps {
   timeOfDayDeg?: number;
   planetRadiusM?: number;
   pressureBar?: number;
+  auroraIntensity?: number;
   planetaryNebula?: PlanetaryNebulaData | null;
   displayLayer?: number;
   colonyDesignation?: ColonyDesignation;
@@ -237,7 +240,7 @@ function getOrCreateSharedTerrainCoreResources(
       compileShaderOrThrow(
         ctx.device,
         'terrainSkyDomeModule',
-        `${samplePlanetWgsl}\n${terrainSkyDomeWgsl}`
+        `${samplePlanetWgsl}\n${terrainSkyAuroraWgsl}\n${terrainSkyDomeWgsl}`
       ),
       compileShaderOrThrow(
         ctx.device,
@@ -463,6 +466,7 @@ export const TerrainViewportCanvas = React.forwardRef<
       timeOfDayDeg = 52,
       planetRadiusM,
       pressureBar = 1.0,
+      auroraIntensity,
       planetaryNebula = null,
       displayLayer = 0,
       colonyDesignation,
@@ -630,6 +634,7 @@ export const TerrainViewportCanvas = React.forwardRef<
       timeOfDayDeg,
       resolvedRadiusM,
       pressureBar,
+      auroraIntensity,
       planetaryNebula,
       displayLayer,
       colonyDesignation,
@@ -660,6 +665,7 @@ export const TerrainViewportCanvas = React.forwardRef<
       timeOfDayDeg,
       resolvedRadiusM,
       pressureBar,
+      auroraIntensity,
       planetaryNebula,
       displayLayer,
       colonyDesignation,
@@ -1602,7 +1608,7 @@ export const TerrainViewportCanvas = React.forwardRef<
         sf[69] = p.palette.isNoSurface ? 1 : 0;
         // Keep continuous raymarched volumetric clouds active even when splat cloud fringes are enabled
         sf[70] = cloudsQualityToInt(gfx.cloudsQuality);
-        sf[71] = 0;
+        sf[71] = resolveAuroraIntensity(p.params, p.palette, p.auroraIntensity);
         g.skyU32.set(g.paramsStaging.u32, 72); // bytes 288..351
         g.ctx.device.queue.writeBuffer(g.skyBuf, 0, g.skyStaging);
 

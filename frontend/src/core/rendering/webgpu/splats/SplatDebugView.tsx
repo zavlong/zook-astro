@@ -295,6 +295,14 @@ export const SplatDebugView: React.FC = () => {
               <input type="range" min={-15} max={195} step={1} value={timeOfDayDeg}
                 onChange={(e) => setTimeOfDayDeg(Number(e.target.value))} className="w-16 accent-[#f5b84c]" />
             </label>
+            <div className="inline-flex rounded border border-white/15 bg-black/40 p-0.5">
+              {([{ deg: 34, label: 'Day' }, { deg: -5, label: 'Dusk' }, { deg: -12, label: 'Night' }] as const).map((tod) => (
+                <button key={tod.label} type="button" onClick={() => setTimeOfDayDeg(tod.deg)}
+                  className={`px-1.5 py-0.5 rounded text-[10px] font-mono uppercase cursor-pointer transition-colors ${Math.abs(timeOfDayDeg - tod.deg) <= 2 ? 'bg-[#f5b84c]/20 text-[#f5b84c]' : 'text-slate-400 hover:text-white'}`}>
+                  {tod.label}
+                </button>
+              ))}
+            </div>
           </div>
         ) : null}
 
@@ -353,6 +361,7 @@ export const SplatDebugView: React.FC = () => {
               skyHorizonHex={palette.atmoHex} cloudCoverage={cloudCoverage} initialCoords={selectedCoords}
               cameraMode={groundCamMode} eyeHeightM={world.id === 'ocean' ? 6.5 : 1.7}
               timeOfDayDeg={timeOfDayDeg} pressureBar={world.body.pressureBar ?? 1.0}
+              auroraIntensity={auroraIntensity}
               className="w-full h-full"
             />
           </div>

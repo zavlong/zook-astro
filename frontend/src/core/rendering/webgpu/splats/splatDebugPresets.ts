@@ -160,10 +160,10 @@ export const PRESET_WORLDS: readonly SplatPresetWorld[] = [
   }),
   makeWorld({
     id: 'aurora', label: 'Aurora',
-    description: 'Subarctic twilight woods under vivid 3DGS Northern Lights & polar ovals',
+    description: 'Subarctic twilight woods under polychromatic volumetric aurorae & 3DGS polar ovals',
     seed: 84217, cloudCoverage: 0.24, eqTempK: 278, pressureBar: 0.52,
     atmoHex: '#5ca8ff', floraHex: '#255a3b', gravityG: 1.0, oceanPct: 48, iceFrac: 0.18,
-    timeOfDayDeg: -4, planetClass: 'Subarctic Boreal World',
+    timeOfDayDeg: -8, planetClass: 'Subarctic Boreal World',
     customPalette: {
       floraHex: '#255a3b', landLowHex: '#3f5246', landHighHex: '#6c7c85',
       atmoHex: '#5ca8ff', cloudHex: '#d8e6f8',
