@@ -657,7 +657,7 @@ fn shadeTreeSurface(in: TreeVSOut, atlasSample: vec4<f32>, useAtlas: bool) -> ve
 
   // Warm backlit subsurface leaf translucency when looking toward the star through canopy cards
   let V = normalize(-in.relPos);
-  let sss = pow(max(0.0, dot(V, -L)), 3.0) * isLeaf * (0.28 + 0.52 * select(0.4, atlasSample.g, useAtlas)) * dayFactor;
+  let sss = pow(max(0.0, dot(V, -L)), 3.0) * isLeaf * (0.28 + 0.52 * select(0.4, atlasSample.g, useAtlas)) * sunVis;
   let sssTint = leafTint * starTint * vec3<f32>(1.28, 1.38, 0.68) * sss * 0.52;
 
   let baseCol = mix(barkCol, leafCol, isLeaf) * in.partAO.y;

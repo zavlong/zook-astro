@@ -338,7 +338,7 @@ fn cs_emit_shrub_splats(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
   }
 
-  let alienFac = clamp(max((u.flora.b - u.flora.g * 0.55) * 1.45, (u.flora.r - u.flora.g * 0.95) * 1.15), 0.0, 1.0);
+  let alienFac = clamp(max((u.flora.b - u.flora.g * 0.72) * 4.8, (u.flora.r - u.flora.g * 1.08) * 1.8), 0.0, 1.0);
   var baseLeaf = u.flora.rgb;
   if (varId == 0u) { baseLeaf = u.flora.rgb * vec3<f32>(0.62, 1.24, 0.54); }
   else if (varId == 1u) { baseLeaf = u.flora.rgb * vec3<f32>(0.74, 1.12, 0.64); }
@@ -430,12 +430,12 @@ fn cs_emit_shrub_splats(@builtin(global_invocation_id) gid: vec3<u32>) {
       let ndlFront = dot(nFront, L);
       let frontLit = max(0.0, ndlFront) * canopyShad;
       let hSum = L + V; let H = hSum / max(length(hSum), 1e-4);
-      let glossK = select(0.30, 0.16, smp.kind == 2u);
+      let glossK = select(0.18, 0.10, smp.kind == 2u);
       let sp1 = abs(dot(leafN, H)); let sp2 = sp1 * sp1; let sp4 = sp2 * sp2; let sp8 = sp4 * sp4;
-      let specGloss = (sp8 * sp8 * sp8) * glossK * smoothstep(-0.08, 0.35, ndlFront) * dayFactor * canopyShad;
+      let specGloss = (sp8 * sp4) * glossK * smoothstep(-0.08, 0.35, ndlFront) * sunVis * canopyShad;
       let backDot = max(0.0, -ndlFront);
       let bv = max(0.0, dot(toSplat, L));
-      let through = (backDot * 0.64 + (bv * bv * bv) * (0.48 + 0.52 * backDot)) * (0.42 + 0.58 * smp.radialAO) * dayFactor * (0.28 + 0.72 * canopyShad);
+      let through = (backDot * 0.64 + (bv * bv * bv) * (0.48 + 0.52 * backDot)) * (0.42 + 0.58 * smp.radialAO) * sunVis * (0.28 + 0.72 * canopyShad);
       let macroN = normalize(nFront * 0.68 + outN * 0.32);
       let skyTop = smoothstep(-0.18, 0.86, macroN.y);
       let wrap = max(0.0, (dot(macroN, L) + 0.38) / 1.38) * 0.26 * canopyShad;

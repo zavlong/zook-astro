@@ -344,7 +344,7 @@ fn cs_emit_grass_splats(@builtin(global_invocation_id) gid: vec3<u32>) {
 
     let totalShad = cloudShad * tgSampleCanopyShadow(eastM, northM, 0.05);
     let ndl = max(0.0, dot(upR, L)) * totalShad;
-    let glint = pow(max(0.0, dot(upR, normalize(L - viewDir))), select(46.0, 22.0, isIceShard)) * select(select(0.45, 1.65, hExtra.z > 0.84), 1.35, isIceShard) * ndl * dayFactor;
+    let glint = pow(max(0.0, dot(upR, normalize(L - viewDir))), select(46.0, 22.0, isIceShard)) * select(select(0.45, 1.65, hExtra.z > 0.84), 1.35, isIceShard) * ndl * sunVis;
     let microAO = clamp(0.28 + 0.62 * h.z + 0.16 * max(0.0, upR.y), 0.22, 1.05);
     var litR = rCol * microAO * (skyAmbient * (0.22 + 0.26 * max(0.0, upR.y)) + starTint * (ndl * 1.78 * sunVis + 0.012 * dayFactor)) + starTint * glint;
     if (lf.x > 0.06) { litR = litR + vec3<f32>(4.4, 1.18, 0.16) * clamp(lf.x * 1.35, 0.0, 1.0) * smoothstep(0.35, 0.92, h.x); }
@@ -357,7 +357,7 @@ fn cs_emit_grass_splats(@builtin(global_invocation_id) gid: vec3<u32>) {
 
   // ── Faithful `#storm-meadow` Grass (`meadow.js` + `wind.js` + `light.js`) ──
   if (hExtra.y > clamp(vegW * 1.18, 0.0, 1.0)) { return; }
-  let alienFac = clamp(max((u.flora.b - u.flora.g * 0.55) * 1.45, (u.flora.r - u.flora.g * 0.95) * 1.15), 0.0, 1.0);
+  let alienFac = clamp(max((u.flora.b - u.flora.g * 0.72) * 4.8, (u.flora.r - u.flora.g * 1.08) * 1.8), 0.0, 1.0);
   let isTundra = dT < 11.0; let isTropical = !isTundra && dT >= 25.0 && moist >= 0.48;
   let isSavanna = !isTundra && !isTropical && dT >= 15.0 && moist < 0.44;
   let isAlien = alienFac > 0.28;
@@ -441,7 +441,7 @@ fn cs_emit_grass_splats(@builtin(global_invocation_id) gid: vec3<u32>) {
   let facing = clamp((dot(N, L) + 0.05) / 0.6, 0.0, 1.0);
   let shaded = (1.0 - facing) * 0.36;
   let back = pow(max(0.0, dot(viewDir, L)), 5.0);
-  let directSun = smCloudBreaks(posEN, timeSec, windDir, se.env.x) * dayFactor;
+  let directSun = smCloudBreaks(posEN, timeSec, windDir, se.env.x) * sunVis;
   let farFade = 1.0 - smoothstep(92.0, 118.0, distFromCenter);
   let seedFade = 1.0 - smoothstep(20.0, 40.0, camDist);
   let headR = tgHash1(cellSeed + 5171u);

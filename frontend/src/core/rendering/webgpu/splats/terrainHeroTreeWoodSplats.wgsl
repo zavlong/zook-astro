@@ -187,7 +187,7 @@ fn cs_emit_hero_tree_wood_splats(@builtin(global_invocation_id) gid: vec3<u32>) 
   let camEN = vec2<f32>(-u.tileRelCam.x, u.tileRelCam.z);
   let timeSec = se.env.y; let windStr = clamp(se.windMeta.x, 0.0, 1.8);
   let atmo = clamp(u.cameraMeta.y, 0.0, 1.0); let seed = u.planet.planetSeed;
-  let alienFac = clamp(max((u.flora.b - u.flora.g * 0.55) * 1.45, (u.flora.r - u.flora.g * 0.95) * 1.15), 0.0, 1.0);
+  let alienFac = clamp(max((u.flora.b - u.flora.g * 0.72) * 4.8, (u.flora.r - u.flora.g * 1.08) * 1.8), 0.0, 1.0);
   let cryoFac = clamp((270.0 - u.planet.eqTemp) / 48.0, 0.0, 1.0);
   let barkCol = hwBiomeBarkAlbedo(biome, variant, tint, alienFac, cryoFac);
   let mossCol = mix(u.flora.rgb * vec3<f32>(0.22, 0.38, 0.16), vec3<f32>(0.08, 0.16, 0.08), 0.52);
@@ -198,7 +198,7 @@ fn cs_emit_hero_tree_wood_splats(@builtin(global_invocation_id) gid: vec3<u32>) 
   let aaFloor = camDist * max(se.windMeta.y, 0.0005) * 0.24;
   let leanInv = 1.0 / max(treeH * 0.55, 1.0);
 
-  let L = normalize(u.sunDir.xyz); let dayFactor = smoothstep(-0.14, 0.28, L.y);
+  let L = normalize(u.sunDir.xyz); let dayFactor = smoothstep(-0.14, 0.28, L.y); let sunVis = smoothstep(-0.06, 0.14, L.y);
   let starTint = mix(vec3<f32>(1.0), u.starColor.rgb, 0.34);
   let skyAmbient = mix(vec3<f32>(0.05, 0.07, 0.12), mix(u.skyHorizon.rgb, u.atmo.rgb, 0.38), dayFactor * atmo);
   let pressureBar = max(0.0, u.cameraMeta.z);
@@ -244,7 +244,7 @@ fn cs_emit_hero_tree_wood_splats(@builtin(global_invocation_id) gid: vec3<u32>) 
     let alb = select(barkCol * barkVar, mossCol * (0.36 + shadeFac * 0.68) * (0.76 + hash01 * 0.48), isMoss);
     let gain = facing * (cShad * 1.35 + 0.18) - 0.52;
     let baseAmb = skyAmbient * (0.28 + 0.22 * max(0.0, barkN.y)) * (0.48 + 0.52 * cShad);
-    var lit = alb * (baseAmb + starTint * clamp(0.82 + gain, 0.14, 1.55) * (0.26 + 0.74 * dayFactor));
+    var lit = alb * (baseAmb + starTint * clamp(0.82 + gain, 0.14, 1.55) * sunVis);
     lit = clamp(mix(max(lit, vec3<f32>(0.0)), atmoFogColor, expFogT), vec3<f32>(0.0), vec3<f32>(16.0));
 
     let sc = uScale * scaleFac * select(0.95, 0.74, detailNear > 0.5);
