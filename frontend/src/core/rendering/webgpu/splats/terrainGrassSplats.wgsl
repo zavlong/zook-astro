@@ -93,7 +93,7 @@ fn cs_emit_grass_splats(@builtin(global_invocation_id) gid: vec3<u32>) {
   let starTint = mix(vec3<f32>(1.0), u.starColor.rgb, 0.34);
   let skyAmbient = mix(vec3<f32>(0.026, 0.036, 0.058), mix(u.skyHorizon.rgb, u.atmo.rgb, 0.38), dayFactor * atmo);
   let pSeed = u.planet.planetSeed;
-  let windDir = wfWindDir(pSeed); let timeSec = se.env.y;
+  let windDir = wfResolveWindDir(vec2<f32>(u.ice.w, u.atmo.w), pSeed); let timeSec = se.env.y;
   let cloudShad = tgCloudShadowFactor(eastM, northM, timeSec, windDir, se.env.x, camDist);
   let aaFloor = camDist * max(max(se.windMeta.y, 0.0006) * 0.24, 0.00018);
   let sizeMul = clamp(se.env.z, 0.6, 1.6);

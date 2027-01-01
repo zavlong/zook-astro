@@ -43,11 +43,11 @@ struct SkyDomeUniforms {
   planet: PlanetParams,
   // 352..367 (.x = ovalLatRad, .y = dipoleTiltRad, .z = magnetopauseRp, .w = isGasWorld)
   auroraGeo: vec4<f32>,
-  // 368..383 (.rgb = lower curtain fringe RGB, .w = unused)
+  // 368..383 (.rgb = lower curtain fringe RGB, .w = windDirE)
   auroraLowerCol: vec4<f32>,
-  // 384..399 (.rgb = main curtain core RGB, .w = unused)
+  // 384..399 (.rgb = main curtain core RGB, .w = windDirN)
   auroraCoreCol: vec4<f32>,
-  // 400..415 (.rgb = upper altitude veil RGB, .w = unused)
+  // 400..415 (.rgb = upper altitude veil RGB, .w = windStrength)
   auroraUpperCol: vec4<f32>,
 };
 
@@ -301,8 +301,12 @@ fn fs_main(in: SkyVSOut) -> @location(0) vec4<f32> {
   if (!isNoSurf && cloudQual > 0.5 && cloudCov > 0.01 && atmo > 0.02 && elev > 0.008) {
     let seed = u32(s.anchorDir.w) + 991u;
     let rShellKm = max(120.0, s.cloudShellParams.x);
-    let windKm = s.sunDir.w * 0.14;
-    let camOff = vec3<f32>(s.east.w * 0.15 + windKm, 0.0, s.north.w * 0.15 + windKm * 0.45);
+    let skyWindRaw = vec2<f32>(s.auroraLowerCol.w, s.auroraCoreCol.w);
+    let skyWindLen = length(skyWindRaw);
+    let skyWindEN = select(vec2<f32>(0.91, 0.41), skyWindRaw / max(skyWindLen, 1e-4), skyWindLen > 0.05);
+    let skyWindSpeed = 0.03 + clamp(s.auroraUpperCol.w, 0.0, 2.0) * 0.14;
+    let windDriftKm = skyWindEN * (s.sunDir.w * skyWindSpeed);
+    let camOff = vec3<f32>(s.east.w * 0.15 - windDriftKm.x, 0.0, s.north.w * 0.15 + windDriftKm.y);
 
     // Dual-lobe Henyey-Greenstein forward scattering + subtle back-scatter for luminous rims
     let hgTight = skyHgPhase(cosAng, 0.80);
@@ -401,7 +405,7 @@ fn fs_main(in: SkyVSOut) -> @location(0) vec4<f32> {
       let cirField = samplePlanetCloudField(cirDir, s.planet);
       let cirCov = clamp(cirField * 1.45 * cloudCov, 0.0, 1.0);
       if (cirCov > 0.015) {
-        let cirPos = pCir + camOff * 0.45 + vec3<f32>(windKm * 1.25, 0.0, windKm * 0.25);
+        let cirPos = pCir + camOff * 0.45 + vec3<f32>(-windDriftKm.x * 1.25, 0.0, windDriftKm.y * 1.25);
         let cWarp = fbm3D(cirPos * vec3<f32>(0.048, 0.06, 0.135), seed + 4409u, 2);
         let cWarp2 = fbm3D(cirPos * vec3<f32>(0.11, 0.08, 0.24) + vec3<f32>(cWarp * 2.1, 0.0, -cWarp * 1.2), seed + 4729u, 3);
         let streaks = ridgedFbm3D(cirPos * vec3<f32>(0.18, 0.08, 0.042) + vec3<f32>(cWarp * 2.4, 0.0, cWarp2 * 0.9), seed + 5119u, 2);

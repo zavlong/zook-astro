@@ -181,7 +181,7 @@ fn cs_emit_atmo_dust_splats(@builtin(global_invocation_id) gid: vec3<u32>) {
   let camFwdEN = select(vec2<f32>(0.0, 1.0), camFwdRaw / max(fwdLen, 1e-4), fwdLen > 0.1);
   let timeSec = se.env.y;
   let windStr = clamp(se.windMeta.x, 0.0, 1.8);
-  let windDir = wfWindDir(seed);
+  let windDir = wfResolveWindDir(vec2<f32>(u.ice.w, u.atmo.w), seed);
   let windPerp = vec2<f32>(-windDir.y, windDir.x);
 
   // Importance-sampled near-to-mid forward patch (`4..88 m`, concentrated near camera like `scatter.js`)
@@ -190,7 +190,7 @@ fn cs_emit_atmo_dust_splats(@builtin(global_invocation_id) gid: vec3<u32>) {
   let startEN = adWrapEN((hPos.xy - vec2<f32>(0.5)) * spanM * 2.0, anchorEN, spanM);
 
   // Exact `motes.js` + `dust.js` shared advection for wisp + paired tumbling seed
-  let speedBase = 6.5;
+  let speedBase = mix(1.4, 8.8, clamp(windStr / 1.4, 0.0, 1.25));
   let drift = speedBase * 0.78;
   let life = r.g * 1.4 + 2.7;
   let age = fract(timeSec / life + r.r);
@@ -257,7 +257,7 @@ fn cs_emit_atmo_dust_splats(@builtin(global_invocation_id) gid: vec3<u32>) {
   let remaining = lifted * (plume.b * 0.66 + 0.5);
   let exposed = (0.55 + 0.45 * cShad);
   let ridgeBoost = smoothstep(0.18, 0.42, gs.slope) * 0.82 + 0.54;
-  let dustScale = mix(0.62, 1.0, clamp(se.camMeta.x + (1.0 - gs.moist) * 0.55, 0.0, 1.0));
+  let dustScale = mix(0.62, 1.0, clamp(se.camMeta.x + (1.0 - gs.moist) * 0.55, 0.0, 1.0)) * smoothstep(0.03, 0.20, windStr);
   let wispAlpha = clamp(mix(lifted, remaining, age * 0.4 + 0.28) * veil * exposed * ridgeBoost * (back * 0.072 + 0.068) * fade * closeW * (sunlit * 0.55 + 0.45) * seaGate * dustScale, 0.0, 0.135);
 
   let isPairedSeed = (idx % 50u) == 0u;
@@ -287,7 +287,7 @@ fn cs_emit_atmo_dust_splats(@builtin(global_invocation_id) gid: vec3<u32>) {
     let sSide3 = normalize(cross(sDir3, vec3<f32>(0.0, 1.0, 0.0)));
     let sQ = adQuatFromBasis(sDir3, normalize(cross(sSide3, sDir3)), sSide3);
     let fleck = (fl.blow * 0.68 + lifted * 0.54) * (abs(cos(tumble * 2.0)) * 0.88 + 0.12);
-    let seedAlpha = clamp(fleck * fade * closeW * (sunlit * 0.55 + 0.45) * seaGate, 0.0, 0.92);
+    let seedAlpha = clamp(fleck * fade * closeW * (sunlit * 0.55 + 0.45) * seaGate * smoothstep(0.03, 0.20, windStr), 0.0, 0.92);
     var seedCol = mix(vec3<f32>(0.47, 0.50, 0.45), vec3<f32>(0.95, 0.92, 0.764), sunlit) * starTint * mix(0.08, 1.0, dayFactor) + u.auroraLight.rgb * (0.95 * cShad);
     if (isMolten) { seedCol = vec3<f32>(3.1, 0.82, 0.18); }
     adWriteSplat(baseSlot + 1u, seedPos, 0.0, vec3<f32>(0.022, 0.007, 0.004) * sizeMul * grow, seedAlpha, sQ, seedCol, 0.0);
@@ -315,9 +315,9 @@ fn cs_emit_sky_cloud_splats(@builtin(global_invocation_id) gid: vec3<u32>) {
 
   let camBaseAltM = max(0.0, u.cameraMeta.x) + max(0.0, -u.tileRelCam.y);
   let spanM = select(15000.0, 22000.0, isCirrus);
-  let windDir = wfWindDir(seed);
+  let windDir = wfResolveWindDir(vec2<f32>(u.ice.w, u.atmo.w), seed);
   let windPerp = vec2<f32>(-windDir.y, windDir.x);
-  let windSpeed = (1.0 + clamp(se.windMeta.x, 0.0, 1.8) * 0.85) * select(12.0, 28.0, isCirrus);
+  let windSpeed = (0.35 + clamp(se.windMeta.x, 0.0, 1.8) * 0.85) * select(12.0, 28.0, isCirrus);
   let camEN = vec2<f32>(-u.tileRelCam.x, u.tileRelCam.z);
   let bankEN = adWrapEN((vec2<f32>(hb.x, hb.z) - vec2<f32>(0.5)) * spanM * 2.0 + windDir * (se.env.y * windSpeed), camEN, spanM);
 

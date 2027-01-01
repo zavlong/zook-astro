@@ -50,8 +50,9 @@ struct ClipmapRingMeta {
 @group(0) @binding(7) var<storage, read_write> groundProbeOut: array<vec4<f32>>;
 @group(0) @binding(8) var climateCacheTex: texture_2d_array<f32>;
 @group(0) @binding(9) var climateSampler: sampler;
+@group(0) @binding(10) var windCacheTex: texture_2d_array<f32>;
 
-fn sampleClimateCacheTerrain(d_in: vec3<f32>, baseLayer: u32) -> vec4<f32> {
+fn sampleCube66Terrain(tex: texture_2d_array<f32>, d_in: vec3<f32>, baseLayer: u32) -> vec4<f32> {
   let d = normalize(d_in);
   let ad = abs(d);
   var face: f32 = 4.0;
@@ -73,7 +74,15 @@ fn sampleClimateCacheTerrain(d_in: vec3<f32>, baseLayer: u32) -> vec4<f32> {
   }
   let fuv = vec2<f32>((sc / ma) * 0.5 + 0.5, (tc / ma) * 0.5 + 0.5);
   let uv = (fuv * 64.0 + vec2<f32>(1.0)) / 66.0;
-  return textureSampleLevel(climateCacheTex, climateSampler, uv, i32(baseLayer + u32(face)), 0.0);
+  return textureSampleLevel(tex, climateSampler, uv, i32(baseLayer + u32(face)), 0.0);
+}
+
+fn sampleClimateCacheTerrain(d_in: vec3<f32>, baseLayer: u32) -> vec4<f32> {
+  return sampleCube66Terrain(climateCacheTex, d_in, baseLayer);
+}
+
+fn sampleWindCacheTerrain(d_in: vec3<f32>, baseLayer: u32) -> vec4<f32> {
+  return sampleCube66Terrain(windCacheTex, d_in, baseLayer);
 }
 
 const CLIPMAP_BAKE_STRIDE: u32 = 67u;
@@ -493,7 +502,13 @@ fn cs_main(@builtin(global_invocation_id) gid: vec3<u32>) {
 
   if (isProbe) {
     let curDrop = (xz.x * xz.x + xz.y * xz.y) * (0.5 * invR);
+    let windSample = select(
+      vec4<f32>(0.0, 0.0, 0.0, 1.0),
+      sampleWindCacheTerrain(dir3D, bake.climateMeta.x),
+      bake.climateMeta.y == 1u && bake.planet.tectonicMode != 4u
+    );
     groundProbeOut[0] = vec4<f32>(res.elevRefined, res.tempRefined, res.moistRefined, res.heightM - curDrop);
+    groundProbeOut[1] = windSample;
     return;
   }
 

@@ -21,8 +21,13 @@ import {
   TerrainViewportCanvas,
   buildPlanetParamsForBody,
   derivePlanetVisualPalette,
+  evalPlanetaryWindCellCpu,
+  formatLocalWindCompact,
   getSharedPlanetGpuDevice,
+  queryPlanetPointGpu,
+  resolveLocalWindFromClimate,
 } from '../planetGen';
+import type { SurfacePointTelemetry } from '../../../../components/stargen/surface/data/surfaceModelData';
 import {
   SurfaceGlobe3D,
   type SurfaceGlobeLightingPreset,
@@ -65,6 +70,9 @@ export const SplatDebugView: React.FC = () => {
   const [auroraMode, setAuroraMode] = useState<AuroraToggleMode>('auto');
   const [autoSpin, setAutoSpin] = useState(true);
   const [selectedCoords, setSelectedCoords] = useState(PRESET_WORLDS[0].coords);
+  const [liveTelemetry, setLiveTelemetry] = useState<SurfacePointTelemetry | null>(null);
+  const [windOverrideEnabled, setWindOverrideEnabled] = useState(false);
+  const [windOverrideVal, setWindOverrideVal] = useState(1.0);
   const manualCoordsRef = useRef(false);
 
   useEffect(() => {
@@ -83,6 +91,59 @@ export const SplatDebugView: React.FC = () => {
   const rightGlobeMode: VolumetricSplatsMode = gfx.volumetricSplats === 'hybrid' ? 'hybrid' : 'full';
   const auroraIntensity =
     auroraMode === 'off' ? 0.0 : auroraMode === 'vivid' ? 1.65 : world.auroraIntensity;
+
+  const fallbackWind = useMemo(() => {
+    const cell = evalPlanetaryWindCellCpu(
+      selectedCoords.lat,
+      params.rotationBands,
+      params.rotationBands <= 0.25
+    );
+    return resolveLocalWindFromClimate({
+      windE: cell.windE,
+      windN: cell.windN,
+      pressureBar: world.body.pressureBar ?? 1.0,
+      tempK: world.body.surfaceTempK ?? params.eqTemp,
+      rotationBands: params.rotationBands,
+      isNoSurface: palette.isNoSurface,
+      planetSeed: params.planetSeed,
+    });
+  }, [world, params, palette, selectedCoords.lat]);
+
+  const resolvedWind =
+    liveTelemetry && liveTelemetry.windSpeedKmh !== undefined
+      ? {
+          windSpeedMs: liveTelemetry.windSpeedMs ?? fallbackWind.windSpeedMs,
+          windSpeedKmh: liveTelemetry.windSpeedKmh,
+          windDirE: liveTelemetry.windDirE ?? fallbackWind.windDirE,
+          windDirN: liveTelemetry.windDirN ?? fallbackWind.windDirN,
+          windBearingDeg: liveTelemetry.windBearingDeg ?? fallbackWind.windBearingDeg,
+          windCompass: liveTelemetry.windCompass ?? fallbackWind.windCompass,
+          windBeaufort: liveTelemetry.windBeaufort ?? fallbackWind.windBeaufort,
+          visualWindStrength: liveTelemetry.visualWindStrength ?? fallbackWind.visualWindStrength,
+        }
+      : fallbackWind;
+  const autoWindStr = resolvedWind.visualWindStrength;
+  const windLabelCompact = formatLocalWindCompact(resolvedWind);
+
+  useEffect(() => {
+    let cancelled = false;
+    void queryPlanetPointGpu(
+      selectedCoords.lat,
+      selectedCoords.lon,
+      params,
+      palette,
+      world.body,
+      null,
+      'splatDebugWind'
+    )
+      .then((res) => {
+        if (!cancelled && res) setLiveTelemetry(res.telemetry);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [world, params, palette, selectedCoords.lat, selectedCoords.lon]);
 
   useEffect(() => {
     let cleanup: (() => void) | undefined;
@@ -246,14 +307,55 @@ export const SplatDebugView: React.FC = () => {
             className="w-16 accent-[#58c4ff]"
           />
         </label>
-        <label className="inline-flex items-center gap-1.5 text-[10.5px] font-mono text-slate-300">
-          Wind {gfx.windStrength.toFixed(2)}×
+        <div
+          className="inline-flex items-center gap-1.5 rounded border border-white/15 bg-black/40 px-1.5 py-0.5 text-[10.5px] font-mono text-slate-300"
+          title={`Climate Sim: ${windLabelCompact}`}
+        >
+          <span className="whitespace-nowrap">
+            Wind{' '}
+            <strong className={windOverrideEnabled ? 'text-[#f5b84c]' : 'text-emerald-300'}>
+              {windOverrideEnabled
+                ? `${windOverrideVal.toFixed(2)}×`
+                : resolvedWind.windBeaufort === 'Vacuum'
+                  ? 'Vacuum'
+                  : `${Math.round(resolvedWind.windSpeedKmh)} km/h${resolvedWind.windCompass !== '—' ? ` ${resolvedWind.windCompass}` : ''}`}
+            </strong>
+          </span>
+          <div className="inline-flex rounded border border-white/10 bg-black/50 p-0.5">
+            <button
+              type="button"
+              aria-pressed={!windOverrideEnabled}
+              onClick={() => setWindOverrideEnabled(false)}
+              className={`px-1.5 py-0.5 rounded text-[9.5px] uppercase cursor-pointer transition-colors ${!windOverrideEnabled ? 'bg-emerald-500/20 text-emerald-300' : 'text-slate-400 hover:text-white'}`}
+            >
+              Auto
+            </button>
+            <button
+              type="button"
+              aria-pressed={windOverrideEnabled}
+              onClick={() => {
+                if (!windOverrideEnabled) {
+                  setWindOverrideVal(Number(autoWindStr.toFixed(2)));
+                }
+                setWindOverrideEnabled(true);
+              }}
+              className={`px-1.5 py-0.5 rounded text-[9.5px] uppercase cursor-pointer transition-colors ${windOverrideEnabled ? 'bg-[#f5b84c]/20 text-[#f5b84c]' : 'text-slate-400 hover:text-white'}`}
+            >
+              Ovr
+            </button>
+          </div>
           <input
-            type="range" min={0} max={1.8} step={0.05} value={gfx.windStrength} aria-label="Wind strength"
-            onChange={(e) => updateGraphicsSettings({ windStrength: Number(e.target.value) })}
-            className="w-16 accent-emerald-400"
+            type="range"
+            min={0}
+            max={1.8}
+            step={0.05}
+            disabled={!windOverrideEnabled}
+            value={windOverrideEnabled ? windOverrideVal : autoWindStr}
+            aria-label="Wind strength"
+            onChange={(e) => setWindOverrideVal(Number(e.target.value))}
+            className={`w-16 ${windOverrideEnabled ? 'accent-[#f5b84c] cursor-pointer' : 'accent-emerald-400 opacity-50 cursor-not-allowed'}`}
           />
-        </label>
+        </div>
         <button type="button" aria-pressed={gfx.splatDof} onClick={() => updateGraphicsSettings({ splatDof: !gfx.splatDof })}
           className={`px-2 py-1 rounded border text-[10.5px] font-mono uppercase cursor-pointer transition-colors ${gfx.splatDof ? 'border-[#58c4ff]/50 bg-[#58c4ff]/15 text-[#58c4ff]' : 'border-white/15 text-slate-400 hover:text-white'}`}>
           DOF {gfx.splatDof ? 'Subtle' : 'Off'}
@@ -366,6 +468,8 @@ export const SplatDebugView: React.FC = () => {
               cameraMode={groundCamMode} eyeHeightM={world.id === 'ocean' ? 6.5 : 1.7}
               timeOfDayDeg={timeOfDayDeg} pressureBar={world.body.pressureBar ?? 1.0}
               auroraIntensity={auroraIntensity}
+              windOverrideStrength={windOverrideEnabled ? windOverrideVal : null}
+              onGroundTelemetry={setLiveTelemetry}
               className="w-full h-full"
             />
           </div>
@@ -381,6 +485,7 @@ export const SplatDebugView: React.FC = () => {
         <span>Nebula: <strong className="text-[#58c4ff]">{formatSplatCount(budget.nebulaSplats)}</strong></span>
         <span>Sky: <strong className="text-[#58c4ff]">{formatSplatCount(splatTel.groundSkySplats > 0 ? splatTel.groundSkySplats : budget.groundSkyCloudSplats)}</strong></span>
         <span>SoA VRAM: <strong className="text-emerald-300">~{splatTel.vramEstimateMb > 0 ? splatTel.vramEstimateMb : budget.vramEstimateMb} MB</strong></span>
+        <span>Wind: <strong className={windOverrideEnabled ? 'text-[#f5b84c]' : 'text-emerald-300'}>{windOverrideEnabled ? `${windOverrideVal.toFixed(2)}× OVR (${windLabelCompact})` : windLabelCompact}</strong></span>
         {(splatTel.deviceMaxSplats ?? 0) > 0 && (
           <span>GPU Cap: <strong className={gfx.splatCountTarget > (splatTel.deviceMaxSplats ?? 0) ? 'text-amber-300' : 'text-slate-300'}>{formatSplatCount(splatTel.deviceMaxSplats ?? 0)} ({splatTel.deviceMaxStorageBindingMiB ?? 128} MiB)</strong></span>
         )}

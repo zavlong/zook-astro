@@ -26,6 +26,19 @@ export {
   evalZeroMeanTempPerturbation,
 } from './planetTemperatureModel';
 
+export {
+  bearingToCompass16,
+  classifyBeaufort,
+  computeClimateWindFeedbackCpu,
+  formatLocalWindCompact,
+  resolveLocalWindFromClimate,
+  type ClimateWindFeedback,
+  type LocalWindInput,
+  type LocalWindTelemetry,
+} from './planetWindPhysics';
+
+export { evalPlanetaryWindCellCpu } from './planetClimateSim';
+
 export { default as samplePlanetWgsl } from './samplePlanet.wgsl?raw';
 
 export {

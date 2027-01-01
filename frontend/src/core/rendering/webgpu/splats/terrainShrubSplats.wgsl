@@ -90,8 +90,7 @@ fn shSampleCanopyShadow(eastM: f32, northM: f32, heightAboveGroundM: f32) -> f32
 }
 
 fn shEvalGustWave(posEN: vec2<f32>, timeSec: f32) -> f32 {
-  let ang = shHash1(u.planet.planetSeed + 4127u) * 6.2831853;
-  let wDir = vec2<f32>(cos(ang), sin(ang));
+  let wDir = wfResolveWindDir(vec2<f32>(u.ice.w, u.atmo.w), u.planet.planetSeed);
   let alongCam = dot(posEN - vec2<f32>(-u.tileRelCam.x, u.tileRelCam.z), wDir);
   var imp: f32 = 0.0; let gt = se.gustTimes;
   for (var k: u32 = 0u; k < 4u; k = k + 1u) {
@@ -325,10 +324,12 @@ fn cs_emit_shrub_splats(@builtin(global_invocation_id) gid: vec3<u32>) {
   let yaw = inst.scaleYawTintAlive.y; let cy = cos(yaw); let sy = sin(yaw); let tint = inst.scaleYawTintAlive.z;
   let timeSec = se.env.y; let windStr = clamp(se.windMeta.x, 0.0, 1.8);
   let gustImp = shEvalGustWave(vec2<f32>(inst.posAndHeight.x, inst.posAndHeight.z), timeSec);
+  let wDirSh = wfResolveWindDir(vec2<f32>(u.ice.w, u.atmo.w), u.planet.planetSeed);
   let swayPh = tint * 12.56637;
-  let swayAmp = clamp(u.cameraMeta.y, 0.0, 1.0) * (0.045 + windStr * 0.055 + gustImp * 0.085);
-  let gustX = sin(timeSec * (1.9 + windStr * 0.9) + swayPh) + 0.40 * cos(timeSec * 3.4 + swayPh * 1.3);
-  let gustZ = cos(timeSec * (1.5 + windStr * 0.7) + swayPh * 0.9) * 0.45;
+  let swayAmp = clamp(u.cameraMeta.y, 0.0, 1.0) * (windStr * 0.072 + gustImp * 0.092);
+  let gustOsc = 0.35 + 0.65 * sin(timeSec * (1.9 + windStr * 0.9) + swayPh) + 0.32 * cos(timeSec * 3.4 + swayPh * 1.3);
+  let gustX = wDirSh.x * gustOsc - wDirSh.y * cos(timeSec * (1.5 + windStr * 0.7) + swayPh * 0.9) * 0.35;
+  let gustZ = -wDirSh.y * gustOsc - wDirSh.x * cos(timeSec * (1.5 + windStr * 0.7) + swayPh * 0.9) * 0.35;
 
   var wakeBend = vec3<f32>(0.0);
   for (var wi: u32 = 0u; wi < 3u; wi = wi + 1u) {

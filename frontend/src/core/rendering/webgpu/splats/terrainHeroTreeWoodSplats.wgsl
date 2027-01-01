@@ -229,7 +229,7 @@ fn cs_emit_hero_tree_wood_splats(@builtin(global_invocation_id) gid: vec3<u32>) 
     let hash01 = clamp(scZH.y, 0.0, 1.0);
 
     let uPos = tPos.xyz;
-    let swayD = select(vec3<f32>(0.0), wfEvalTreeCantileverSway(treePosEN, uPos, treeH, treeW, yaw, tint, timeSec, atmo, windStr, seed, camEN, se.gustTimes, isShrub), applySway);
+    let swayD = select(vec3<f32>(0.0), wfEvalTreeCantileverSway(treePosEN, uPos, treeH, treeW, yaw, tint, timeSec, atmo, windStr, seed, camEN, se.gustTimes, isShrub, vec2<f32>(u.ice.w, u.atmo.w)), applySway);
     let lp = vec3<f32>(uPos.x * treeW, uPos.y * treeH, uPos.z * treeW) + swayD;
     let outPos = anchorPos + hwRotY(lp, cy, sy);
 

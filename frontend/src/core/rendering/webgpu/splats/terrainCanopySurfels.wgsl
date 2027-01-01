@@ -226,7 +226,7 @@ fn tcEmitTreeCanopy(treeIdx: u32, arch: u32, sliceIdx: u32, isLod0Pass: bool) {
   let camEN = vec2<f32>(-u.tileRelCam.x, u.tileRelCam.z);
   let timeSec = se.env.y; let windStr = clamp(se.windMeta.x, 0.0, 1.8);
   let atmo = clamp(u.cameraMeta.y, 0.0, 1.0); let seed = u.planet.planetSeed;
-  let wDir = wfWindDir(seed);
+  let wDir = wfResolveWindDir(vec2<f32>(u.ice.w, u.atmo.w), seed);
   let wLocal = tcRotY(vec3<f32>(wDir.x, 0.0, -wDir.y), cy, -sy);
   let gustEnv = wfEvalStormWind2D(treePosEN, camEN, wDir, timeSec, windStr, se.gustTimes, seed).z;
 
@@ -286,7 +286,7 @@ fn tcEmitTreeCanopy(treeIdx: u32, arch: u32, sliceIdx: u32, isLod0Pass: bool) {
     let leafHash01 = clamp(scZH.y, 0.0, 1.0);
 
     var uPos = tPos.xyz;
-    let swayD = select(vec3<f32>(0.0), wfEvalTreeCantileverSway(treePosEN, uPos, treeH, treeW, yaw, tint, timeSec, atmo, windStr, seed, camEN, se.gustTimes, isShrub), applySway);
+    let swayD = select(vec3<f32>(0.0), wfEvalTreeCantileverSway(treePosEN, uPos, treeH, treeW, yaw, tint, timeSec, atmo, windStr, seed, camEN, se.gustTimes, isShrub, wDir), applySway);
 
     let isDrifting = allowDrift && !isWood && i < 160u && (i % driftMod) == 0u;
     var driftFade: f32 = 1.0; var driftSpin: f32 = 0.0; var swayMul: f32 = 1.0;

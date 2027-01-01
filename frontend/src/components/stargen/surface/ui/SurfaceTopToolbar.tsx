@@ -27,6 +27,8 @@ import {
   useSplatTelemetry,
 } from '../../../../core/rendering/webgpu/splats';
 import { useGpuBackend } from '../../../../core/rendering/webgpu/createWebGPURenderer';
+import { formatLocalWindCompact } from '../../../../core/rendering/webgpu/planetGen';
+import type { SurfacePointTelemetry } from '../data/surfaceModelData';
 import {
   SURFACE_DISPLAY_LAYERS,
   SURFACE_OVERLAY_FLAGS,
@@ -51,6 +53,7 @@ export interface SurfaceTopToolbarProps {
   onDownloadMap: () => void;
   drawerOpen: boolean;
   onToggleDrawer: () => void;
+  currentTelemetry?: SurfacePointTelemetry | null;
 }
 
 export const SurfaceTopToolbar: React.FC<SurfaceTopToolbarProps> = ({
@@ -67,6 +70,7 @@ export const SurfaceTopToolbar: React.FC<SurfaceTopToolbarProps> = ({
   onDownloadMap,
   drawerOpen,
   onToggleDrawer,
+  currentTelemetry,
 }) => {
   const is2DOrGlobeMode = displayMode === 'map' || displayMode === 'globe';
   const cloudPct = Math.round(cloudCoverage * 100);
@@ -334,23 +338,11 @@ export const SurfaceTopToolbar: React.FC<SurfaceTopToolbarProps> = ({
                   className="w-full h-1 accent-accent cursor-pointer"
                 />
               </div>
-              <div className="space-y-1">
-                <div className="flex items-center justify-between text-[10.5px]">
-                  <span className="text-ink-2">Wind Strength</span>
-                  <span className="font-mono text-ink zk-num">
-                    {gfx.windStrength.toFixed(2)}×
-                  </span>
-                </div>
-                <input
-                  type="range"
-                  min={0.0}
-                  max={1.8}
-                  step={0.05}
-                  value={gfx.windStrength}
-                  aria-label="Wind strength"
-                  onChange={(e) => updateGraphicsSettings({ windStrength: Number(e.target.value) })}
-                  className="w-full h-1 accent-accent cursor-pointer"
-                />
+              <div className="flex items-center justify-between text-[10.5px] py-0.5">
+                <span className="text-ink-2">Local Wind (Climate)</span>
+                <span className="font-mono text-ink zk-num">
+                  {formatLocalWindCompact(currentTelemetry)}
+                </span>
               </div>
               <div className="flex items-center justify-between text-[10.5px]">
                 <span className="text-ink-2">Depth of Field</span>

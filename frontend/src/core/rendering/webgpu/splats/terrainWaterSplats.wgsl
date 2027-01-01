@@ -246,8 +246,8 @@ fn cs_emit_water_splats(
   let dayFactor = smoothstep(-0.14, 0.28, L.y); let atmo = clamp(u.cameraMeta.y, 0.0, 1.0);
   let starTint = mix(vec3<f32>(1.0), u.starColor.rgb, 0.34);
   let skyReflect = mix(vec3<f32>(0.025, 0.045, 0.095), mix(u.atmo.rgb * vec3<f32>(0.34, 0.60, 1.06), u.skyHorizon.rgb * 0.68, 0.22), dayFactor * max(0.25, atmo));
-  let wind2 = wsWindDir(); let side2 = vec2<f32>(-wind2.y, wind2.x);
-  let windStr = clamp(se.windMeta.x, 0.2, 2.0); let timeSec = se.env.y;
+  let wind2 = wfResolveWindDir(vec2<f32>(u.ice.w, u.atmo.w), u.planet.planetSeed); let side2 = vec2<f32>(-wind2.y, wind2.x);
+  let windStr = clamp(se.windMeta.x, 0.05, 2.0); let timeSec = se.env.y;
   let sizeMul = clamp(se.env.z, 0.6, 1.6);
   let aaFloor = camDist * max(max(se.windMeta.y, 0.0006) * 0.28, 0.00022);
   let outerFade = 1.0 - smoothstep(118.0, 160.0, camDist);
@@ -372,7 +372,7 @@ fn cs_emit_water_splats(
     let sunVisS = smoothstep(-0.06, 0.14, L.y);
     let fwdGlow = pow(max(0.0, dot(normalize(sprayPos + u.tileRelCam.xyz), L)), 4.0) * 1.85 * sunVisS * canopySh;
     let sprayLit = foamTint * (ambient * 0.60 + u.auroraLight.rgb * 0.80 + starTint * (0.52 * sunVisS * canopySh + fwdGlow));
-    let spAlpha = clamp(mix(0.025, 0.075, beaten * surfOut.x) * sin(spCycle * 3.14159265) * (1.0 - smoothstep(62.0, 95.0, camDist)), 0.0, 0.08);
+    let spAlpha = clamp(mix(0.025, 0.075, beaten * surfOut.x) * sin(spCycle * 3.14159265) * (1.0 - smoothstep(62.0, 95.0, camDist)) * smoothstep(0.08, 0.45, windStr), 0.0, 0.08);
     wsWriteSplat(curSlot, sprayPos, 0.0, vec3<f32>(spW * (2.60 + windStr * 1.35), spW * 0.52, spW * 0.86), spAlpha, qSpray, wsApplyHdrFog(sprayLit, camDist, dayFactor, atmo));
   }
 }

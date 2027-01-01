@@ -533,7 +533,8 @@ fn evalTreeVertex(in: TreeVSIn, instanceIdx: u32, lodTier: u32) -> TreeVSOut {
       u.planet.planetSeed,
       vec2<f32>(-u.tileRelCam.x, u.tileRelCam.z),
       vec4<f32>(u.oceanDeep.w, -99.0, -99.0, -99.0),
-      biomeF > 3.5
+      biomeF > 3.5,
+      vec2<f32>(u.ice.w, u.atmo.w)
     );
     lp = lp + swayD;
     let nTilt = in.normal + clamp(vec3<f32>(-swayD.x, 0.0, -swayD.z) / max(treeH * 0.5, 1.0), vec3<f32>(-0.65), vec3<f32>(0.65));

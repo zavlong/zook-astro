@@ -34,6 +34,8 @@ import {
   TILE_MIP_LEVEL_COUNT,
 } from './tileAtlasAllocator';
 import { PlanetTileAtlas } from './planetTileAtlas';
+import { evalPlanetaryWindCellCpu } from './planetClimateSim';
+import { resolveLocalWindFromClimate } from './planetWindPhysics';
 import {
   buildPlanetParamsForBody,
   classifyBiomeFromGpuSample,
@@ -59,8 +61,10 @@ struct BatchQueryParams {
 @group(0) @binding(2) var<storage, read_write> outSamples: array<vec4<f32>>;
 @group(0) @binding(3) var climateCacheTex: texture_2d_array<f32>;
 @group(0) @binding(4) var climateSampler: sampler;
+@group(0) @binding(5) var windCacheTex: texture_2d_array<f32>;
+@group(0) @binding(6) var<storage, read_write> outWinds: array<vec4<f32>>;
 
-fn sampleClimateCacheBq(d_in: vec3<f32>, baseLayer: u32) -> vec4<f32> {
+fn sampleCube66Bq(tex: texture_2d_array<f32>, samp: sampler, d_in: vec3<f32>, baseLayer: u32) -> vec4<f32> {
   let d = normalize(d_in);
   let ad = abs(d);
   var face: f32 = 4.0;
@@ -82,7 +86,11 @@ fn sampleClimateCacheBq(d_in: vec3<f32>, baseLayer: u32) -> vec4<f32> {
   }
   let fuv = vec2<f32>((sc / ma) * 0.5 + 0.5, (tc / ma) * 0.5 + 0.5);
   let uv = (fuv * 64.0 + vec2<f32>(1.0)) / 66.0;
-  return textureSampleLevel(climateCacheTex, climateSampler, uv, i32(baseLayer + u32(face)), 0.0);
+  return textureSampleLevel(tex, samp, uv, i32(baseLayer + u32(face)), 0.0);
+}
+
+fn sampleClimateCacheBq(d_in: vec3<f32>, baseLayer: u32) -> vec4<f32> {
+  return sampleCube66Bq(climateCacheTex, climateSampler, d_in, baseLayer);
 }
 
 @compute @workgroup_size(64)
@@ -114,6 +122,11 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     outSample = vec4<f32>(elev, simTempK, simMoist, simCloud);
   }
   outSamples[gid.x] = outSample;
+  outWinds[gid.x] = select(
+    vec4<f32>(0.0, 0.0, 0.0, 1.0),
+    sampleCube66Bq(windCacheTex, climateSampler, dir3D, bq.climateBaseLayer),
+    bq.hasClimate == 1u && bq.planet.tectonicMode != 4u
+  );
 }
 `;
 
@@ -374,6 +387,8 @@ export interface SharedBatchQueryContext {
   batchDirsBuf: GPUBuffer;
   batchOutBuf: GPUBuffer;
   batchReadBuf: GPUBuffer;
+  batchWindOutBuf: GPUBuffer;
+  batchWindReadBuf: GPUBuffer;
   batchHeaderBuf: ArrayBuffer;
   batchHeaderU32: Uint32Array;
   batchDirsStaging: Float32Array;
@@ -466,6 +481,14 @@ function getSharedBatchQueryContext(): Promise<SharedBatchQueryContext | null> {
       size: batchBytes,
       usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST,
     });
+    const batchWindOutBuf = device.createBuffer({
+      size: batchBytes,
+      usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC,
+    });
+    const batchWindReadBuf = device.createBuffer({
+      size: batchBytes,
+      usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST,
+    });
     const batchBindGroup = device.createBindGroup({
       layout: batchPipeline.getBindGroupLayout(0),
       entries: [
@@ -474,6 +497,8 @@ function getSharedBatchQueryContext(): Promise<SharedBatchQueryContext | null> {
         { binding: 2, resource: { buffer: batchOutBuf } },
         { binding: 3, resource: atlas.climateSim.climateCacheView },
         { binding: 4, resource: atlas.climateSim.linearSampler },
+        { binding: 5, resource: atlas.climateSim.windCacheView },
+        { binding: 6, resource: { buffer: batchWindOutBuf } },
       ],
     });
 
@@ -487,6 +512,8 @@ function getSharedBatchQueryContext(): Promise<SharedBatchQueryContext | null> {
       batchDirsBuf,
       batchOutBuf,
       batchReadBuf,
+      batchWindOutBuf,
+      batchWindReadBuf,
       batchHeaderBuf,
       batchHeaderU32: new Uint32Array(batchHeaderBuf),
       batchDirsStaging: new Float32Array(MAX_BATCH_POINT_COUNT * 4),
@@ -597,17 +624,40 @@ export function queryPlanetPointGpu(
     pass.dispatchWorkgroups(1);
     pass.end();
     enc.copyBufferToBuffer(ctx.batchOutBuf, 0, ctx.batchReadBuf, 0, 16);
+    enc.copyBufferToBuffer(ctx.batchWindOutBuf, 0, ctx.batchWindReadBuf, 0, 16);
     ctx.device.queue.submit([enc.finish()]);
 
-    await ctx.batchReadBuf.mapAsync(GPUMapMode.READ, 0, 16);
+    await Promise.all([
+      ctx.batchReadBuf.mapAsync(GPUMapMode.READ, 0, 16),
+      ctx.batchWindReadBuf.mapAsync(GPUMapMode.READ, 0, 16),
+    ]);
     const out = new Float32Array(ctx.batchReadBuf.getMappedRange(0, 16).slice(0));
+    const windOut = new Float32Array(ctx.batchWindReadBuf.getMappedRange(0, 16).slice(0));
     ctx.batchReadBuf.unmap();
+    ctx.batchWindReadBuf.unmap();
+
+    let windE: number;
+    let windN: number;
+    if (clim.active && params.tectonicMode !== 4) {
+      windE = windOut[0];
+      windN = windOut[1];
+    } else {
+      const cpuCell = evalPlanetaryWindCellCpu(
+        latDeg,
+        params.rotationBands,
+        params.rotationBands <= 0.25
+      );
+      windE = cpuCell.windE;
+      windN = cpuCell.windN;
+    }
 
     const raw: GpuPlanetPointSample = {
       elevation: out[0],
       temperatureK: out[1],
       moisture: out[2],
       cloudDensity: out[3],
+      windE,
+      windN,
     };
 
     const cls = classifyBiomeFromGpuSample(raw, params, palette);
@@ -631,6 +681,17 @@ export function queryPlanetPointGpu(
         palette.hasLiquid
       ).toFixed(3)
     );
+    const windTel = resolveLocalWindFromClimate({
+      windE,
+      windN,
+      pressureBar: localPressure,
+      tempK: raw.temperatureK,
+      rotationBands: params.rotationBands,
+      elevationMeters,
+      isOcean: cls.isOcean,
+      isNoSurface: palette.isNoSurface,
+      planetSeed: params.planetSeed,
+    });
 
     const telemetry: SurfacePointTelemetry = {
       lat: latDeg,
@@ -645,6 +706,7 @@ export function queryPlanetPointGpu(
       isOcean: cls.isOcean,
       featureName: cls.featureName,
       cloudDensity: raw.cloudDensity,
+      ...windTel,
     };
 
     return { raw, telemetry };

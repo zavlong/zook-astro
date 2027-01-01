@@ -108,7 +108,7 @@ fn cs_emit_terrain_surface_splats(@builtin(global_invocation_id) gid: vec3<u32>)
   let starTint = mix(vec3<f32>(1.0), u.starColor.rgb, 0.34);
   let skyAmbient = mix(vec3<f32>(0.026, 0.036, 0.058), mix(u.skyHorizon.rgb, u.atmo.rgb, 0.38), dayFactor * atmo);
   let canopyShad = tgSampleCanopyShadow(eastM, northM, 0.0);
-  let totalShad = tgCloudShadowFactor(eastM, northM, se.env.y, wfWindDir(seed), se.env.x, camDist) * canopyShad;
+  let totalShad = tgCloudShadowFactor(eastM, northM, se.env.y, wfResolveWindDir(vec2<f32>(u.ice.w, u.atmo.w), seed), se.env.x, camDist) * canopyShad;
   let ndl = max(0.0, dot(N, L)) * totalShad;
   let spec = pow(max(0.0, dot(N, normalize(L + V))), mix(14.0, 48.0, max(wetShore * 0.55, landSnow * 0.40))) * mix(0.08, 0.26, max(wetShore * 0.55, landSnow * 0.42)) * ndl * sunVis;
   let wetFresnel = pow(1.0 - max(0.0, dot(N, V)), 4.0) * wetShore * 0.06;

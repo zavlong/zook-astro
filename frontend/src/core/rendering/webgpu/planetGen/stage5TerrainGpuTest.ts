@@ -222,7 +222,7 @@ export async function runStage5TerrainParityTest(): Promise<Stage5TerrainParityR
       usage: GPUBufferUsage.STORAGE,
     });
     const probeOutBuf = ctx.device.createBuffer({
-      size: 16,
+      size: 32,
       usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC,
     });
     const readBuf = ctx.device.createBuffer({
@@ -241,6 +241,7 @@ export async function runStage5TerrainParityTest(): Promise<Stage5TerrainParityR
         { binding: 6, resource: { buffer: tapHeightsBuf } },
         { binding: 8, resource: ctx.atlas.climateSim.climateCacheView },
         { binding: 9, resource: ctx.atlas.climateSim.linearSampler },
+        { binding: 10, resource: ctx.atlas.climateSim.windCacheView },
       ],
     });
     const normalsBG = ctx.device.createBindGroup({

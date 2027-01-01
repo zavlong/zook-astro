@@ -39,6 +39,10 @@ fn twHash1(n: u32) -> f32 {
   return f32(((x >> 16u) ^ x) & 0x00ffffffu) / 16777216.0;
 }
 fn twWindDir(seed: u32) -> vec2<f32> { let ang = twHash1(seed + 4127u) * 6.283185307; return vec2<f32>(cos(ang), sin(ang)); }
+fn twResolveWindDir(dirEN: vec2<f32>, seed: u32) -> vec2<f32> {
+  let mag = length(dirEN);
+  return select(twWindDir(seed), dirEN / max(mag, 1e-5), mag > 0.05);
+}
 fn twRot2(p: vec2<f32>, ang: f32) -> vec2<f32> { let c = cos(ang); let s = sin(ang); return vec2<f32>(p.x * c - p.y * s, p.x * s + p.y * c); }
 fn twHash2i(ix: i32, iz: i32, seed: u32) -> vec2<f32> {
   let h0 = pcgMixU32((bitcast<u32>(ix) * 0x27d4eb2du) ^ (bitcast<u32>(iz) * 0x165667b1u) ^ (seed * 0x9e3779b9u));
@@ -161,10 +165,10 @@ fn vs_water(@builtin(vertex_index) vid: u32, @builtin(instance_index) ringIdx: u
   bestSubW = bestSubW * (1.0 - bestSpClrW * 0.92);
   let deckLiftT = max(smoothstep(0.14, 0.24, max(bestCoreW, bestSubW)), smoothstep(0.32, 0.55, max(bestSpW, bestOpW)));
   let depthDamp = smoothstep(0.0, 2.8, max(0.0, waterDepthM));
-  let wind2 = twWindDir(u.planet.planetSeed); let side2 = vec2<f32>(-wind2.y, wind2.x);
+  let wind2 = twResolveWindDir(vec2<f32>(u.ice.w, u.atmo.w), u.planet.planetSeed); let side2 = vec2<f32>(-wind2.y, wind2.x);
   let wPos = vec2<f32>(dot(xz, side2), dot(xz, wind2));
   let gEff = clamp(u.planet.gravity, 0.12, 4.0) * 9.81;
-  let windStr = clamp(u.flora.w, 0.2, 2.0);
+  let windStr = clamp(u.flora.w, 0.05, 2.0);
   let ampScale = select(select(select(0.88, 0.72, isAmmonia), 0.46, isMethane), 0.16, isMolten > 0.5) * (0.68 + windStr * 0.34);
   let tW = u.cameraMeta.w * select(1.0, 0.22, isMolten > 0.5);
   let waveH = twSeaBandHeight(wPos, 244.0, 2.67 * ampScale, vec2<f32>(0.34, 0.53), tW, gEff, 0.0)
@@ -212,9 +216,9 @@ fn fs_water(in: WaterVSOut) -> @location(0) vec4<f32> {
   let atmo = clamp(u.cameraMeta.y, 0.0, 1.0);
   let pressureBar = max(0.0, u.cameraMeta.z);
   let starTint = mix(vec3<f32>(1.0), u.starColor.rgb, 0.32);
-  let windStr = clamp(u.flora.w, 0.2, 2.0); let cloudCov = clamp(u.skyHorizon.w, 0.0, 1.0);
+  let windStr = clamp(u.flora.w, 0.05, 2.0); let cloudCov = clamp(u.skyHorizon.w, 0.0, 1.0);
   let tSec = u.cameraMeta.w;
-  let wind2 = twWindDir(seed); let side2 = vec2<f32>(-wind2.y, wind2.x);
+  let wind2 = twResolveWindDir(vec2<f32>(u.ice.w, u.atmo.w), seed); let side2 = vec2<f32>(-wind2.y, wind2.x);
   let skyReflectCol = mix(vec3<f32>(0.018, 0.032, 0.072), mix(u.atmo.rgb * vec3<f32>(0.22, 0.42, 0.78), u.skyHorizon.rgb * 0.44, 0.18), dayFactor * max(0.25, atmo));
 
   let isUnderwater = u.flags.y > 0.5 && u.planet.seaLevel > 0.001 && u.cameraMeta.x < 0.0;

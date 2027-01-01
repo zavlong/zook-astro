@@ -16,6 +16,11 @@ fn wfWindDir(seed: u32) -> vec2<f32> {
   return vec2<f32>(cos(ang), sin(ang));
 }
 
+fn wfResolveWindDir(dirEN: vec2<f32>, seed: u32) -> vec2<f32> {
+  let mag = length(dirEN);
+  return select(wfWindDir(seed), dirEN / max(mag, 1e-5), mag > 0.05);
+}
+
 // Travelling manual `Space` gust shockwave front (steep leading edge + turbulent trailing wake).
 fn wfEvalGustImpulse(posEN: vec2<f32>, camEN: vec2<f32>, windDir: vec2<f32>, timeSec: f32, gustTimes: vec4<f32>) -> f32 {
   let alongCam = dot(posEN - camEN, windDir);
@@ -77,7 +82,8 @@ fn wfEvalStormWind2D(
 // Add directly to `lp = vec3(uPos.x * treeW, uPos.y * treeH, uPos.z * treeW)` BEFORE rotating by `yaw`.
 fn wfEvalTreeCantileverSway(
   treePosEN: vec2<f32>, uPos: vec3<f32>, treeH: f32, treeW: f32, yaw: f32, tint: f32,
-  timeSec: f32, atmo: f32, windStr: f32, seed: u32, camEN: vec2<f32>, gustTimes: vec4<f32>, isShrub: bool
+  timeSec: f32, atmo: f32, windStr: f32, seed: u32, camEN: vec2<f32>, gustTimes: vec4<f32>, isShrub: bool,
+  windDirIn: vec2<f32>
 ) -> vec3<f32> {
   let yClamped = clamp(uPos.y, 0.0, 1.05);
   let trunkFlex = select(0.0, pow(yClamped, 1.85), yClamped > 1e-4);
@@ -86,7 +92,7 @@ fn wfEvalTreeCantileverSway(
   let branchFlex = trunkFlex + rFlex * 0.48 * smoothstep(0.22, 0.68, yClamped);
   if (branchFlex <= 1e-5 || atmo <= 1e-4) { return vec3<f32>(0.0); }
 
-  let wDir = wfWindDir(seed);
+  let wDir = wfResolveWindDir(windDirIn, seed);
   let wPerp = vec2<f32>(-wDir.y, wDir.x);
   let w3 = wfEvalStormWind2D(treePosEN, camEN, wDir, timeSec, windStr, gustTimes, seed);
   let gustEnv = w3.z;

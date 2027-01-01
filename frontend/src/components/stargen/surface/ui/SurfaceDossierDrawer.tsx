@@ -232,6 +232,25 @@ export const SurfaceDossierDrawer: React.FC<SurfaceDossierDrawerProps> = ({
                     }
                     unit="%"
                   />
+                  <TelemetryStat
+                    size="sm"
+                    label="Local Wind"
+                    value={
+                      currentTelemetry.windBeaufort === 'Vacuum'
+                        ? '0'
+                        : currentTelemetry.windSpeedKmh !== undefined
+                          ? Math.round(currentTelemetry.windSpeedKmh)
+                          : '—'
+                    }
+                    unit="km/h"
+                    hint={
+                      currentTelemetry.windBeaufort
+                        ? currentTelemetry.windCompass && currentTelemetry.windCompass !== '—'
+                          ? `${currentTelemetry.windCompass} · ${currentTelemetry.windBeaufort}`
+                          : currentTelemetry.windBeaufort
+                        : 'Climate Sim'
+                    }
+                  />
                 </div>
               </section>
 

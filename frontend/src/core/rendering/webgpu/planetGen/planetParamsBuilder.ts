@@ -102,6 +102,8 @@ export interface GpuPlanetPointSample {
   temperatureK: number;
   moisture: number;
   cloudDensity: number;
+  windE?: number;
+  windN?: number;
 }
 
 function clamp(v: number, lo: number, hi: number): number {

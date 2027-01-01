@@ -35,7 +35,7 @@ export const SurfaceTelemetryFooter: React.FC<SurfaceTelemetryFooterProps> = ({
   isMoltenWorld,
   cloudPct,
 }) => (
-  <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-2.5 bg-[#151d2c] p-3 rounded-xl border border-slate-800">
+  <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-7 gap-2.5 bg-[#151d2c] p-3 rounded-xl border border-slate-800">
     <div>
       <span className="text-sky-400 font-bold block text-[10px]">LAT / LONG</span>
       <b className="text-sky-200 font-mono text-sm">
@@ -117,6 +117,20 @@ export const SurfaceTelemetryFooter: React.FC<SurfaceTelemetryFooterProps> = ({
       <b className="text-sky-200">
         {isNoSurface ? '100%' : currentTelemetry.pressureBar > 0 ? `${cloudPct}%` : '0%'}
       </b>
+    </div>
+
+    <div>
+      <span className="text-slate-400 block text-[10px]">LOCAL WIND</span>
+      <b className={currentTelemetry.windBeaufort === 'Vacuum' ? 'text-slate-400' : 'text-emerald-200'}>
+        {currentTelemetry.windBeaufort === 'Vacuum'
+          ? '0 km/h'
+          : currentTelemetry.windSpeedKmh !== undefined
+            ? `${Math.round(currentTelemetry.windSpeedKmh)} km/h${currentTelemetry.windCompass && currentTelemetry.windCompass !== '—' ? ` ${currentTelemetry.windCompass}` : ''}`
+            : '—'}
+      </b>
+      <span className="text-[9px] text-slate-400 block">
+        {currentTelemetry.windBeaufort ?? 'Climate Sim'}
+      </span>
     </div>
   </div>
 );

@@ -85,7 +85,8 @@ import {
   queryPlanetPointGpu,
   type SharedPlanetGpuDevice,
 } from './sharedPlanetGpu';
-import type { PlanetClimateSim } from './planetClimateSim';
+import { evalPlanetaryWindCellCpu, type PlanetClimateSim } from './planetClimateSim';
+import { resolveLocalWindFromClimate, type LocalWindTelemetry } from './planetWindPhysics';
 import {
   DEFAULT_PATCH_OUTER_SPAN_M,
   MIN_COMPRESSED_SURFACE_RADIUS_M,
@@ -178,6 +179,8 @@ export interface TerrainViewportCanvasProps {
   onCoordsChange?: (coords: { lat: number; lon: number }) => void;
   onGroundTelemetry?: (telemetry: SurfacePointTelemetry) => void;
   onHeadingChange?: (headingDeg: number) => void;
+  /** Optional debug wind strength override (`0..1.8`). When `null`/undefined, uses planetary climate AUTO. */
+  windOverrideStrength?: number | null;
   active?: boolean;
   className?: string;
 }
@@ -502,6 +505,7 @@ export const TerrainViewportCanvas = React.forwardRef<
       onCoordsChange,
       onGroundTelemetry,
       onHeadingChange,
+      windOverrideStrength = null,
       active = true,
       className,
     },
@@ -572,6 +576,14 @@ export const TerrainViewportCanvas = React.forwardRef<
       lastRawSample: { elevation: number; temperatureK: number; moisture: number; cloudDensity: number } | null;
       lastReportedElevM: number;
       lastElevEmitMs: number;
+      climateWindE: number;
+      climateWindN: number;
+      smoothWindDirE: number;
+      smoothWindDirN: number;
+      smoothWindStrength: number;
+      windSmoothingInit: boolean;
+      lastReportedWindKey: string;
+      lastLocalWind: LocalWindTelemetry | null;
       gustTimes: [number, number, number, number];
       wakeTrail: [
         [number, number, number, number],
@@ -632,6 +644,14 @@ export const TerrainViewportCanvas = React.forwardRef<
       lastRawSample: null,
       lastReportedElevM: NaN,
       lastElevEmitMs: 0,
+      climateWindE: evalPlanetaryWindCellCpu(initialCoords.lat, params.rotationBands, params.rotationBands <= 0.25).windE,
+      climateWindN: evalPlanetaryWindCellCpu(initialCoords.lat, params.rotationBands, params.rotationBands <= 0.25).windN,
+      smoothWindDirE: 0,
+      smoothWindDirN: 0,
+      smoothWindStrength: 0,
+      windSmoothingInit: false,
+      lastReportedWindKey: '',
+      lastLocalWind: null,
       gustTimes: [-99, -99, -99, -99],
       wakeTrail: [
         [0, 0, 0, 0],
@@ -670,6 +690,7 @@ export const TerrainViewportCanvas = React.forwardRef<
       onCoordsChange,
       onGroundTelemetry,
       onHeadingChange,
+      windOverrideStrength,
     });
     latestPropsRef.current = {
       planet,
@@ -701,6 +722,7 @@ export const TerrainViewportCanvas = React.forwardRef<
       onCoordsChange,
       onGroundTelemetry,
       onHeadingChange,
+      windOverrideStrength,
     };
 
     const gpuRef = useRef<{
@@ -776,8 +798,12 @@ export const TerrainViewportCanvas = React.forwardRef<
       const p = latestPropsRef.current;
       if (!p.onGroundTelemetry || !s.lastTelemetry) return;
       const liveElevM = p.palette.isNoSurface ? 0 : Math.round(s.groundHeightM);
-      if (!force && liveElevM === s.lastReportedElevM) return;
+      const windKey = s.lastLocalWind
+        ? `${Math.round(s.lastLocalWind.windSpeedKmh)}|${s.lastLocalWind.windCompass}|${s.lastLocalWind.windBeaufort}`
+        : '';
+      if (!force && liveElevM === s.lastReportedElevM && windKey === s.lastReportedWindKey) return;
       s.lastReportedElevM = liveElevM;
+      s.lastReportedWindKey = windKey;
       const liveElevKm = +(liveElevM / 1000).toFixed(2);
       const activeBody = p.moon || p.planet;
       const basePressure = activeBody.pressureBar ?? 0;
@@ -794,6 +820,7 @@ export const TerrainViewportCanvas = React.forwardRef<
         elevationMeters: liveElevM,
         elevationKm: liveElevKm,
         pressureBar: localPressure,
+        ...(s.lastLocalWind ?? {}),
       };
       p.onGroundTelemetry(
         applyCityBiomeToTelemetry(
@@ -831,6 +858,10 @@ export const TerrainViewportCanvas = React.forwardRef<
           if (!res) return;
           s.lastRawSample = res.raw;
           s.lastTelemetry = res.telemetry;
+          if (typeof res.raw.windE === 'number' && typeof res.raw.windN === 'number') {
+            s.climateWindE = res.raw.windE;
+            s.climateWindN = res.raw.windN;
+          }
           if (!s.centerHeights) {
             s.groundHeightM = elevationToGroundMeters(
               res.raw.elevation,
@@ -910,6 +941,15 @@ export const TerrainViewportCanvas = React.forwardRef<
         s.lastProbeReqE = NaN;
         s.fpDiveDepthM = 0;
         s.overviewDiveM = 0;
+        const initCell = evalPlanetaryWindCellCpu(
+          initialCoords.lat,
+          params.rotationBands,
+          params.rotationBands <= 0.25
+        );
+        s.climateWindE = initCell.windE;
+        s.climateWindN = initCell.windN;
+        s.windSmoothingInit = false;
+        s.lastReportedWindKey = '';
         s.frame = createTangentFrameFromLatLon(initialCoords.lat, initialCoords.lon);
         sampleGroundHeight(true);
       }
@@ -974,12 +1014,12 @@ export const TerrainViewportCanvas = React.forwardRef<
         });
         const groundProbeGpuBuf = ctx.device.createBuffer({
           label: 'terrainGroundProbeGpuBuf',
-          size: 16,
+          size: 32,
           usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC,
         });
         const groundProbeReadBuf = ctx.device.createBuffer({
           label: 'terrainGroundProbeReadBuf',
-          size: 16,
+          size: 32,
           usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST,
         });
         const centerHeightsGpuBuf = ctx.device.createBuffer({
@@ -1018,6 +1058,7 @@ export const TerrainViewportCanvas = React.forwardRef<
             { binding: 7, resource: { buffer: groundProbeGpuBuf } },
             { binding: 8, resource: atlas.climateSim.climateCacheView },
             { binding: 9, resource: atlas.climateSim.linearSampler },
+            { binding: 10, resource: atlas.climateSim.windCacheView },
           ],
         });
         const bakeNormalsBG = ctx.device.createBindGroup({
@@ -1590,6 +1631,54 @@ export const TerrainViewportCanvas = React.forwardRef<
         const sunLocal = computeSunDirLocal(p.timeOfDayDeg);
         const cellOrigin = computePlanetCellOrigin(s.frame.anchorDir, p.resolvedRadiusM);
 
+        // Resolve live local planetary wind vector & air-density-scaled torque from climate sim
+        const siteTempK =
+          s.lastTelemetry?.temperatureK ??
+          (p.moon ? p.moon.surfaceTempK : p.planet.surfaceTempK) ??
+          p.params.eqTemp;
+        if (p.palette.isNoSurface || p.params.tectonicMode === 4) {
+          const curLl = tangentFrameToLatLonDeg(s.frame, p.resolvedRadiusM);
+          const jetCell = evalPlanetaryWindCellCpu(
+            curLl.lat,
+            p.params.rotationBands,
+            p.params.rotationBands <= 0.25
+          );
+          s.climateWindE = jetCell.windE;
+          s.climateWindN = jetCell.windN;
+        }
+        const localWind = resolveLocalWindFromClimate({
+          windE: s.climateWindE,
+          windN: s.climateWindN,
+          pressureBar: localPressureBar,
+          tempK: siteTempK,
+          rotationBands: p.params.rotationBands,
+          elevationMeters: s.groundHeightM,
+          isOcean: s.lastTelemetry?.isOcean ?? false,
+          isNoSurface: p.palette.isNoSurface,
+          planetSeed: p.params.planetSeed,
+        });
+        s.lastLocalWind = localWind;
+        const targetWindStr =
+          typeof p.windOverrideStrength === 'number' && Number.isFinite(p.windOverrideStrength)
+            ? clamp(p.windOverrideStrength, 0, 1.8)
+            : localWind.visualWindStrength;
+        if (!s.windSmoothingInit) {
+          s.smoothWindDirE = localWind.windDirE;
+          s.smoothWindDirN = localWind.windDirN;
+          s.smoothWindStrength = targetWindStr;
+          s.windSmoothingInit = true;
+        } else {
+          const wBlend = 1 - Math.exp(-dt * 3.0);
+          const mixE = s.smoothWindDirE + (localWind.windDirE - s.smoothWindDirE) * wBlend;
+          const mixN = s.smoothWindDirN + (localWind.windDirN - s.smoothWindDirN) * wBlend;
+          const mixLen = Math.hypot(mixE, mixN);
+          if (mixLen > 1e-4) {
+            s.smoothWindDirE = mixE / mixLen;
+            s.smoothWindDirN = mixN / mixLen;
+          }
+          s.smoothWindStrength = s.smoothWindStrength + (targetWindStr - s.smoothWindStrength) * wBlend;
+        }
+
         // Pack PlanetParams once per frame for both SkyDome (cloud field) and Terrain Patch
         packPlanetParams(p.params, g.paramsStaging);
 
@@ -1632,9 +1721,9 @@ export const TerrainViewportCanvas = React.forwardRef<
         sf[71] = aur.intensity;
         g.skyU32.set(g.paramsStaging.u32, 72); // bytes 288..351
         sf[88] = aur.ovalLatRad; sf[89] = aur.dipoleTiltRad; sf[90] = aur.magnetopauseRp; sf[91] = aur.isGasWorld ? 1 : 0;
-        sf[92] = aur.lowerRgb[0]; sf[93] = aur.lowerRgb[1]; sf[94] = aur.lowerRgb[2]; sf[95] = 0;
-        sf[96] = aur.coreRgb[0]; sf[97] = aur.coreRgb[1]; sf[98] = aur.coreRgb[2]; sf[99] = 0;
-        sf[100] = aur.upperRgb[0]; sf[101] = aur.upperRgb[1]; sf[102] = aur.upperRgb[2]; sf[103] = 0;
+        sf[92] = aur.lowerRgb[0]; sf[93] = aur.lowerRgb[1]; sf[94] = aur.lowerRgb[2]; sf[95] = s.smoothWindDirE;
+        sf[96] = aur.coreRgb[0]; sf[97] = aur.coreRgb[1]; sf[98] = aur.coreRgb[2]; sf[99] = s.smoothWindDirN;
+        sf[100] = aur.upperRgb[0]; sf[101] = aur.upperRgb[1]; sf[102] = aur.upperRgb[2]; sf[103] = s.smoothWindStrength;
         g.ctx.device.queue.writeBuffer(g.skyBuf, 0, g.skyStaging);
 
         // Pack Terrain Patch Uniforms (432 bytes)
@@ -1663,7 +1752,9 @@ export const TerrainViewportCanvas = React.forwardRef<
         writeHex4(tf, 88, p.skyHorizonHex);
         tf[67] = Number.isFinite(s.lastPropScatterE) ? s.lastPropScatterE : s.frame.camOffsetEastM;
         tf[71] = Number.isFinite(s.lastPropScatterN) ? s.lastPropScatterN : s.frame.camOffsetNorthM;
-        tf[75] = gfx.windStrength;
+        tf[75] = s.smoothWindStrength;
+        tf[79] = s.smoothWindDirE;
+        tf[83] = s.smoothWindDirN;
         tf[91] = p.cloudCoverage;
         tf[59] = s.gustTimes[0];
         tf[92] = p.cameraMode === 'overview' ? reliefBounds.fogMaxDistOverviewM : reliefBounds.fogMaxDistFpM;
@@ -1689,10 +1780,6 @@ export const TerrainViewportCanvas = React.forwardRef<
           ? getColonyCityLightConfig(p.colonyDesignation, p.empireColor)
           : null;
         const colonyType = colonyDesignationToTypeIndex(p.colonyDesignation);
-        const siteTempK =
-          s.lastTelemetry?.temperatureK ??
-          (p.moon ? p.moon.surfaceTempK : p.planet.surfaceTempK) ??
-          p.params.eqTemp;
         const pressurizedMode = colonyCfg
           ? computeColonyPressurizedMode(p.palette, localPressureBar, siteTempK)
           : false;
@@ -1898,7 +1985,7 @@ export const TerrainViewportCanvas = React.forwardRef<
           if (shouldProbe) {
             s.lastProbeReqE = s.frame.camOffsetEastM;
             s.lastProbeReqN = s.frame.camOffsetNorthM;
-            enc.copyBufferToBuffer(g.groundProbeGpuBuf, 0, g.groundProbeReadBuf, 0, 16);
+            enc.copyBufferToBuffer(g.groundProbeGpuBuf, 0, g.groundProbeReadBuf, 0, 32);
             shouldMapProbe = true;
             g.probeReadInFlight = true;
           }
@@ -1936,7 +2023,7 @@ export const TerrainViewportCanvas = React.forwardRef<
           pPass.setBindGroup(0, g.bakeBG);
           pPass.dispatchWorkgroups(1, 1, 1);
           pPass.end();
-          enc.copyBufferToBuffer(g.groundProbeGpuBuf, 0, g.groundProbeReadBuf, 0, 16);
+          enc.copyBufferToBuffer(g.groundProbeGpuBuf, 0, g.groundProbeReadBuf, 0, 32);
           shouldMapProbe = true;
           g.probeReadInFlight = true;
         }
@@ -1990,7 +2077,7 @@ export const TerrainViewportCanvas = React.forwardRef<
             viewport: [w, h],
             nearM: camState.nearM,
             fovRad,
-            windStrength: gfx.windStrength,
+            windStrength: s.smoothWindStrength,
             gustTimes: s.gustTimes,
             dofEnabled: gfx.splatDof,
             wakeTrail: s.wakeTrail,
@@ -2170,11 +2257,16 @@ export const TerrainViewportCanvas = React.forwardRef<
             .mapAsync(GPUMapMode.READ)
             .then(() => {
               if (g.destroyed) return;
-              const out = new Float32Array(g.groundProbeReadBuf.getMappedRange(0, 16).slice(0));
+              const out = new Float32Array(g.groundProbeReadBuf.getMappedRange(0, 32).slice(0));
               g.groundProbeReadBuf.unmap();
               stateRef.current.analyticProbeH = out[3];
               stateRef.current.analyticProbeE = reqE;
               stateRef.current.analyticProbeN = reqN;
+              const lp = latestPropsRef.current;
+              if (!lp.palette.isNoSurface && lp.params.tectonicMode !== 4) {
+                stateRef.current.climateWindE = out[4];
+                stateRef.current.climateWindN = out[5];
+              }
               g.probeReadInFlight = false;
             })
             .catch(() => {
