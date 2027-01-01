@@ -21,7 +21,6 @@ import {
   Zap,
 } from 'lucide-react';
 import { getLoadedCustomHeightmap, useCustomSurfaceMapsVersion } from '../../core/rendering/webgpu/planetGen/customSurfaceMapCache';
-import { DISTRICTS } from '../sim/catalog';
 import {
   computeTileHabitability,
   habitabilityToHex,
@@ -41,6 +40,7 @@ export interface VoronoiMap2DOverlayProps {
   heightmapUrl: string | null;
   seaLevel: number;
   showBorders: boolean;
+  showBuildingPins?: boolean;
   overlayOpacity?: number;
   overlayContrast?: number;
   surfaceTileMode?: SurfaceTileMapMode;
@@ -475,6 +475,7 @@ export function VoronoiMap2DOverlay({
   heightmapUrl,
   seaLevel,
   showBorders,
+  showBuildingPins = false,
   overlayOpacity = 0.4,
   overlayContrast = 1.0,
   surfaceTileMode = 'political',
@@ -731,16 +732,25 @@ export function VoronoiMap2DOverlay({
     customMapsVer,
   ]);
 
+  const DISCRETE_HUB_DISTRICTS: ReadonlySet<string> = useMemo(
+    () => new Set(['spaceport', 'urban_research', 'data_center', 'alloys', 'electronics', 'polymers']),
+    []
+  );
+
   const labeledCells = useMemo(() => {
     if (!showBorders || body.isGasOrIceGiant) return [];
-    return body.voronoiCells.filter(
-      (c) =>
-        c.id === selectedCellId ||
-        c.id === hoveredCellId ||
-        Boolean(c.ownerFactionId || c.district || c.construction) ||
-        queuedCellIds.has(c.id)
-    );
-  }, [showBorders, body, selectedCellId, hoveredCellId, queuedCellIds]);
+    return body.voronoiCells.filter((c) => {
+      if (c.id === selectedCellId || c.id === hoveredCellId) return true;
+      if (!showBuildingPins) return false;
+      const d = c.district ?? c.construction?.item ?? null;
+      if (d && DISCRETE_HUB_DISTRICTS.has(d)) return true;
+      return Boolean(
+        c.surfacePins?.some(
+          (p) => p.kind === 'dome_core' || p.kind === 'spaceport' || p.kind === 'downtown_seed'
+        )
+      );
+    });
+  }, [showBorders, showBuildingPins, body, selectedCellId, hoveredCellId, DISCRETE_HUB_DISTRICTS]);
 
   return (
     <div className="pointer-events-none absolute inset-0 overflow-hidden">
@@ -753,7 +763,13 @@ export function VoronoiMap2DOverlay({
         const isHov = c.id === hoveredCellId;
         const ringColor = isSel ? '#f5b84c' : owner?.colorHex ?? '#58c4ff';
         const district = c.district ?? c.construction?.item ?? null;
-        const districtLabel = district ? DISTRICTS[district].label : null;
+        const isHubBuilding = Boolean(
+          (district && DISCRETE_HUB_DISTRICTS.has(district)) ||
+            c.surfacePins?.some(
+              (p) => p.kind === 'dome_core' || p.kind === 'spaceport' || p.kind === 'downtown_seed'
+            )
+        );
+        const showPinCircle = showBuildingPins && isHubBuilding;
         const isBuilding = Boolean(c.construction);
         const isQueued = !isBuilding && queuedCellIds.has(c.id);
         return (
@@ -762,30 +778,32 @@ export function VoronoiMap2DOverlay({
             style={{ left: `${leftPct}%`, top: `${topPct}%` }}
             className="absolute -translate-x-1/2 -translate-y-1/2 flex flex-col items-center gap-0.5"
           >
-            <span
-              className="relative size-7 rounded-full flex items-center justify-center bg-[#070d1a]/92 border-2 backdrop-blur-md"
-              style={{
-                borderColor: ringColor,
-                color: ringColor,
-                boxShadow: isSel
-                  ? '0 0 0 2px rgba(245,184,76,0.45), 0 0 14px rgba(245,184,76,0.65)'
-                  : `0 2px 10px rgba(0,0,0,0.85), 0 0 10px ${ringColor}40`,
-              }}
-            >
-              <DistrictGlyph district={district} className="size-3.5" />
-              {(isBuilding || isQueued) && (
-                <span
-                  aria-hidden
-                  className={
-                    'absolute -top-0.5 -right-0.5 size-2 rounded-full ring-2 ring-[#070d1a] ' +
-                    (isBuilding ? 'bg-signal animate-pulse' : 'bg-accent')
-                  }
-                />
-              )}
-            </span>
+            {showPinCircle && (
+              <span
+                className="relative size-7 rounded-full flex items-center justify-center bg-[#070d1a]/92 border-2 backdrop-blur-md"
+                style={{
+                  borderColor: ringColor,
+                  color: ringColor,
+                  boxShadow: isSel
+                    ? '0 0 0 2px rgba(245,184,76,0.45), 0 0 14px rgba(245,184,76,0.65)'
+                    : `0 2px 10px rgba(0,0,0,0.85), 0 0 10px ${ringColor}40`,
+                }}
+              >
+                <DistrictGlyph district={district} className="size-3.5" />
+                {(isBuilding || isQueued) && (
+                  <span
+                    aria-hidden
+                    className={
+                      'absolute -top-0.5 -right-0.5 size-2 rounded-full ring-2 ring-[#070d1a] ' +
+                      (isBuilding ? 'bg-signal animate-pulse' : 'bg-accent')
+                    }
+                  />
+                )}
+              </span>
+            )}
             {((!compactLabels && (isSel || isHov)) || isSel) && (
               <span className="px-1.5 py-0.5 rounded bg-[#050912]/88 border border-white/15 text-[9px] leading-none text-white/95 whitespace-nowrap shadow-sm">
-                {c.name}{districtLabel ? ` · ${districtLabel}` : ''}
+                {c.name}
               </span>
             )}
           </div>

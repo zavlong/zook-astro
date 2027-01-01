@@ -7,6 +7,7 @@
  */
 
 import {
+  Building2,
   CircleDot,
   Cloud,
   Compass,
@@ -57,6 +58,7 @@ export interface MapModeDockProps {
   lightingPreset: SurfaceGlobeLightingPreset;
   autoSpin: boolean;
   showVoronoi: boolean;
+  showBuildingPins: boolean;
   surfaceTileMode: SurfaceTileMapMode;
   surfaceResourceFilter: SurfaceResourceFilter;
   mapModeOpacity: number;
@@ -71,6 +73,7 @@ export interface MapModeDockProps {
   onCycleLighting: () => void;
   onToggleAutoSpin: () => void;
   onToggleVoronoi: () => void;
+  onToggleBuildingPins: () => void;
   // System view controls
   showOrbits: boolean;
   showBelts: boolean;
@@ -309,6 +312,14 @@ export function MapModeDock(props: MapModeDockProps) {
 
         <DockBtn active={props.showVoronoi} title="Voronoi Borders" tone="accent" onClick={props.onToggleVoronoi}>
           <Grid3X3 className="size-3.5" />
+        </DockBtn>
+        <DockBtn
+          active={props.showBuildingPins}
+          title="Building Pins (Hubs Only)"
+          tone="accent"
+          onClick={props.onToggleBuildingPins}
+        >
+          <Building2 className="size-3.5" />
         </DockBtn>
         <DockBtn
           active={windsOn}

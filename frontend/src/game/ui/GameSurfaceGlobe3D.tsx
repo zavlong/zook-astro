@@ -46,6 +46,7 @@ export interface GameSurfaceGlobe3DProps {
   lightingPreset: SurfaceGlobeLightingPreset;
   autoSpin: boolean;
   showVoronoi: boolean;
+  showBuildingPins: boolean;
   surfaceTileMode: SurfaceTileMapMode;
   surfaceResourceFilter: SurfaceResourceFilter;
   mapModeOpacity: number;
@@ -72,6 +73,7 @@ export function GameSurfaceGlobe3D({
   lightingPreset,
   autoSpin,
   showVoronoi,
+  showBuildingPins,
   surfaceTileMode,
   surfaceResourceFilter,
   mapModeOpacity,
@@ -356,7 +358,8 @@ export function GameSurfaceGlobe3D({
           voronoiContrast={mapModeContrast}
           voronoiIceFreezeK={voronoiIceFreezeK}
           useEarthRegions={isEarth}
-          districtBadgeMode
+          districtBadgeMode={showBuildingPins}
+          hideCityMarkers={!showBuildingPins}
           badgeByIndex={badgeByIndex}
           disableGlobalRural
           rtsControlMode
@@ -400,6 +403,7 @@ export function GameSurfaceGlobe3D({
               heightmapUrl={customMaps?.heightmapUrl ?? null}
               seaLevel={planetParams.seaLevel}
               showBorders={effectiveShowVoronoi}
+              showBuildingPins={showBuildingPins}
               overlayOpacity={mapModeOpacity}
               overlayContrast={mapModeContrast}
               surfaceTileMode={surfaceTileMode}

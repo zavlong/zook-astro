@@ -195,7 +195,13 @@ export const SurfaceDistrictBillboards3D: React.FC<SurfaceDistrictBillboards3DPr
   onHoverCoords,
   onHoverBadge,
 }) => {
-  const cityOnly = useMemo(() => specs.filter((s) => s.kind === 'city'), [specs]);
+  const cityOnly = useMemo(
+    () =>
+      specs.filter(
+        (s) => s.kind === 'city' && (!badgeByIndex || Boolean(badgeByIndex[s.rank]))
+      ),
+    [specs, badgeByIndex]
+  );
   if (cityOnly.length === 0) return null;
 
   return (

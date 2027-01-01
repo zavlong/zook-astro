@@ -93,7 +93,7 @@ export interface BuildGameSurfaceParams {
 
 export interface BuildGameSurfaceResult {
   citySites: ColonyCitySite[];
-  badgeByIndex: GlobeBadgeOverride[];
+  badgeByIndex: (GlobeBadgeOverride | undefined)[];
   roadSegments: RoadSegment[];
   interCityRoadCount: number;
 }
@@ -124,7 +124,17 @@ export function buildGameSurfaceCitiesAndRoads({
       : body.voronoiCells.filter((c) => !c.isOcean).slice(0, 6);
 
   const citySites: ColonyCitySite[] = [];
-  const badgeByIndex: GlobeBadgeOverride[] = [];
+  // Discrete hub building districts only (rural/area districts never show floating pins on Planet View)
+  const DISCRETE_HUB_DISTRICTS: ReadonlySet<DistrictType> = new Set([
+    'spaceport',
+    'urban_research',
+    'data_center',
+    'alloys',
+    'electronics',
+    'polymers',
+  ]);
+
+  const badgeByIndex: (GlobeBadgeOverride | undefined)[] = [];
   const kinds: SurfaceZoneKind[] = [];
 
   for (const c of list) {
@@ -157,19 +167,21 @@ export function buildGameSurfaceCitiesAndRoads({
       population,
     });
     kinds.push(kind);
-    badgeByIndex.push({
-      district,
-      colorHex: owner?.colorHex ?? '#58c4ff',
-      label: districtLabel ? `${c.name} · ${districtLabel}` : c.name,
-      isSelected: isSel,
-      status: c.construction
-        ? 'building'
-        : queuedCellIds.has(c.id)
-          ? 'queued'
-          : c.district
-            ? 'built'
-            : 'claimed',
-    });
+    if (district && DISCRETE_HUB_DISTRICTS.has(district)) {
+      badgeByIndex.push({
+        district,
+        colorHex: owner?.colorHex ?? '#58c4ff',
+        label: districtLabel ? `${c.name} · ${districtLabel}` : c.name,
+        isSelected: isSel,
+        status: c.construction
+          ? 'building'
+          : queuedCellIds.has(c.id)
+            ? 'queued'
+            : 'built',
+      });
+    } else {
+      badgeByIndex.push(undefined);
+    }
   }
 
   // Also merge manually placed / auto-placed SurfacePins into globe citySites

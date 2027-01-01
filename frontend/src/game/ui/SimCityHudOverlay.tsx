@@ -1,0 +1,411 @@
+/**
+ * Zook Astro: Early Space Age — SimCity Mode Phase 1 HUD Overlay
+ *
+ * Modular HUD extracted from `DirectTerrainEditView.tsx` to keep both files clean
+ * and under ~500 lines:
+ *   - Compact top bar: Exit to Planet (Esc), tile name, live empire stockpiles,
+ *     date + Play/Pause / `+1d` / `Turn` buttons, Overview/Walk, Edit ON/OFF.
+ *   - Left sidebar:
+ *     1. Area-Measured **District Areas (km²)** (NOT discrete rural pins!)
+ *     2. Discrete **Buildings / Hubs** (Built / Constructing Xd / Draft)
+ *     3. **Roads** (Drawn road polylines with status & refund delete)
+ *   - Floating Blueprint Commit/Clear bar (when `draftCount > 0`)
+ */
+
+import {
+  ArrowLeft,
+  CalendarPlus,
+  Check,
+  Eye,
+  FastForward,
+  Pause,
+  Pencil,
+  Play,
+  Route,
+  Trash2,
+  Undo2,
+  X,
+} from 'lucide-react';
+import { Button } from '../../components/ui/Button';
+import { DISTRICTS } from '../sim/catalog';
+import { canAfford } from '../sim/economyTick';
+import { dirToLatLonDeg } from '../sim/planetFieldSampler';
+import {
+  computeDraftBlueprintTotalCost,
+  computeTileAreaDistrictRollup,
+  isAreaMeasuredPinKind,
+} from '../sim/simCityEngine';
+import { SURFACE_PIN_CATALOG } from '../sim/surfacePins';
+import { formatSimDateWithDay } from '../sim/tickEngine';
+import type { DistrictType, GameState, SurfaceRoadKind, VoronoiCell, WorldBody } from '../sim/types';
+import { ResourceCostStrip, ResourceIcon } from './ResourceIcons';
+
+const ROAD_LABELS: Record<SurfaceRoadKind, string> = {
+  highway: 'Highway',
+  arterial: 'Arterial',
+  corridor: 'Pressurized Tube',
+};
+
+export interface SimCityTopBarProps {
+  state: GameState;
+  body: WorldBody;
+  cell: VoronoiCell;
+  simTimeMonths: number;
+  isPlaying: boolean;
+  cameraMode: 'overview' | 'first-person';
+  editMode: boolean;
+  canUndo: boolean;
+  onExit: () => void;
+  onUndo: () => void;
+  onTogglePlay: () => void;
+  onStepDay: () => void;
+  onCommitTurn: () => void;
+  onSetCameraMode: (mode: 'overview' | 'first-person') => void;
+  onToggleEditMode: () => void;
+}
+
+export function SimCityTopBar({
+  state,
+  body,
+  cell,
+  simTimeMonths,
+  isPlaying,
+  cameraMode,
+  editMode,
+  canUndo,
+  onExit,
+  onUndo,
+  onTogglePlay,
+  onStepDay,
+  onCommitTurn,
+  onSetCameraMode,
+  onToggleEditMode,
+}: SimCityTopBarProps) {
+  const player = state.factions.find((f) => f.isPlayer)!;
+  const rollup = computeTileAreaDistrictRollup(cell, body);
+  const dateLabel = formatSimDateWithDay(state.startYear, simTimeMonths).label;
+
+  return (
+    <div
+      data-terrain-hud
+      className="fixed top-3 inset-x-3 z-[55] flex items-center justify-between gap-2 pointer-events-none"
+    >
+      <div className="pointer-events-auto zk-glass flex items-center gap-2 px-2.5 py-1.5 rounded-md border border-rim bg-[rgb(6_10_18/0.88)] backdrop-blur-md">
+        <Button size="xs" variant="secondary" icon={<ArrowLeft className="size-3.5" />} onClick={onExit}>
+          Exit to Planet (Esc)
+        </Button>
+        <div className="w-px h-4 bg-line" />
+        <div className="min-w-0">
+          <div className="font-display text-[13px] font-semibold text-ink leading-tight truncate">
+            {cell.name}
+          </div>
+          <div className="font-mono text-[8.5px] text-ink-3 uppercase">
+            {body.name} · {rollup.completedHubCount}/{cell.maxDistricts ?? 3} Hubs · {rollup.totalDistrictAreaKm2.toFixed(1)} km²
+          </div>
+        </div>
+      </div>
+
+      {/* Compact Stockpiles & SimClock Strip */}
+      <div className="pointer-events-auto zk-glass hidden lg:flex items-center gap-2 px-2.5 py-1 rounded-md border border-rim bg-[rgb(6_10_18/0.88)] backdrop-blur-md font-mono text-[9.5px]">
+        {(['money', 'alloys', 'polymers', 'electronics', 'energy'] as const).map((res) => (
+          <span key={res} className="inline-flex items-center gap-1 text-ink-2">
+            <ResourceIcon resource={res} size={11} />
+            <span className="zk-num text-ink">{Math.floor(player.resources[res])}</span>
+          </span>
+        ))}
+        <div className="w-px h-4 bg-line mx-0.5" />
+        <span className="text-ink-2 text-[9px]">{dateLabel}</span>
+        {state.tickMode === 'rtwp' && (
+          <Button
+            size="xs"
+            variant={isPlaying ? 'accent' : 'ghost'}
+            icon={isPlaying ? <Pause className="size-3" /> : <Play className="size-3" />}
+            onClick={onTogglePlay}
+          >
+            {isPlaying ? 'Pause' : 'Play'}
+          </Button>
+        )}
+        <Button size="xs" variant="ghost" icon={<CalendarPlus className="size-3" />} onClick={onStepDay}>
+          +1d
+        </Button>
+        <Button size="xs" variant="secondary" icon={<FastForward className="size-3" />} onClick={onCommitTurn}>
+          Turn
+        </Button>
+      </div>
+
+      <div className="pointer-events-auto zk-glass flex items-center gap-1 p-1 rounded-md border border-rim bg-[rgb(6_10_18/0.88)] backdrop-blur-md">
+        {canUndo && (
+          <Button
+            size="xs"
+            variant="ghost"
+            icon={<Undo2 className="size-3" />}
+            title="Undo last SimCity action (Ctrl+Z)"
+            onClick={onUndo}
+          >
+            Undo
+          </Button>
+        )}
+        <Button
+          size="xs"
+          variant={cameraMode === 'overview' ? 'accent' : 'ghost'}
+          icon={<Eye className="size-3" />}
+          onClick={() => onSetCameraMode('overview')}
+        >
+          Overview
+        </Button>
+        <Button
+          size="xs"
+          variant={cameraMode === 'first-person' ? 'accent' : 'ghost'}
+          onClick={() => onSetCameraMode('first-person')}
+        >
+          Walk
+        </Button>
+        <div className="w-px h-4 bg-line mx-0.5" />
+        <Button
+          size="xs"
+          variant={editMode ? 'primary' : 'ghost'}
+          icon={<Pencil className="size-3" />}
+          onClick={onToggleEditMode}
+        >
+          {editMode ? 'Edit ON' : 'Edit OFF'}
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+export interface SimCitySidebarProps {
+  body: WorldBody;
+  cell: VoronoiCell;
+  isOwner: boolean;
+  onFocusDir: (dir: [number, number, number], distM: number) => void;
+  onBulldozePin: (pinId: string) => void;
+  onBulldozeRoad: (roadId: string) => void;
+}
+
+export function SimCitySidebar({
+  body,
+  cell,
+  isOwner,
+  onFocusDir,
+  onBulldozePin,
+  onBulldozeRoad,
+}: SimCitySidebarProps) {
+  const pins = cell.surfacePins ?? [];
+  const roads = cell.surfaceRoads ?? [];
+  const hubs = pins.filter((p) => !isAreaMeasuredPinKind(p.kind));
+  const rollup = computeTileAreaDistrictRollup(cell, body);
+  const districtEntries = Object.values(rollup.byDistrict).filter(
+    (e): e is NonNullable<typeof e> =>
+      Boolean(e && (e.areaKm2 > 0 || e.constructingAreaKm2 > 0 || e.draftAreaKm2 > 0))
+  );
+  const hasSuburbs =
+    rollup.suburbsAreaKm2 > 0 ||
+    rollup.suburbsConstructingAreaKm2 > 0 ||
+    rollup.suburbsDraftAreaKm2 > 0;
+
+  if (districtEntries.length === 0 && !hasSuburbs && hubs.length === 0 && roads.length === 0) {
+    return null;
+  }
+
+  return (
+    <div
+      data-terrain-hud
+      className="fixed left-3 top-16 z-[55] w-[240px] max-h-[60vh] overflow-y-auto zk-glass rounded-md border border-rim bg-[rgb(6_10_18/0.86)] backdrop-blur-md p-2 flex flex-col gap-2"
+    >
+      {/* 1. Area-Measured Rural / Housing Districts (km²) */}
+      {(districtEntries.length > 0 || hasSuburbs) && (
+        <div className="flex flex-col gap-1">
+          <div className="font-mono text-[8.5px] uppercase text-ink-3 tracking-wider px-1">
+            District Areas (km²)
+          </div>
+          {districtEntries.map((e) => {
+            const label = DISTRICTS[e.district as DistrictType].label;
+            return (
+              <div
+                key={e.district}
+                className="px-1.5 py-1 rounded-xs border border-line bg-fill-1 font-mono text-[9.5px] flex items-center justify-between gap-1.5"
+              >
+                <span className="text-ink truncate">{label}</span>
+                <span className="text-right shrink-0 text-[8.5px]">
+                  {e.areaKm2 > 0 && (
+                    <span className="text-ok font-semibold">{e.areaKm2.toFixed(1)} km²</span>
+                  )}
+                  {e.constructingAreaKm2 > 0 && (
+                    <span className="text-warn ml-1">+{e.constructingAreaKm2.toFixed(1)} bldg</span>
+                  )}
+                  {e.draftAreaKm2 > 0 && (
+                    <span className="text-signal ml-1">+{e.draftAreaKm2.toFixed(1)} bp</span>
+                  )}
+                </span>
+              </div>
+            );
+          })}
+          {hasSuburbs && (
+            <div className="px-1.5 py-1 rounded-xs border border-line bg-fill-1 font-mono text-[9.5px] flex items-center justify-between gap-1.5">
+              <span className="text-ink truncate">Suburbs / Housing</span>
+              <span className="text-right shrink-0 text-[8.5px]">
+                {rollup.suburbsAreaKm2 > 0 && (
+                  <span className="text-ok font-semibold">{rollup.suburbsAreaKm2.toFixed(1)} km²</span>
+                )}
+                {rollup.suburbsConstructingAreaKm2 > 0 && (
+                  <span className="text-warn ml-1">+{rollup.suburbsConstructingAreaKm2.toFixed(1)} bldg</span>
+                )}
+                {rollup.suburbsDraftAreaKm2 > 0 && (
+                  <span className="text-signal ml-1">+{rollup.suburbsDraftAreaKm2.toFixed(1)} bp</span>
+                )}
+              </span>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* 2. Discrete Buildings / Hubs */}
+      {hubs.length > 0 && (
+        <div className="flex flex-col gap-1 pt-1 border-t border-line">
+          <div className="font-mono text-[8.5px] uppercase text-ink-3 tracking-wider px-1">
+            Buildings ({hubs.length})
+          </div>
+          {hubs.map((p) => {
+            const spec = SURFACE_PIN_CATALOG[p.kind];
+            const ll = dirToLatLonDeg(p.localDir);
+            const rem = Math.ceil(p.constructionDaysRemaining ?? 0);
+            const statusLabel = p.isDraft
+              ? 'Draft'
+              : rem > 0
+                ? `${rem}d`
+                : 'Built';
+            const statusClass = p.isDraft
+              ? 'text-signal'
+              : rem > 0
+                ? 'text-warn'
+                : 'text-ok';
+            return (
+              <div
+                key={p.id}
+                className="flex items-center justify-between gap-1.5 px-1.5 py-1 rounded-xs border border-line bg-fill-1 text-[9.5px] font-mono"
+              >
+                <button
+                  type="button"
+                  title="Focus camera on building"
+                  onClick={() => onFocusDir(p.localDir, 1800)}
+                  className="min-w-0 text-left cursor-pointer hover:opacity-80"
+                >
+                  <div className="flex items-center gap-1 text-ink truncate">
+                    <span className="size-2 rounded-full shrink-0" style={{ backgroundColor: spec.accentHex }} />
+                    <span className="truncate">{spec.shortLabel}</span>
+                    <span className={`text-[8px] uppercase ${statusClass}`}>{statusLabel}</span>
+                  </div>
+                  <div className="text-[8px] text-ink-3">
+                    {ll.latDeg.toFixed(1)}°, {ll.lonDeg.toFixed(1)}°
+                  </div>
+                </button>
+                {isOwner && (
+                  <button
+                    type="button"
+                    title={p.isDraft ? 'Remove blueprint' : 'Bulldoze (100% refund)'}
+                    onClick={() => onBulldozePin(p.id)}
+                    className="size-5 rounded-xs flex items-center justify-center text-ink-3 hover:text-danger hover:bg-danger/15 cursor-pointer shrink-0"
+                  >
+                    <Trash2 className="size-2.5" />
+                  </button>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {/* 3. Drawn Roads */}
+      {roads.length > 0 && (
+        <div className="flex flex-col gap-1 pt-1 border-t border-line">
+          <div className="font-mono text-[8.5px] uppercase text-ink-3 tracking-wider px-1">
+            Roads ({roads.length})
+          </div>
+          {roads.map((r) => {
+            const mid = r.points[Math.floor(r.points.length / 2)] ?? r.points[0];
+            const rem = Math.ceil(r.constructionDaysRemaining ?? 0);
+            const statusLabel = r.isDraft ? 'Draft' : rem > 0 ? `${rem}d` : 'Built';
+            const statusClass = r.isDraft ? 'text-signal' : rem > 0 ? 'text-warn' : 'text-ok';
+            return (
+              <div
+                key={r.id}
+                className="flex items-center justify-between gap-1.5 px-1.5 py-1 rounded-xs border border-line bg-fill-1 text-[9.5px] font-mono"
+              >
+                <button
+                  type="button"
+                  title="Focus camera on road"
+                  onClick={() => onFocusDir(mid, 2000)}
+                  className="min-w-0 text-left cursor-pointer hover:opacity-80"
+                >
+                  <div className="flex items-center gap-1 text-ink truncate">
+                    <Route className="size-2.5 text-amber-400 shrink-0" />
+                    <span className="truncate">{ROAD_LABELS[r.roadType]}</span>
+                    <span className={`text-[8px] uppercase ${statusClass}`}>{statusLabel}</span>
+                  </div>
+                  <div className="text-[8px] text-ink-3">
+                    {(r.lengthKm ?? 0).toFixed(1)} km · {r.points.length} pts
+                  </div>
+                </button>
+                {isOwner && (
+                  <button
+                    type="button"
+                    title={r.isDraft ? 'Remove blueprint road' : 'Bulldoze road (100% refund)'}
+                    onClick={() => onBulldozeRoad(r.id)}
+                    className="size-5 rounded-xs flex items-center justify-center text-ink-3 hover:text-danger hover:bg-danger/15 cursor-pointer shrink-0"
+                  >
+                    <Trash2 className="size-2.5" />
+                  </button>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function SimCityBlueprintBar({
+  state,
+  cell,
+  resolvedRadiusM,
+  onCommit,
+  onClear,
+}: {
+  state: GameState;
+  cell: VoronoiCell;
+  resolvedRadiusM: number;
+  onCommit: () => void;
+  onClear: () => void;
+}) {
+  const player = state.factions.find((f) => f.isPlayer)!;
+  const totalCost = computeDraftBlueprintTotalCost(cell, resolvedRadiusM);
+  const hasDraft =
+    Boolean(cell.surfacePins?.some((p) => p.isDraft)) ||
+    Boolean(cell.surfaceRoads?.some((r) => r.isDraft));
+  if (!hasDraft) return null;
+  const afford = canAfford(player.resources, totalCost);
+
+  return (
+    <div
+      data-terrain-hud
+      className="fixed bottom-24 left-1/2 -translate-x-1/2 z-[56] zk-glass flex items-center gap-2.5 px-3 py-1.5 rounded-full border border-signal/60 bg-[rgb(6_16_28/0.92)] backdrop-blur-md shadow-zk-2 font-mono text-[9.5px]"
+    >
+      <span className="text-signal font-semibold uppercase tracking-wide">Draft Blueprints</span>
+      <ResourceCostStrip cost={totalCost} resources={player.resources} iconSize={10} />
+      <Button
+        size="xs"
+        variant={afford ? 'accent' : 'secondary'}
+        disabled={!afford}
+        icon={<Check className="size-3" />}
+        onClick={onCommit}
+      >
+        Commit &amp; Build
+      </Button>
+      <Button size="xs" variant="ghost" icon={<X className="size-3" />} onClick={onClear}>
+        Clear
+      </Button>
+    </div>
+  );
+}

@@ -16,6 +16,7 @@ import { PRNG, seedFromId } from '../../core/generation/prng';
 import { clamp } from '../../core/math/mathUtils';
 import { advanceBlendedOrbitalCoord, DAYS_PER_MONTH } from '../../sim/propulsion';
 import { generateAiOrders } from './aiPlanner';
+import { advanceDailySimCityConstruction } from './simCityEngine';
 import {
   AEROSTAT_MODULES,
   computeTileClaimCost,
@@ -84,12 +85,17 @@ function cloneState(state: GameState): GameState {
         resourceDeposits: c.resourceDeposits ? { ...c.resourceDeposits } : undefined,
         pendingClaim: c.pendingClaim ? { ...c.pendingClaim } : null,
         surfacePins: c.surfacePins
-          ? c.surfacePins.map((p) => ({ ...p, localDir: [...p.localDir] }))
+          ? c.surfacePins.map((p) => ({
+              ...p,
+              localDir: [...p.localDir],
+              paidCost: p.paidCost ? { ...p.paidCost } : undefined,
+            }))
           : undefined,
         surfaceRoads: c.surfaceRoads
           ? c.surfaceRoads.map((r) => ({
               ...r,
               points: r.points.map((pt) => [...pt] as [number, number, number]),
+              paidCost: r.paidCost ? { ...r.paidCost } : undefined,
             }))
           : undefined,
         construction: c.construction ? { ...c.construction } : null,
@@ -1317,10 +1323,12 @@ export function advanceMonth(
   evaluateVictory(state, events);
 
   state.month += 1;
-  state.lastTickEvents = events;
-  state.eventLog = [...events, ...state.eventLog].slice(0, 60);
+  const simCityRes = advanceDailySimCityConstruction(state, 30);
+  const finalState = simCityRes.state;
+  finalState.lastTickEvents = events;
+  finalState.eventLog = [...events, ...finalState.eventLog].slice(0, 60);
 
-  return state;
+  return finalState;
 }
 
 const SIM_MONTH_NAMES = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'] as const;

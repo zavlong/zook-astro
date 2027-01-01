@@ -1,28 +1,22 @@
 /**
- * Zook Astro: Early Space Age — Optional "Space SimCity" Direct 3D Surface View
+ * Zook Astro: Early Space Age — SimCity Mode Phase 1 Direct 3D Surface View
  *
- * Wraps the existing Stage 5 WebGPU `TerrainViewportCanvas` directly (zero duplicated
- * terrain/planet math) with an Edit Mode overlay driven by the unified `SurfacePin`
- * and `SurfaceRoadStroke` models:
- *   - Hub anchors (`Dome Core`, `Spaceport`, `Downtown Seed`) — double-click to place 3D model
- *   - Rural/zone paintbrushes (`Suburbs`, `Agriculture`, `Solar Array`, `Mining Rig`) — drag-to-paint
- *   - Manual `Road` tool (`Highway`, `Arterial`, `Tube/Corridor`) — click waypoints with snap-to-pin & live 3D preview
- *   - `Auto-Expand` button that builds around `isManual` / `locked` pins without overwriting them
+ * Wraps the existing Stage 5 WebGPU `TerrainViewportCanvas` directly:
+ *   - Instant escrow per stroke + construction timers + under-construction/blueprint 3D graphics
+ *   - Area-measured rural/housing paintbrushes (`Agri`, `Solar`, `Mine`, `Suburb`) — left-drag to paint
+ *   - Discrete hubs (`Dome`, `Port`, `Core`) — double-click to place
+ *   - `Shift + Left-Click` draft blueprints (0 cost until committed; drag to relocate)
+ *   - Manual `Road` tool (click waypoints, snap-to-pin, live 3D preview)
+ *   - `Bulldoze` (`X`) tool with 100% resource refund & `Ctrl+Z` Undo
+ *   - Compact top stockpile/clock strip + area-measured sidebar (`SimCityHudOverlay.tsx`)
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ArrowLeft,
-  Check,
   Crosshair,
-  Eye,
-  Lock,
-  Pencil,
+  Eraser,
   Route,
   Sparkles,
-  Trash2,
-  Unlock,
-  X,
 } from 'lucide-react';
 import { Button } from '../../components/ui/Button';
 import { cx } from '../../core/utils/cx';
@@ -34,11 +28,13 @@ import {
 } from '../../core/rendering/webgpu/planetGen';
 import { compressSurfaceRadiusM } from '../../core/rendering/webgpu/planetGen/terrainFloatingOrigin';
 import type { RealisticPlanetBody } from '../../core/data/starSystemData';
+import { canAfford } from '../sim/economyTick';
+import { createFieldContext, normalizeDir3 } from '../sim/planetFieldSampler';
 import {
-  createFieldContext,
-  dirToLatLonDeg,
-  normalizeDir3,
-} from '../sim/planetFieldSampler';
+  computePinAreaKm2,
+  computeSurfacePinCost,
+  isAreaMeasuredPinKind,
+} from '../sim/simCityEngine';
 import {
   buildSurfacePinRoadNetwork,
   scorePinSuitability,
@@ -53,33 +49,58 @@ import type {
   VoronoiCell,
   WorldBody,
 } from '../sim/types';
+import { ResourceCostStrip } from './ResourceIcons';
+import {
+  SimCityBlueprintBar,
+  SimCitySidebar,
+  SimCityTopBar,
+} from './SimCityHudOverlay';
 
 export interface DirectTerrainEditViewProps {
   state: GameState;
   body: WorldBody;
   cell: VoronoiCell;
-  onPlaceManualPin: (
+  simTimeMonths: number;
+  isPlaying: boolean;
+  canUndo: boolean;
+  onPlacePin: (
     bodyId: string,
     cellId: string,
     kind: SurfacePinKind,
     localDir: [number, number, number],
-    radiusRad: number
+    radiusRad: number,
+    resolvedRadiusM: number,
+    isDraft: boolean
   ) => void;
   onAutoPlacePin: (bodyId: string, cellId: string, kind: SurfacePinKind) => void;
-  onTogglePinLock: (bodyId: string, cellId: string, pinId: string) => void;
-  onRemovePin: (bodyId: string, cellId: string, pinId: string) => void;
-  onAddManualRoad: (
+  onMoveDraftPin: (bodyId: string, cellId: string, pinId: string, newDir: [number, number, number]) => void;
+  onAddRoad: (
     bodyId: string,
     cellId: string,
     points: [number, number, number][],
     roadType: SurfaceRoadKind,
-    widthM: number
+    widthM: number,
+    resolvedRadiusM: number,
+    isDraft: boolean
   ) => void;
-  onRemoveManualRoad: (bodyId: string, cellId: string, roadId: string) => void;
+  onCommitBlueprints: (bodyId: string, cellId: string, resolvedRadiusM: number) => void;
+  onClearBlueprints: (bodyId: string, cellId: string) => void;
+  onBulldozePin: (bodyId: string, cellId: string, pinId: string) => void;
+  onBulldozeRoad: (bodyId: string, cellId: string, roadId: string) => void;
+  onBulldozeAtDir: (
+    bodyId: string,
+    cellId: string,
+    dir: [number, number, number],
+    eraseRadiusRad: number
+  ) => void;
+  onUndo: () => void;
+  onTogglePlay: () => void;
+  onStepDay: () => void;
+  onCommitTurn: () => void;
   onExit: () => void;
 }
 
-type TerrainEditTool = SurfacePinKind | 'road_tool';
+type TerrainEditTool = SurfacePinKind | 'road_tool' | 'bulldoze_tool';
 
 const BRUSH_SIZES: ReadonlyArray<{ id: 'S' | 'M' | 'L'; mult: number }> = [
   { id: 'S', mult: 0.72 },
@@ -108,18 +129,29 @@ export function DirectTerrainEditView({
   state,
   body,
   cell,
-  onPlaceManualPin,
+  simTimeMonths,
+  isPlaying,
+  canUndo,
+  onPlacePin,
   onAutoPlacePin,
-  onTogglePinLock,
-  onRemovePin,
-  onAddManualRoad,
-  onRemoveManualRoad,
+  onMoveDraftPin,
+  onAddRoad,
+  onCommitBlueprints,
+  onClearBlueprints,
+  onBulldozePin,
+  onBulldozeRoad,
+  onBulldozeAtDir,
+  onUndo,
+  onTogglePlay,
+  onStepDay,
+  onCommitTurn,
   onExit,
 }: DirectTerrainEditViewProps) {
   const terrainCanvasRef = useRef<TerrainViewportCanvasHandle | null>(null);
   const pointerDownPosRef = useRef<{ x: number; y: number; button: number } | null>(null);
   const isPaintingRef = useRef(false);
   const lastPaintDirRef = useRef<[number, number, number] | null>(null);
+  const draggingDraftPinIdRef = useRef<string | null>(null);
 
   const [cameraMode, setCameraMode] = useState<'overview' | 'first-person'>('overview');
   const [editMode, setEditMode] = useState(true);
@@ -137,14 +169,11 @@ export function DirectTerrainEditView({
 
   const player = state.factions.find((f) => f.isPlayer)!;
   const isOwner = cell.ownerFactionId === player.id;
-
   const isRoadTool = activeTool === 'road_tool';
+  const isBulldozeTool = activeTool === 'bulldoze_tool';
   const isBiomePaintTool =
-    activeTool === 'agriculture_brush' ||
-    activeTool === 'solar_brush' ||
-    activeTool === 'mining_rig' ||
-    activeTool === 'suburbs_brush';
-  const selectedPinKind: SurfacePinKind = isRoadTool ? 'dome_core' : activeTool;
+    !isRoadTool && !isBulldozeTool && isAreaMeasuredPinKind(activeTool);
+  const selectedPinKind: SurfacePinKind = isRoadTool || isBulldozeTool ? 'dome_core' : activeTool;
 
   const source = useMemo(() => {
     const zone = state.starSystem.zones[body.sourceZoneIdx] ?? state.starSystem.zones[0];
@@ -179,16 +208,17 @@ export function DirectTerrainEditView({
   );
 
   const pins = cell.surfacePins ?? [];
-  const roads = cell.surfaceRoads ?? [];
   const activeSpec = SURFACE_PIN_CATALOG[selectedPinKind];
   const activeRoadSpec = ROAD_KINDS.find((r) => r.id === roadKind) ?? ROAD_KINDS[0];
-  const radiusRad =
-    (activeSpec.defaultRadiusM * (isBiomePaintTool ? brushMult : 1.0)) /
-    Math.max(1000, terrainCanvasRef.current?.getResolvedRadiusM() ?? resolvedR);
+  const liveResolvedR = Math.max(1000, terrainCanvasRef.current?.getResolvedRadiusM() ?? resolvedR);
+  const radiusRad = (activeSpec.defaultRadiusM * (isBiomePaintTool ? brushMult : 1.0)) / liveResolvedR;
+  const activeAreaKm2 = computePinAreaKm2(radiusRad, liveResolvedR);
+  const activeCost = computeSurfacePinCost(selectedPinKind, activeAreaKm2);
+  const canAffordActive = canAfford(player.resources, activeCost);
 
   const snapDirToNearestPin = useCallback(
     (dir: [number, number, number]): { dir: [number, number, number]; snappedLabel: string | null } => {
-      const snapMaxRad = 360 / Math.max(1000, resolvedR);
+      const snapMaxRad = 360 / liveResolvedR;
       let bestDir = dir;
       let bestLabel: string | null = null;
       let bestDist = snapMaxRad;
@@ -202,7 +232,7 @@ export function DirectTerrainEditView({
       }
       return { dir: bestDir, snappedLabel: bestLabel };
     },
-    [pins, resolvedR]
+    [pins, liveResolvedR]
   );
 
   const snappedCursor = useMemo(() => {
@@ -220,30 +250,13 @@ export function DirectTerrainEditView({
             widthM: activeRoadSpec.widthM,
           }
         : null;
-    return buildSurfacePinRoadNetwork(
-      body,
-      cell,
-      rawSites,
-      resolvedR,
-      planetParams.planetSeed,
-      previewRoad
-    );
-  }, [
-    body,
-    cell,
-    resolvedR,
-    planetParams.planetSeed,
-    isRoadTool,
-    draftRoadPoints,
-    snappedCursor,
-    roadKind,
-    activeRoadSpec.widthM,
-  ]);
+    return buildSurfacePinRoadNetwork(body, cell, rawSites, resolvedR, planetParams.planetSeed, previewRoad);
+  }, [body, cell, resolvedR, planetParams.planetSeed, isRoadTool, draftRoadPoints, snappedCursor, roadKind, activeRoadSpec.widthM]);
 
   const hoveredEval = useMemo(() => {
-    if (!cursorInfo || !editMode || isRoadTool) return null;
+    if (!cursorInfo || !editMode || isRoadTool || isBulldozeTool) return null;
     return scorePinSuitability(cursorInfo.dir, selectedPinKind, cell, body, fieldCtx);
-  }, [cursorInfo, editMode, isRoadTool, selectedPinKind, cell, body, fieldCtx]);
+  }, [cursorInfo, editMode, isRoadTool, isBulldozeTool, selectedPinKind, cell, body, fieldCtx]);
 
   const pickTerrainDir = (clientX: number, clientY: number): [number, number, number] => {
     const picked = terrainCanvasRef.current?.pickScreenToDir(clientX, clientY);
@@ -253,49 +266,61 @@ export function DirectTerrainEditView({
     return normalizeDir3(cell.localDir ?? cell.dir);
   };
 
-  const commitPinAtDir = (dir: [number, number, number]) => {
-    if (!isOwner || isRoadTool) return;
-    const ev = scorePinSuitability(dir, selectedPinKind, cell, body, fieldCtx);
-    if (ev.suitable) {
-      onPlaceManualPin(body.id, cell.id, selectedPinKind, dir, radiusRad);
-    }
+  const commitPinAtDir = (dir: [number, number, number], isDraft: boolean) => {
+    if (!isOwner || isRoadTool || isBulldozeTool) return;
+    onPlacePin(body.id, cell.id, selectedPinKind, dir, radiusRad, liveResolvedR, isDraft);
   };
 
   const commitRoadPoints = useCallback(
-    (pts: [number, number, number][]) => {
+    (pts: [number, number, number][], isDraft: boolean) => {
       if (!isOwner || pts.length < 2) {
         setDraftRoadPoints([]);
         return;
       }
-      onAddManualRoad(body.id, cell.id, pts, roadKind, activeRoadSpec.widthM);
+      onAddRoad(body.id, cell.id, pts, roadKind, activeRoadSpec.widthM, liveResolvedR, isDraft);
       setDraftRoadPoints([]);
     },
-    [isOwner, onAddManualRoad, body.id, cell.id, roadKind, activeRoadSpec.widthM]
+    [isOwner, onAddRoad, body.id, cell.id, roadKind, activeRoadSpec.widthM, liveResolvedR]
   );
 
-  // Cancel active road draft on Escape (without exiting 3D Surface View), finish on Enter
+  // Hotkeys: `X` -> Bulldoze, `Ctrl+Z` -> Undo, `Esc` -> cancel road draft, `Enter` -> finish road draft
   useEffect(() => {
-    if (draftRoadPoints.length === 0) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
+      const t = e.target as HTMLElement | null;
+      if (t && ['INPUT', 'TEXTAREA', 'SELECT'].includes(t.tagName)) return;
+
+      if ((e.ctrlKey || e.metaKey) && (e.key === 'z' || e.key === 'Z')) {
         e.preventDefault();
         e.stopPropagation();
+        onUndo();
+        return;
+      }
+      if (!e.ctrlKey && !e.metaKey && (e.key === 'x' || e.key === 'X')) {
+        setActiveTool('bulldoze_tool');
         setDraftRoadPoints([]);
-      } else if (e.key === 'Enter') {
-        e.preventDefault();
-        e.stopPropagation();
-        if (draftRoadPoints.length >= 2) {
-          commitRoadPoints(draftRoadPoints);
+        setEditMode(true);
+        return;
+      }
+      if (draftRoadPoints.length > 0) {
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          e.stopPropagation();
+          setDraftRoadPoints([]);
+        } else if (e.key === 'Enter' && draftRoadPoints.length >= 2) {
+          e.preventDefault();
+          e.stopPropagation();
+          commitRoadPoints(draftRoadPoints, e.shiftKey);
         }
       }
     };
     window.addEventListener('keydown', onKeyDown, { capture: true });
     return () => window.removeEventListener('keydown', onKeyDown, { capture: true });
-  }, [draftRoadPoints, commitRoadPoints]);
+  }, [draftRoadPoints, commitRoadPoints, onUndo]);
 
-  const stopPainting = () => {
+  const stopDragAction = () => {
     isPaintingRef.current = false;
     lastPaintDirRef.current = null;
+    draggingDraftPinIdRef.current = null;
   };
 
   return (
@@ -304,45 +329,78 @@ export function DirectTerrainEditView({
       data-road-draft-active={draftRoadPoints.length > 0 ? 'true' : undefined}
       onContextMenu={(e) => e.preventDefault()}
     >
-      {/* Unified Stage 5 WebGPU Continuous WGSL Terrain Renderer */}
+      {/* Unified Stage 5 WebGPU Terrain Canvas */}
       <div
         className={cx('absolute inset-0', editMode && isOwner ? 'cursor-crosshair' : 'cursor-grab')}
         onPointerDown={(e) => {
           pointerDownPosRef.current = { x: e.clientX, y: e.clientY, button: e.button };
-          if (!editMode || !isOwner || !isBiomePaintTool) return;
-          if (e.button !== 0 || e.shiftKey) return;
+          if (!editMode || !isOwner || e.button !== 0) return;
           const target = e.target as HTMLElement;
           if (target.closest('[data-terrain-hud]')) return;
-          isPaintingRef.current = true;
+
           const dir = pickTerrainDir(e.clientX, e.clientY);
-          lastPaintDirRef.current = dir;
-          commitPinAtDir(dir);
+
+          // Check if grabbing an existing draft hub blueprint to drag-relocate
+          if (!isBiomePaintTool && !isBulldozeTool && !e.shiftKey) {
+            const grabMaxRad = 360 / liveResolvedR;
+            const draftHit = pins.find(
+              (p) => p.isDraft && !isAreaMeasuredPinKind(p.kind) && angularDistRad(dir, p.localDir) <= grabMaxRad
+            );
+            if (draftHit) {
+              draggingDraftPinIdRef.current = draftHit.id;
+              return;
+            }
+          }
+
+          if (isBulldozeTool) {
+            isPaintingRef.current = true;
+            lastPaintDirRef.current = dir;
+            onBulldozeAtDir(body.id, cell.id, dir, Math.max(radiusRad, 450 / liveResolvedR));
+            return;
+          }
+
+          if (isBiomePaintTool) {
+            isPaintingRef.current = true;
+            lastPaintDirRef.current = dir;
+            commitPinAtDir(dir, e.shiftKey);
+          }
         }}
         onPointerMove={(e) => {
           if (!editMode) return;
           const dir = pickTerrainDir(e.clientX, e.clientY);
           setCursorInfo({ x: e.clientX, y: e.clientY, dir });
-          if (isPaintingRef.current && isBiomePaintTool && isOwner) {
-            const minStepRad = Math.max(radiusRad * 0.65, 220 / Math.max(1000, resolvedR));
+
+          if (draggingDraftPinIdRef.current && isOwner) {
+            onMoveDraftPin(body.id, cell.id, draggingDraftPinIdRef.current, dir);
+            return;
+          }
+
+          if (isPaintingRef.current && isOwner) {
+            const minStepRad = Math.max(radiusRad * 0.65, 220 / liveResolvedR);
             if (!lastPaintDirRef.current || angularDistRad(dir, lastPaintDirRef.current) >= minStepRad) {
               lastPaintDirRef.current = dir;
-              commitPinAtDir(dir);
+              if (isBulldozeTool) {
+                onBulldozeAtDir(body.id, cell.id, dir, Math.max(radiusRad, 450 / liveResolvedR));
+              } else if (isBiomePaintTool) {
+                commitPinAtDir(dir, e.shiftKey);
+              }
             }
           }
         }}
         onPointerUp={(e) => {
-          stopPainting();
-          // Short right-click finishes an active Road Tool polyline
+          const wasDraftDrag = Boolean(draggingDraftPinIdRef.current);
+          stopDragAction();
+          if (wasDraftDrag) return;
           if (editMode && isOwner && isRoadTool && e.button === 2 && draftRoadPoints.length >= 2) {
             const down = pointerDownPosRef.current;
             if (down && Math.hypot(e.clientX - down.x, e.clientY - down.y) < 5) {
-              commitRoadPoints(draftRoadPoints);
+              commitRoadPoints(draftRoadPoints, e.shiftKey);
             }
           }
         }}
-        onPointerCancel={stopPainting}
+        onPointerCancel={stopDragAction}
         onMouseLeave={() => {
-          stopPainting();
+          stopDragAction();
           setCursorInfo(null);
         }}
         onClick={(e) => {
@@ -351,33 +409,29 @@ export function DirectTerrainEditView({
           if (target.closest('[data-terrain-hud]')) return;
           const down = pointerDownPosRef.current;
           if (down && Math.hypot(e.clientX - down.x, e.clientY - down.y) >= 5) return;
-          const rawDir = pickTerrainDir(e.clientX, e.clientY);
-          const { dir } = snapDirToNearestPin(rawDir);
-          const dupMinRad = 25 / Math.max(1000, resolvedR);
-          setDraftRoadPoints((prev) => {
-            if (prev.length > 0 && angularDistRad(prev[prev.length - 1], dir) < dupMinRad) {
-              return prev;
-            }
-            return [...prev, dir];
-          });
+          const { dir } = snapDirToNearestPin(pickTerrainDir(e.clientX, e.clientY));
+          const dupMinRad = 25 / liveResolvedR;
+          setDraftRoadPoints((prev) =>
+            prev.length > 0 && angularDistRad(prev[prev.length - 1], dir) < dupMinRad ? prev : [...prev, dir]
+          );
         }}
         onDoubleClick={(e) => {
-          if (!editMode || !isOwner || isBiomePaintTool) return;
+          if (!editMode || !isOwner || isBiomePaintTool || isBulldozeTool) return;
           const target = e.target as HTMLElement;
           if (target.closest('[data-terrain-hud]')) return;
           e.preventDefault();
           const rawDir = pickTerrainDir(e.clientX, e.clientY);
           if (isRoadTool) {
             const { dir } = snapDirToNearestPin(rawDir);
-            const dupMinRad = 25 / Math.max(1000, resolvedR);
+            const dupMinRad = 25 / liveResolvedR;
             const finalPts =
               draftRoadPoints.length > 0 && angularDistRad(draftRoadPoints[draftRoadPoints.length - 1], dir) < dupMinRad
                 ? draftRoadPoints
                 : [...draftRoadPoints, dir];
-            commitRoadPoints(finalPts);
+            commitRoadPoints(finalPts, e.shiftKey);
             return;
           }
-          commitPinAtDir(rawDir);
+          commitPinAtDir(rawDir, e.shiftKey);
         }}
       >
         <TerrainViewportCanvas
@@ -394,49 +448,39 @@ export function DirectTerrainEditView({
           cameraMode={cameraMode}
           pressureBar={body.pressureBar}
           colonyDesignation="Colony"
-          colonyPopulation={Math.max(
-            1e6,
-            pins.reduce((sum, p) => sum + p.deltaPopCap, 0)
-          )}
+          colonyPopulation={Math.max(1e6, pins.reduce((sum, p) => sum + p.deltaPopCap, 0))}
           colonyTechLevel={0.65}
           empireColor={player.colorHex}
           citySites={roadNet.citySites}
           roadSegments={roadNet.roadSegments}
           interCityRoadCount={roadNet.interCityRoadCount}
-          disableLeftDrag={editMode && isOwner && isBiomePaintTool}
+          disableLeftDrag={editMode && isOwner && (isBiomePaintTool || isBulldozeTool)}
           active
           className="w-full h-full block"
         />
       </div>
 
-      {/* Live Cursor Reticle & Floating Delta / Road Snap Tooltip */}
-      {editMode && isOwner && cursorInfo && (isRoadTool ? snappedCursor : hoveredEval) && (
-        <div
-          className="pointer-events-none fixed z-[60]"
-          style={{ left: cursorInfo.x, top: cursorInfo.y }}
-        >
-          {isRoadTool && snappedCursor ? (
+      {/* Live Cursor Reticle & Cost/Suitability Tooltip */}
+      {editMode && isOwner && cursorInfo && (
+        <div className="pointer-events-none fixed z-[60]" style={{ left: cursorInfo.x, top: cursorInfo.y }}>
+          {isBulldozeTool ? (
+            <div className="-translate-x-1/2 -translate-y-1/2 size-10 rounded-full border-2 border-danger bg-danger/20" />
+          ) : isRoadTool && snappedCursor ? (
             <>
               <div
                 className={cx(
                   '-translate-x-1/2 -translate-y-1/2 rounded-full border-2',
-                  snappedCursor.snappedLabel
-                    ? 'border-accent bg-accent/25'
-                    : 'border-amber-400 bg-amber-400/20'
+                  snappedCursor.snappedLabel ? 'border-accent bg-accent/25' : 'border-amber-400 bg-amber-400/20'
                 )}
                 style={{ width: snappedCursor.snappedLabel ? 28 : 20, height: snappedCursor.snappedLabel ? 28 : 20 }}
               />
               <div className="ml-6 -mt-8 px-2 py-1 rounded-sm border border-rim bg-[rgb(6_10_18/0.92)] font-mono text-[9.5px] whitespace-nowrap shadow-zk-2">
                 <div className="text-amber-300 font-semibold">
                   Road ({activeRoadSpec.label})
-                  {snappedCursor.snappedLabel && (
-                    <span className="text-accent ml-1.5">· Snap: {snappedCursor.snappedLabel}</span>
-                  )}
+                  {snappedCursor.snappedLabel && <span className="text-accent ml-1.5">· Snap: {snappedCursor.snappedLabel}</span>}
                 </div>
                 <div className="text-[8.5px] text-ink-3 mt-0.5">
-                  {draftRoadPoints.length === 0
-                    ? 'Click to start road'
-                    : `${draftRoadPoints.length} pts · Click next, dbl-click/Enter to finish`}
+                  Click waypoints · dbl-click/Enter to build · Shift for blueprint
                 </div>
               </div>
             </>
@@ -445,237 +489,69 @@ export function DirectTerrainEditView({
               <div
                 className={cx(
                   '-translate-x-1/2 -translate-y-1/2 rounded-full border-2 transition-colors',
-                  hoveredEval.suitable ? 'border-ok bg-ok/20' : 'border-danger bg-danger/25'
+                  hoveredEval.suitable ? (canAffordActive ? 'border-ok bg-ok/20' : 'border-warn bg-warn/20') : 'border-danger bg-danger/25'
                 )}
                 style={{
                   width: isBiomePaintTool ? Math.round(52 * brushMult) : 34,
                   height: isBiomePaintTool ? Math.round(52 * brushMult) : 34,
                 }}
               />
-              <div className="ml-6 -mt-8 px-2 py-1 rounded-sm border border-rim bg-[rgb(6_10_18/0.92)] font-mono text-[9.5px] whitespace-nowrap shadow-zk-2">
+              <div className="ml-6 -mt-8 px-2 py-1 rounded-sm border border-rim bg-[rgb(6_10_18/0.94)] font-mono text-[9.5px] whitespace-nowrap shadow-zk-2 flex flex-col gap-0.5">
                 <div className={hoveredEval.suitable ? 'text-ok font-semibold' : 'text-danger font-semibold'}>
                   {activeSpec.label} · {hoveredEval.reason}
+                  {isBiomePaintTool && <span className="text-ink-3 ml-1">({activeAreaKm2.toFixed(1)} km²)</span>}
                 </div>
-                <div className="flex items-center gap-2 text-ink-2 mt-0.5">
-                  <span className={hoveredEval.deltaMW >= 0 ? 'text-ok' : 'text-warn'}>
-                    {hoveredEval.deltaMW >= 0 ? '+' : ''}{hoveredEval.deltaMW} MW
-                  </span>
-                  <span className="text-signal">+{Math.round(hoveredEval.deltaPopCap / 1000)}k cap</span>
-                  <span className="text-ink-3">upkeep {hoveredEval.deltaUpkeep}</span>
+                <ResourceCostStrip cost={activeCost} resources={player.resources} iconSize={9.5} />
+                <div className="text-[8px] text-ink-3">
+                  {isBiomePaintTool ? 'Drag to paint · Shift=Blueprint' : 'Dbl-click to build · Shift=Blueprint'}
                 </div>
-                {hoveredEval.suitable && (
-                  <div className="text-[8.5px] text-ink-3 mt-0.5">
-                    {isBiomePaintTool
-                      ? 'Hold left-click & drag to paint'
-                      : 'Double-click to place 3D model'}
-                  </div>
-                )}
               </div>
             </>
           ) : null}
         </div>
       )}
 
-      {/* Top Bar */}
-      <div
-        data-terrain-hud
-        className="fixed top-3 inset-x-3 z-[55] flex items-center justify-between gap-2 pointer-events-none"
-      >
-        <div className="pointer-events-auto zk-glass flex items-center gap-2 px-2.5 py-1.5 rounded-md border border-rim bg-[rgb(6_10_18/0.86)] backdrop-blur-md">
-          <Button size="xs" variant="secondary" icon={<ArrowLeft className="size-3.5" />} onClick={onExit}>
-            Exit to Planet (Esc)
-          </Button>
-          <div className="w-px h-4 bg-line" />
-          <div className="min-w-0">
-            <div className="font-display text-[13px] font-semibold text-ink leading-tight">
-              {cell.name}
-            </div>
-            <div className="font-mono text-[9px] text-ink-3 uppercase">
-              {body.name} · {cell.isIce ? 'Icecap' : 'Land'} · {pins.length} Pins · {roads.length} Roads
-            </div>
-          </div>
-        </div>
+      <SimCityTopBar
+        state={state}
+        body={body}
+        cell={cell}
+        simTimeMonths={simTimeMonths}
+        isPlaying={isPlaying}
+        cameraMode={cameraMode}
+        editMode={editMode}
+        canUndo={canUndo}
+        onExit={onExit}
+        onUndo={onUndo}
+        onTogglePlay={onTogglePlay}
+        onStepDay={onStepDay}
+        onCommitTurn={onCommitTurn}
+        onSetCameraMode={setCameraMode}
+        onToggleEditMode={() => setEditMode((v) => !v)}
+      />
 
-        <div className="pointer-events-auto zk-glass flex items-center gap-1 p-1 rounded-md border border-rim bg-[rgb(6_10_18/0.86)] backdrop-blur-md">
-          <Button
-            size="xs"
-            variant={cameraMode === 'overview' ? 'accent' : 'ghost'}
-            icon={<Eye className="size-3" />}
-            onClick={() => setCameraMode('overview')}
-          >
-            Overview
-          </Button>
-          <Button
-            size="xs"
-            variant={cameraMode === 'first-person' ? 'accent' : 'ghost'}
-            onClick={() => setCameraMode('first-person')}
-          >
-            Walk
-          </Button>
-          <div className="w-px h-4 bg-line mx-0.5" />
-          <Button
-            size="xs"
-            variant={editMode ? 'primary' : 'ghost'}
-            icon={<Pencil className="size-3" />}
-            onClick={() => setEditMode((v) => !v)}
-          >
-            {editMode ? 'Edit ON' : 'Edit OFF'}
-          </Button>
-        </div>
-      </div>
+      <SimCitySidebar
+        body={body}
+        cell={cell}
+        isOwner={isOwner}
+        onFocusDir={(dir, distM) => terrainCanvasRef.current?.focusOnDir(dir, distM)}
+        onBulldozePin={(pinId) => onBulldozePin(body.id, cell.id, pinId)}
+        onBulldozeRoad={(roadId) => onBulldozeRoad(body.id, cell.id, roadId)}
+      />
 
-      {/* Left Compact Sidebar: Placed Pins & Drawn Roads */}
-      {(pins.length > 0 || roads.length > 0) && (
-        <div
-          data-terrain-hud
-          className="fixed left-3 top-16 z-[55] w-[228px] max-h-[60vh] overflow-y-auto zk-glass rounded-md border border-rim bg-[rgb(6_10_18/0.84)] backdrop-blur-md p-2 flex flex-col gap-1.5"
-        >
-          {pins.length > 0 && (
-            <div className="flex flex-col gap-1">
-              <div className="font-mono text-[8.5px] uppercase text-ink-3 tracking-wider px-1">
-                Placed Pins ({pins.length})
-              </div>
-              {pins.map((p) => {
-                const spec = SURFACE_PIN_CATALOG[p.kind];
-                const ll = dirToLatLonDeg(p.localDir);
-                return (
-                  <div
-                    key={p.id}
-                    className="flex items-center justify-between gap-1.5 px-1.5 py-1 rounded-xs border border-line bg-fill-1 text-[9.5px] font-mono"
-                  >
-                    <button
-                      type="button"
-                      title="Focus camera on pin"
-                      onClick={() => terrainCanvasRef.current?.focusOnDir(p.localDir, 1800)}
-                      className="min-w-0 text-left cursor-pointer hover:opacity-80 transition-opacity"
-                    >
-                      <div className="flex items-center gap-1 text-ink truncate">
-                        <span className="size-2 rounded-full shrink-0" style={{ backgroundColor: spec.accentHex }} />
-                        <span className="truncate">{spec.shortLabel}</span>
-                        {p.isManual && (
-                          <span className="text-[8px] px-1 rounded-xs bg-accent/20 text-accent uppercase">Man</span>
-                        )}
-                      </div>
-                      <div className="text-[8px] text-ink-3">
-                        {ll.latDeg.toFixed(1)}°, {ll.lonDeg.toFixed(1)}°
-                      </div>
-                    </button>
-                    {isOwner && (
-                      <div className="flex items-center gap-0.5 shrink-0">
-                        <button
-                          type="button"
-                          title={p.locked ? 'Unlock pin (allow auto-overwrite)' : 'Lock pin'}
-                          onClick={() => onTogglePinLock(body.id, cell.id, p.id)}
-                          className="size-5 rounded-xs flex items-center justify-center text-ink-3 hover:text-ink hover:bg-fill-2 cursor-pointer"
-                        >
-                          {p.locked ? <Lock className="size-2.5 text-accent" /> : <Unlock className="size-2.5" />}
-                        </button>
-                        <button
-                          type="button"
-                          title="Remove pin"
-                          onClick={() => onRemovePin(body.id, cell.id, p.id)}
-                          className="size-5 rounded-xs flex items-center justify-center text-ink-3 hover:text-danger hover:bg-danger/15 cursor-pointer"
-                        >
-                          <Trash2 className="size-2.5" />
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          )}
-
-          {roads.length > 0 && (
-            <div className="flex flex-col gap-1 pt-1 border-t border-line">
-              <div className="font-mono text-[8.5px] uppercase text-ink-3 tracking-wider px-1">
-                Drawn Roads ({roads.length})
-              </div>
-              {roads.map((r) => {
-                const rSpec = ROAD_KINDS.find((k) => k.id === r.roadType) ?? ROAD_KINDS[0];
-                const mid = r.points[Math.floor(r.points.length / 2)] ?? r.points[0];
-                return (
-                  <div
-                    key={r.id}
-                    className="flex items-center justify-between gap-1.5 px-1.5 py-1 rounded-xs border border-line bg-fill-1 text-[9.5px] font-mono"
-                  >
-                    <button
-                      type="button"
-                      title="Focus camera on road"
-                      onClick={() => terrainCanvasRef.current?.focusOnDir(mid, 2000)}
-                      className="min-w-0 text-left cursor-pointer hover:opacity-80 transition-opacity"
-                    >
-                      <div className="flex items-center gap-1 text-ink truncate">
-                        <Route className="size-2.5 text-amber-400 shrink-0" />
-                        <span className="truncate">{rSpec.label}</span>
-                      </div>
-                      <div className="text-[8px] text-ink-3">
-                        {r.points.length} waypoints · {r.widthM}m
-                      </div>
-                    </button>
-                    {isOwner && (
-                      <button
-                        type="button"
-                        title="Delete road"
-                        onClick={() => onRemoveManualRoad(body.id, cell.id, r.id)}
-                        className="size-5 rounded-xs flex items-center justify-center text-ink-3 hover:text-danger hover:bg-danger/15 cursor-pointer shrink-0"
-                      >
-                        <Trash2 className="size-2.5" />
-                      </button>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </div>
+      {isOwner && (
+        <SimCityBlueprintBar
+          state={state}
+          cell={cell}
+          resolvedRadiusM={liveResolvedR}
+          onCommit={() => onCommitBlueprints(body.id, cell.id, liveResolvedR)}
+          onClear={() => onClearBlueprints(body.id, cell.id)}
+        />
       )}
 
-      {/* Inline Active Tool Instruction Banner */}
-      {editMode && isOwner && (
-        <div
-          data-terrain-hud
-          className="pointer-events-none fixed bottom-14 left-1/2 -translate-x-1/2 z-[55] px-3 py-1 rounded-full border border-rim bg-[rgb(6_10_18/0.86)] backdrop-blur-md font-mono text-[9.5px] text-ink-2 whitespace-nowrap shadow-zk-1"
-        >
-          <span
-            className="inline-block size-2 rounded-full mr-1.5 align-middle"
-            style={{ backgroundColor: isRoadTool ? '#f59e0b' : activeSpec.accentHex }}
-          />
-          {isRoadTool ? (
-            draftRoadPoints.length > 0 ? (
-              <>
-                <span className="text-amber-300 font-semibold">Drawing Road ({draftRoadPoints.length} pts)</span>
-                {' — Click next point, double-click/right-click/Enter to finish, Esc to cancel'}
-              </>
-            ) : (
-              <>
-                <span className="text-ink font-semibold">Road Tool ({activeRoadSpec.label})</span>
-                {' — Click terrain/pins to lay waypoints, double-click or right-click to finish'}
-              </>
-            )
-          ) : isBiomePaintTool ? (
-            <>
-              <span className="text-ink font-semibold">{activeSpec.label}</span>
-              {' — Hold left-click & drag to paint biome (right-drag to pan)'}
-            </>
-          ) : (
-            <>
-              <span className="text-ink font-semibold">{activeSpec.label}</span>
-              {' — '}
-              {selectedPinKind === 'dome_core'
-                ? 'Double-click terrain to place 3D dome'
-                : selectedPinKind === 'spaceport'
-                  ? 'Double-click terrain to place 3D spaceport'
-                  : 'Double-click terrain to place 3D city core'}
-            </>
-          )}
-        </div>
-      )}
-
-      {/* Bottom Unified Tool Palette (Hubs + Paintbrushes + Manual Road Tool + Actions) */}
+      {/* Bottom Unified Tool Palette */}
       <div
         data-terrain-hud
-        className="fixed bottom-3 left-1/2 -translate-x-1/2 z-[55] zk-glass flex items-center gap-1.5 px-2 py-1.5 rounded-lg border border-rim bg-[rgb(6_10_18/0.9)] backdrop-blur-md shadow-zk-2 max-w-[calc(100vw-24px)] overflow-x-auto"
+        className="fixed bottom-3 left-1/2 -translate-x-1/2 z-[55] zk-glass flex items-center gap-1 px-2 py-1.5 rounded-lg border border-rim bg-[rgb(6_10_18/0.92)] backdrop-blur-md shadow-zk-2 max-w-[calc(100vw-24px)] overflow-x-auto"
       >
         {SURFACE_PIN_LIST.map((spec) => (
           <button
@@ -706,7 +582,7 @@ export function DirectTerrainEditView({
             setEditMode(true);
           }}
           className={cx(
-            'inline-flex items-center gap-1.5 h-7 px-2 rounded-xs border font-mono text-[10px] cursor-pointer transition-colors shrink-0',
+            'inline-flex items-center gap-1 h-7 px-2 rounded-xs border font-mono text-[10px] cursor-pointer transition-colors shrink-0',
             isRoadTool
               ? 'border-amber-400/70 bg-amber-400/20 text-amber-300'
               : 'border-transparent text-ink-2 hover:bg-fill-2 hover:text-ink'
@@ -714,6 +590,24 @@ export function DirectTerrainEditView({
         >
           <Route className="size-3 text-amber-400" />
           Road
+        </button>
+        <button
+          type="button"
+          title="Bulldoze / Erase (X) — 100% resource refund"
+          onClick={() => {
+            setActiveTool('bulldoze_tool');
+            setDraftRoadPoints([]);
+            setEditMode(true);
+          }}
+          className={cx(
+            'inline-flex items-center gap-1 h-7 px-2 rounded-xs border font-mono text-[10px] cursor-pointer transition-colors shrink-0',
+            isBulldozeTool
+              ? 'border-danger/70 bg-danger/20 text-danger'
+              : 'border-transparent text-ink-2 hover:bg-fill-2 hover:text-ink'
+          )}
+        >
+          <Eraser className="size-3" />
+          Bulldoze
         </button>
 
         {isBiomePaintTool && (
@@ -756,40 +650,25 @@ export function DirectTerrainEditView({
               </button>
             ))}
             {draftRoadPoints.length >= 2 && (
-              <Button
-                size="xs"
-                variant="accent"
-                icon={<Check className="size-3" />}
-                onClick={() => commitRoadPoints(draftRoadPoints)}
-              >
+              <Button size="xs" variant="accent" onClick={() => commitRoadPoints(draftRoadPoints, false)}>
                 Finish
-              </Button>
-            )}
-            {draftRoadPoints.length >= 1 && (
-              <Button
-                size="xs"
-                variant="ghost"
-                icon={<X className="size-3" />}
-                onClick={() => setDraftRoadPoints([])}
-              >
-                Cancel
               </Button>
             )}
           </>
         )}
 
-        {isOwner && !isRoadTool && (
+        {isOwner && !isRoadTool && !isBulldozeTool && (
           <>
             <div className="w-px h-5 bg-line mx-0.5" />
             <Button
               size="xs"
               variant="accent"
               icon={<Crosshair className="size-3" />}
-              title={`Place ${activeSpec.label} at the center of the camera view`}
+              title={`Build ${activeSpec.label} at camera center`}
               onClick={() => {
                 const centerDir =
                   terrainCanvasRef.current?.getCenterDir() ?? normalizeDir3(cell.localDir ?? cell.dir);
-                commitPinAtDir(centerDir);
+                commitPinAtDir(centerDir, false);
               }}
             >
               Place Here
@@ -798,7 +677,6 @@ export function DirectTerrainEditView({
               size="xs"
               variant="secondary"
               icon={<Sparkles className="size-3" />}
-              title="Auto-place selected structure avoiding all locked manual pins"
               onClick={() => onAutoPlacePin(body.id, cell.id, selectedPinKind)}
             >
               Auto-Expand

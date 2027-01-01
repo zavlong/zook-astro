@@ -48,6 +48,8 @@ export const CITY_FLAG_PAINT_AGRI = 16; // 1 << 4
 export const CITY_FLAG_PAINT_SOLAR = 32; // 1 << 5
 export const CITY_FLAG_PAINT_MINE = 64; // 1 << 6
 export const CITY_FLAG_PAINT_SUBURB = 128; // 1 << 7
+export const CITY_FLAG_UNDER_CONSTRUCTION = 256; // 1 << 8
+export const CITY_FLAG_BLUEPRINT = 512; // 1 << 9
 
 export const DOWNTOWN_BIOME_COLOR = '#e09f3e';
 export const SUBURBS_BIOME_COLOR = '#7d8ca3';
@@ -113,6 +115,8 @@ export interface CityPoint {
   population?: number;
   /** Optional direct-edit biome paint zone (`agri` | `solar` | `mine` | `suburb`). */
   paintZone?: 'agri' | 'solar' | 'mine' | 'suburb';
+  /** Optional SimCity build state (`complete` | `constructing` | `blueprint`). */
+  buildState?: 'complete' | 'constructing' | 'blueprint';
 }
 
 export type ColonyCitySite = CityPoint;
@@ -542,7 +546,9 @@ export function packCityPointsStorage(
         (s.paintZone === 'agri' ? CITY_FLAG_PAINT_AGRI : 0) |
         (s.paintZone === 'solar' ? CITY_FLAG_PAINT_SOLAR : 0) |
         (s.paintZone === 'mine' ? CITY_FLAG_PAINT_MINE : 0) |
-        (s.paintZone === 'suburb' ? CITY_FLAG_PAINT_SUBURB : 0);
+        (s.paintZone === 'suburb' ? CITY_FLAG_PAINT_SUBURB : 0) |
+        (s.buildState === 'constructing' ? CITY_FLAG_UNDER_CONSTRUCTION : 0) |
+        (s.buildState === 'blueprint' ? CITY_FLAG_BLUEPRINT : 0);
       target[base + 0] = s.dir[0];
       target[base + 1] = s.dir[1];
       target[base + 2] = s.dir[2];

@@ -445,6 +445,11 @@ export function surfacePinsToCityPoints(
       );
       const seed = 700 + i * 97 + cell.siteIndex * 31;
       const name = p.label ?? SURFACE_PIN_CATALOG[p.kind].label;
+      const buildState: CityPoint['buildState'] = p.isDraft
+        ? 'blueprint'
+        : (p.constructionDaysRemaining ?? 0) > 0
+          ? 'constructing'
+          : 'complete';
 
       if (p.kind === 'dome_core') {
         out.push({
@@ -456,6 +461,7 @@ export function surfacePinsToCityPoints(
           radiusRad: 960 / R,
           seed,
           isDomed: true,
+          buildState,
           name,
         });
       } else if (p.kind === 'spaceport') {
@@ -471,6 +477,7 @@ export function surfacePinsToCityPoints(
           hasSpaceport: true,
           spaceportPos: p.localDir,
           spaceportRadius: 360 / R,
+          buildState,
           name,
         });
       } else if (p.kind === 'downtown_seed') {
@@ -483,6 +490,7 @@ export function surfacePinsToCityPoints(
           radiusRad: 1550 / R,
           seed,
           isDomed: baseDomed,
+          buildState,
           name,
         });
       } else if (p.kind === 'suburbs_brush') {
@@ -497,6 +505,7 @@ export function surfacePinsToCityPoints(
           seed,
           isDomed: baseDomed,
           paintZone: 'suburb',
+          buildState,
           name,
         });
       } else if (p.kind === 'agriculture_brush') {
@@ -510,6 +519,7 @@ export function surfacePinsToCityPoints(
           radiusRad: rad,
           seed,
           paintZone: 'agri',
+          buildState,
           name,
         });
       } else if (p.kind === 'solar_brush') {
@@ -523,6 +533,7 @@ export function surfacePinsToCityPoints(
           radiusRad: rad,
           seed,
           paintZone: 'solar',
+          buildState,
           name,
         });
       } else {
@@ -537,6 +548,7 @@ export function surfacePinsToCityPoints(
           radiusRad: rad,
           seed,
           paintZone: 'mine',
+          buildState,
           name,
         });
       }

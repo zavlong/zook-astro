@@ -8,6 +8,7 @@
 
 import { DISTRICTS } from './catalog';
 import type { TileDomain, TilePotentials } from './planetFieldSampler';
+import { computeTileAreaDistrictRollup } from './simCityEngine';
 import {
   computeTileHabitability,
   getTileResourceDistribution,
@@ -516,6 +517,49 @@ export function computeTileOverview(
     if (def.research.biology) effectiveResearch.biology = Math.round(def.research.biology * homeResearchMult * biologyTechMult * 10) / 10;
   }
 
+  // Add completed SimCity Phase 1 area-measured districts & hubs (1:1 economy sync)
+  let simCityExtraPopCap = 0;
+  let simCityHasActive = false;
+  if (cell.surfacePins && cell.surfacePins.length > 0) {
+    const rollup = computeTileAreaDistrictRollup(cell, body);
+    simCityExtraPopCap += Math.round(rollup.suburbsAreaKm2 * 45_000 + rollup.completedHubCount * 120_000);
+    if (rollup.suburbsAreaKm2 > 0) {
+      simCityHasActive = true;
+      const subScale = rollup.suburbsAreaKm2 / 4.0;
+      effectiveOutputs.population = Math.round(((effectiveOutputs.population ?? 0) + 0.35 * subScale) * 10) / 10;
+      effectiveOutputs.money = Math.round(((effectiveOutputs.money ?? 0) + 1.4 * subScale) * 10) / 10;
+    }
+    const addScaledDistrict = (dKey: DistrictType, mult: number) => {
+      if (mult <= 0) return;
+      simCityHasActive = true;
+      const dDef = DISTRICTS[dKey];
+      for (const [kRaw, v] of Object.entries(dDef.inputs)) {
+        const k = kRaw as GameResourceKey;
+        if (typeof v === 'number' && v > 0) {
+          effectiveInputs[k] = Math.round(((effectiveInputs[k] ?? 0) + v * mult) * 100) / 100;
+        }
+      }
+      for (const [kRaw, v] of Object.entries(dDef.outputs)) {
+        const k = kRaw as GameResourceKey;
+        if (typeof v === 'number' && v > 0) {
+          effectiveOutputs[k] = Math.round(((effectiveOutputs[k] ?? 0) + v * mult) * 10) / 10;
+        }
+      }
+      for (const [rKey, rVal] of Object.entries(dDef.research)) {
+        const rk = rKey as keyof ResearchMap;
+        if (typeof rVal === 'number' && rVal > 0) {
+          effectiveResearch[rk] = Math.round(((effectiveResearch[rk] ?? 0) + rVal * mult) * 10) / 10;
+        }
+      }
+    };
+    for (const entry of Object.values(rollup.byDistrict)) {
+      if (entry && entry.areaFactor > 0) addScaledDistrict(entry.district, entry.areaFactor);
+    }
+    for (const [dKey, cnt] of Object.entries(rollup.completedHubsByDistrict)) {
+      if (cnt && cnt > 0) addScaledDistrict(dKey as DistrictType, cnt);
+    }
+  }
+
   let gdpBillions = 0;
   if (body.isHomeworld) {
     // Whole Voronoi tile GDP derived from regional tile population & Year-2000 regional GDP/capita
@@ -532,7 +576,7 @@ export function computeTileOverview(
   const baseCap = body.isHomeworld
     ? Math.max(population * 1.35, 180_000_000 * buildableLand01 * (areaScale / 0.003))
     : Math.max(population * 1.8, 3_500_000 * buildableLand01 * (areaScale / 0.02));
-  const popCap = Math.round(baseCap);
+  const popCap = Math.round(baseCap + simCityExtraPopCap);
   const popGrowthRatePct = Math.round((0.2 + habitability01 * 2.4) * 100) / 100;
 
   // Upkeep scales with structure presence & `1 - habitability` (life support)
@@ -571,7 +615,7 @@ export function computeTileOverview(
     effectiveInputs,
     effectiveOutputs,
     effectiveResearch,
-    hasEconomy: Boolean(activeDistrict),
+    hasEconomy: Boolean(activeDistrict) || simCityHasActive,
   };
 }
 

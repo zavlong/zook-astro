@@ -24,6 +24,8 @@ const CITY_FLAG_PAINT_AGRI: u32 = 16u;
 const CITY_FLAG_PAINT_SOLAR: u32 = 32u;
 const CITY_FLAG_PAINT_MINE: u32 = 64u;
 const CITY_FLAG_PAINT_SUBURB: u32 = 128u;
+const CITY_FLAG_UNDER_CONSTRUCTION: u32 = 256u;
+const CITY_FLAG_BLUEPRINT: u32 = 512u;
 
 // 64 bytes (4 × vec4<f32>) per discrete city seed in a read-only storage buffer.
 struct CityPoint {

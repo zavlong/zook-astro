@@ -1,0 +1,730 @@
+/**
+ * Zook Astro: Early Space Age — SimCity Mode Phase 1 Engine
+ *
+ * Pure headless TypeScript (zero React, zero DOM, zero Three.js).
+ * Unified 1:1 model linking SimCity Mode & the macro tile overview:
+ *   - Rural / housing districts (`agriculture_brush`, `solar_brush`, `mining_rig`, `suburbs_brush`)
+ *     are measured strictly by surface **area (`km²`)** and scale costs & yields proportionally.
+ *   - Discrete hubs (`dome_core`, `spaceport`, `downtown_seed`) count as individual buildings.
+ *   - Instant escrow per stroke deducts empire resources immediately and starts construction timers.
+ *   - `Shift` draft blueprints cost 0 until committed atomically and can be relocated freely.
+ *   - Bulldoze removes hubs, area strokes, or roads with 100% `paidCost` refund.
+ */
+
+import { DISTRICTS } from './catalog';
+import { canAfford, spendResources } from './economyTick';
+import { refundResources } from './orderEscrow';
+import { createFieldContext, dirToLatLonDeg, normalizeDir3 } from './planetFieldSampler';
+import { scorePinSuitability, SURFACE_PIN_CATALOG } from './surfacePins';
+import type {
+  DistrictType,
+  GameResourceKey,
+  GameState,
+  ResourceMap,
+  SurfacePin,
+  SurfacePinKind,
+  SurfaceRoadKind,
+  SurfaceRoadStroke,
+  VoronoiCell,
+  WorldBody,
+} from './types';
+
+export const REFERENCE_DISTRICT_AREA_KM2 = 4.0;
+
+const AREA_PIN_KINDS: ReadonlySet<SurfacePinKind> = new Set([
+  'agriculture_brush',
+  'solar_brush',
+  'mining_rig',
+  'suburbs_brush',
+]);
+
+const SUBURB_BASE_COST: Partial<ResourceMap> = {
+  alloys: 6,
+  polymers: 6,
+  money: 12,
+};
+
+const DOME_BASE_COST: Partial<ResourceMap> = {
+  alloys: 16,
+  polymers: 12,
+  energy: 8,
+};
+
+const DOWNTOWN_BASE_COST: Partial<ResourceMap> = {
+  alloys: 18,
+  electronics: 8,
+  money: 20,
+};
+
+export function isAreaMeasuredPinKind(kind: SurfacePinKind): boolean {
+  return AREA_PIN_KINDS.has(kind);
+}
+
+export function mapPinKindToDistrict(kind: SurfacePinKind): DistrictType | null {
+  switch (kind) {
+    case 'agriculture_brush':
+      return 'agriculture';
+    case 'solar_brush':
+      return 'energy';
+    case 'mining_rig':
+      return 'extraction';
+    case 'spaceport':
+      return 'spaceport';
+    case 'downtown_seed':
+      return 'urban_research';
+    case 'dome_core':
+    case 'suburbs_brush':
+      return null;
+  }
+}
+
+export function computePinAreaKm2(radiusRad: number, resolvedRadiusM: number): number {
+  const radM = Math.max(50, radiusRad * Math.max(1000, resolvedRadiusM));
+  const areaKm2 = Math.PI * (radM / 1000) * (radM / 1000);
+  return Math.max(0.25, Math.round(areaKm2 * 100) / 100);
+}
+
+function scaleCost(base: Partial<ResourceMap>, mult: number): Partial<ResourceMap> {
+  const out: Partial<ResourceMap> = {};
+  for (const [k, v] of Object.entries(base)) {
+    if (typeof v === 'number' && v > 0) {
+      out[k as GameResourceKey] = Math.max(1, Math.round(v * mult * 10) / 10);
+    }
+  }
+  return out;
+}
+
+function addCostInto(target: Partial<ResourceMap>, src?: Partial<ResourceMap> | null): void {
+  if (!src) return;
+  for (const [k, v] of Object.entries(src)) {
+    if (typeof v === 'number' && v > 0) {
+      const key = k as GameResourceKey;
+      target[key] = Math.round(((target[key] ?? 0) + v) * 10) / 10;
+    }
+  }
+}
+
+export function computeSurfacePinCost(kind: SurfacePinKind, areaKm2: number): Partial<ResourceMap> {
+  if (isAreaMeasuredPinKind(kind)) {
+    const areaScale = Math.max(0.2, areaKm2 / REFERENCE_DISTRICT_AREA_KM2);
+    const mapped = mapPinKindToDistrict(kind);
+    const base = mapped ? DISTRICTS[mapped].cost : SUBURB_BASE_COST;
+    return scaleCost(base, areaScale);
+  }
+  if (kind === 'spaceport') return scaleCost(DISTRICTS.spaceport.cost, 1);
+  if (kind === 'downtown_seed') return scaleCost(DOWNTOWN_BASE_COST, 1);
+  return scaleCost(DOME_BASE_COST, 1);
+}
+
+export function computePinConstructionDays(kind: SurfacePinKind, areaKm2: number): number {
+  if (isAreaMeasuredPinKind(kind)) {
+    const scaled = 12 + Math.round((areaKm2 / REFERENCE_DISTRICT_AREA_KM2) * 12);
+    return Math.max(10, Math.min(45, scaled));
+  }
+  if (kind === 'spaceport') return 60;
+  if (kind === 'downtown_seed') return 45;
+  return 30;
+}
+
+function dot3(a: readonly [number, number, number], b: readonly [number, number, number]): number {
+  return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+}
+
+function angularDistRad(
+  a: readonly [number, number, number],
+  b: readonly [number, number, number]
+): number {
+  return Math.acos(Math.max(-1, Math.min(1, dot3(a, b))));
+}
+
+export function computeSurfaceRoadCost(
+  points: readonly [number, number, number][],
+  roadType: SurfaceRoadKind,
+  resolvedRadiusM: number
+): { lengthKm: number; cost: Partial<ResourceMap>; days: number } {
+  const R = Math.max(1000, resolvedRadiusM);
+  let lenRad = 0;
+  for (let i = 0; i < points.length - 1; i++) {
+    lenRad += angularDistRad(normalizeDir3(points[i]), normalizeDir3(points[i + 1]));
+  }
+  const lengthKm = Math.max(0.2, Math.round(((lenRad * R) / 1000) * 100) / 100);
+  const perKm: Partial<ResourceMap> =
+    roadType === 'corridor'
+      ? { alloys: 2.5, polymers: 2.0, money: 4.0 }
+      : roadType === 'arterial'
+        ? { silicates: 2.0, money: 2.5 }
+        : { alloys: 1.0, silicates: 3.0, money: 4.0 };
+  const cost = scaleCost(perKm, lengthKm);
+  const days = Math.max(5, Math.min(45, Math.round(lengthKm * 4)));
+  return { lengthKm, cost, days };
+}
+
+export interface TileAreaDistrictEntry {
+  district: DistrictType;
+  areaKm2: number;
+  areaFactor: number;
+  constructingAreaKm2: number;
+  draftAreaKm2: number;
+}
+
+export interface TileAreaDistrictRollup {
+  byDistrict: Partial<Record<DistrictType, TileAreaDistrictEntry>>;
+  totalDistrictAreaKm2: number;
+  suburbsAreaKm2: number;
+  suburbsConstructingAreaKm2: number;
+  suburbsDraftAreaKm2: number;
+  completedHubsByDistrict: Partial<Record<DistrictType, number>>;
+  completedHubCount: number;
+  constructingCount: number;
+  draftCount: number;
+}
+
+export function computeTileAreaDistrictRollup(
+  cell: VoronoiCell,
+  body: Pick<WorldBody, 'radiusEarth'>
+): TileAreaDistrictRollup {
+  const byDistrict: Partial<Record<DistrictType, TileAreaDistrictEntry>> = {};
+  const completedHubsByDistrict: Partial<Record<DistrictType, number>> = {};
+  let totalDistrictAreaKm2 = 0;
+  let suburbsAreaKm2 = 0;
+  let suburbsConstructingAreaKm2 = 0;
+  let suburbsDraftAreaKm2 = 0;
+  let completedHubCount = 0;
+  let constructingCount = 0;
+  let draftCount = 0;
+
+  const estR = Math.max(120_000, (body.radiusEarth || 1) * 637_100);
+
+  for (const p of cell.surfacePins ?? []) {
+    const isDraft = Boolean(p.isDraft);
+    const isConstructing = !isDraft && (p.constructionDaysRemaining ?? 0) > 0;
+    if (isDraft) draftCount++;
+    else if (isConstructing) constructingCount++;
+
+    const areaKm2 = p.areaKm2 ?? computePinAreaKm2(p.radiusRad, estR);
+    const mapped = p.districtType ?? mapPinKindToDistrict(p.kind);
+
+    if (p.kind === 'suburbs_brush') {
+      if (isDraft) suburbsDraftAreaKm2 += areaKm2;
+      else if (isConstructing) suburbsConstructingAreaKm2 += areaKm2;
+      else suburbsAreaKm2 += areaKm2;
+      continue;
+    }
+
+    if (isAreaMeasuredPinKind(p.kind) && mapped) {
+      const entry =
+        byDistrict[mapped] ??
+        (byDistrict[mapped] = {
+          district: mapped,
+          areaKm2: 0,
+          areaFactor: 0,
+          constructingAreaKm2: 0,
+          draftAreaKm2: 0,
+        });
+      if (isDraft) {
+        entry.draftAreaKm2 = Math.round((entry.draftAreaKm2 + areaKm2) * 100) / 100;
+      } else if (isConstructing) {
+        entry.constructingAreaKm2 = Math.round((entry.constructingAreaKm2 + areaKm2) * 100) / 100;
+      } else {
+        entry.areaKm2 = Math.round((entry.areaKm2 + areaKm2) * 100) / 100;
+        entry.areaFactor = Math.round((entry.areaKm2 / REFERENCE_DISTRICT_AREA_KM2) * 100) / 100;
+        totalDistrictAreaKm2 += areaKm2;
+      }
+    } else if (!isDraft && !isConstructing) {
+      completedHubCount++;
+      if (mapped) {
+        completedHubsByDistrict[mapped] = (completedHubsByDistrict[mapped] ?? 0) + 1;
+      }
+    }
+  }
+
+  for (const r of cell.surfaceRoads ?? []) {
+    if (r.isDraft) draftCount++;
+    else if ((r.constructionDaysRemaining ?? 0) > 0) constructingCount++;
+  }
+
+  return {
+    byDistrict,
+    totalDistrictAreaKm2: Math.round(totalDistrictAreaKm2 * 100) / 100,
+    suburbsAreaKm2: Math.round(suburbsAreaKm2 * 100) / 100,
+    suburbsConstructingAreaKm2: Math.round(suburbsConstructingAreaKm2 * 100) / 100,
+    suburbsDraftAreaKm2: Math.round(suburbsDraftAreaKm2 * 100) / 100,
+    completedHubsByDistrict,
+    completedHubCount,
+    constructingCount,
+    draftCount,
+  };
+}
+
+export interface PlaceEscrowResult {
+  state: GameState;
+  ok: boolean;
+  reason?: string;
+  paidCost?: Partial<ResourceMap>;
+}
+
+export function placeSimCityPinWithEscrow(
+  state: GameState,
+  factionId: string,
+  bodyId: string,
+  cellId: string,
+  kind: SurfacePinKind,
+  localDir: readonly [number, number, number],
+  radiusRad: number,
+  resolvedRadiusM: number,
+  opts?: { isDraft?: boolean }
+): PlaceEscrowResult {
+  const bIdx = state.bodies.findIndex((b) => b.id === bodyId);
+  const fIdx = state.factions.findIndex((f) => f.id === factionId);
+  if (bIdx < 0 || fIdx < 0) return { state, ok: false, reason: 'Invalid body/faction' };
+  const body = state.bodies[bIdx];
+  const faction = state.factions[fIdx];
+  const cIdx = body.voronoiCells.findIndex((c) => c.id === cellId);
+  if (cIdx < 0) return { state, ok: false, reason: 'Invalid tile' };
+  const cell = body.voronoiCells[cIdx];
+
+  const dir = normalizeDir3(localDir);
+  const fieldCtx = createFieldContext(body, state.seed);
+  const ev = scorePinSuitability(dir, kind, cell, body, fieldCtx);
+  if (!ev.suitable) return { state, ok: false, reason: ev.reason };
+
+  const areaKm2 = computePinAreaKm2(radiusRad, resolvedRadiusM);
+  const cost = computeSurfacePinCost(kind, areaKm2);
+  const isDraft = Boolean(opts?.isDraft);
+  if (!isDraft && !canAfford(faction.resources, cost)) {
+    return { state, ok: false, reason: 'Insufficient resources' };
+  }
+
+  const days = computePinConstructionDays(kind, areaKm2);
+  const { latDeg, lonDeg } = dirToLatLonDeg(dir);
+  const pin: SurfacePin = {
+    id: `pin-${state.nextEntitySeq}`,
+    cellId: cell.id,
+    factionId,
+    kind,
+    localDir: dir,
+    lat: Math.round(latDeg * 100) / 100,
+    lon: Math.round(lonDeg * 100) / 100,
+    radiusRad,
+    isManual: true,
+    locked: true,
+    deltaMW: ev.deltaMW,
+    deltaPopCap: ev.deltaPopCap,
+    deltaUpkeep: ev.deltaUpkeep,
+    label: SURFACE_PIN_CATALOG[kind].label,
+    areaKm2,
+    districtType: mapPinKindToDistrict(kind) ?? undefined,
+    isDraft,
+    constructionDaysTotal: days,
+    constructionDaysRemaining: isDraft ? days : days,
+    paidCost: isDraft ? undefined : cost,
+  };
+
+  const nextFactions = isDraft
+    ? state.factions
+    : state.factions.map((f, i) => {
+        if (i !== fIdx) return f;
+        const resources = { ...f.resources };
+        spendResources(resources, cost);
+        return { ...f, resources };
+      });
+  const nextBodies = state.bodies.map((b, i) =>
+    i !== bIdx
+      ? b
+      : {
+          ...b,
+          voronoiCells: b.voronoiCells.map((c, j) =>
+            j !== cIdx ? c : { ...c, surfacePins: [...(c.surfacePins ?? []), pin] }
+          ),
+        }
+  );
+
+  return {
+    state: {
+      ...state,
+      nextEntitySeq: state.nextEntitySeq + 1,
+      factions: nextFactions,
+      bodies: nextBodies,
+    },
+    ok: true,
+    paidCost: isDraft ? undefined : cost,
+  };
+}
+
+export function placeSimCityRoadWithEscrow(
+  state: GameState,
+  factionId: string,
+  bodyId: string,
+  cellId: string,
+  points: readonly [number, number, number][],
+  opts: {
+    roadType: SurfaceRoadKind;
+    widthM: number;
+    resolvedRadiusM: number;
+    isDraft?: boolean;
+  }
+): PlaceEscrowResult {
+  if (points.length < 2) return { state, ok: false, reason: 'Need at least 2 points' };
+  const bIdx = state.bodies.findIndex((b) => b.id === bodyId);
+  const fIdx = state.factions.findIndex((f) => f.id === factionId);
+  if (bIdx < 0 || fIdx < 0) return { state, ok: false, reason: 'Invalid body/faction' };
+  const body = state.bodies[bIdx];
+  const faction = state.factions[fIdx];
+  const cIdx = body.voronoiCells.findIndex((c) => c.id === cellId);
+  if (cIdx < 0) return { state, ok: false, reason: 'Invalid tile' };
+
+  const { lengthKm, cost, days } = computeSurfaceRoadCost(
+    points,
+    opts.roadType,
+    opts.resolvedRadiusM
+  );
+  const isDraft = Boolean(opts.isDraft);
+  if (!isDraft && !canAfford(faction.resources, cost)) {
+    return { state, ok: false, reason: 'Insufficient resources' };
+  }
+
+  const stroke: SurfaceRoadStroke = {
+    id: `road-${state.nextEntitySeq}`,
+    cellId,
+    factionId,
+    points: points.map((pt) => normalizeDir3(pt)),
+    roadType: opts.roadType,
+    widthM: opts.widthM,
+    lengthKm,
+    isDraft,
+    constructionDaysTotal: days,
+    constructionDaysRemaining: days,
+    paidCost: isDraft ? undefined : cost,
+  };
+
+  const nextFactions = isDraft
+    ? state.factions
+    : state.factions.map((f, i) => {
+        if (i !== fIdx) return f;
+        const resources = { ...f.resources };
+        spendResources(resources, cost);
+        return { ...f, resources };
+      });
+  const nextBodies = state.bodies.map((b, i) =>
+    i !== bIdx
+      ? b
+      : {
+          ...b,
+          voronoiCells: b.voronoiCells.map((c, j) =>
+            j !== cIdx ? c : { ...c, surfaceRoads: [...(c.surfaceRoads ?? []), stroke] }
+          ),
+        }
+  );
+
+  return {
+    state: {
+      ...state,
+      nextEntitySeq: state.nextEntitySeq + 1,
+      factions: nextFactions,
+      bodies: nextBodies,
+    },
+    ok: true,
+    paidCost: isDraft ? undefined : cost,
+  };
+}
+
+export function computeDraftBlueprintTotalCost(
+  cell: VoronoiCell,
+  resolvedRadiusM: number
+): Partial<ResourceMap> {
+  const total: Partial<ResourceMap> = {};
+  for (const p of cell.surfacePins ?? []) {
+    if (!p.isDraft) continue;
+    const areaKm2 = p.areaKm2 ?? computePinAreaKm2(p.radiusRad, resolvedRadiusM);
+    addCostInto(total, computeSurfacePinCost(p.kind, areaKm2));
+  }
+  for (const r of cell.surfaceRoads ?? []) {
+    if (!r.isDraft) continue;
+    addCostInto(total, computeSurfaceRoadCost(r.points, r.roadType, resolvedRadiusM).cost);
+  }
+  return total;
+}
+
+export function commitSimCityBlueprints(
+  state: GameState,
+  factionId: string,
+  bodyId: string,
+  cellId: string,
+  resolvedRadiusM: number
+): PlaceEscrowResult {
+  const bIdx = state.bodies.findIndex((b) => b.id === bodyId);
+  const fIdx = state.factions.findIndex((f) => f.id === factionId);
+  if (bIdx < 0 || fIdx < 0) return { state, ok: false, reason: 'Invalid body/faction' };
+  const body = state.bodies[bIdx];
+  const faction = state.factions[fIdx];
+  const cIdx = body.voronoiCells.findIndex((c) => c.id === cellId);
+  if (cIdx < 0) return { state, ok: false, reason: 'Invalid tile' };
+  const cell = body.voronoiCells[cIdx];
+
+  const totalCost = computeDraftBlueprintTotalCost(cell, resolvedRadiusM);
+  if (Object.keys(totalCost).length === 0) return { state, ok: true };
+  if (!canAfford(faction.resources, totalCost)) {
+    return { state, ok: false, reason: 'Insufficient resources to commit blueprints' };
+  }
+
+  const nextFactions = state.factions.map((f, i) => {
+    if (i !== fIdx) return f;
+    const resources = { ...f.resources };
+    spendResources(resources, totalCost);
+    return { ...f, resources };
+  });
+
+  const nextBodies = state.bodies.map((b, i) =>
+    i !== bIdx
+      ? b
+      : {
+          ...b,
+          voronoiCells: b.voronoiCells.map((c, j) => {
+            if (j !== cIdx) return c;
+            const nextPins = (c.surfacePins ?? []).map((p) => {
+              if (!p.isDraft) return p;
+              const areaKm2 = p.areaKm2 ?? computePinAreaKm2(p.radiusRad, resolvedRadiusM);
+              const cost = computeSurfacePinCost(p.kind, areaKm2);
+              const days = p.constructionDaysTotal ?? computePinConstructionDays(p.kind, areaKm2);
+              return {
+                ...p,
+                isDraft: false,
+                areaKm2,
+                paidCost: cost,
+                constructionDaysTotal: days,
+                constructionDaysRemaining: days,
+              };
+            });
+            const nextRoads = (c.surfaceRoads ?? []).map((r) => {
+              if (!r.isDraft) return r;
+              const info = computeSurfaceRoadCost(r.points, r.roadType, resolvedRadiusM);
+              return {
+                ...r,
+                isDraft: false,
+                lengthKm: info.lengthKm,
+                paidCost: info.cost,
+                constructionDaysTotal: info.days,
+                constructionDaysRemaining: info.days,
+              };
+            });
+            return { ...c, surfacePins: nextPins, surfaceRoads: nextRoads };
+          }),
+        }
+  );
+
+  return {
+    state: { ...state, factions: nextFactions, bodies: nextBodies },
+    ok: true,
+    paidCost: totalCost,
+  };
+}
+
+export function clearSimCityBlueprints(state: GameState, bodyId: string, cellId: string): GameState {
+  return {
+    ...state,
+    bodies: state.bodies.map((b) =>
+      b.id !== bodyId
+        ? b
+        : {
+            ...b,
+            voronoiCells: b.voronoiCells.map((c) =>
+              c.id !== cellId
+                ? c
+                : {
+                    ...c,
+                    surfacePins: (c.surfacePins ?? []).filter((p) => !p.isDraft),
+                    surfaceRoads: (c.surfaceRoads ?? []).filter((r) => !r.isDraft),
+                  }
+            ),
+          }
+    ),
+  };
+}
+
+export function moveDraftBlueprintPin(
+  state: GameState,
+  bodyId: string,
+  cellId: string,
+  pinId: string,
+  newLocalDir: readonly [number, number, number]
+): GameState {
+  const dir = normalizeDir3(newLocalDir);
+  const { latDeg, lonDeg } = dirToLatLonDeg(dir);
+  return {
+    ...state,
+    bodies: state.bodies.map((b) =>
+      b.id !== bodyId
+        ? b
+        : {
+            ...b,
+            voronoiCells: b.voronoiCells.map((c) =>
+              c.id !== cellId
+                ? c
+                : {
+                    ...c,
+                    surfacePins: (c.surfacePins ?? []).map((p) =>
+                      p.id === pinId && p.isDraft
+                        ? {
+                            ...p,
+                            localDir: dir,
+                            lat: Math.round(latDeg * 100) / 100,
+                            lon: Math.round(lonDeg * 100) / 100,
+                          }
+                        : p
+                    ),
+                  }
+            ),
+          }
+    ),
+  };
+}
+
+export function bulldozeSimCityPin(
+  state: GameState,
+  factionId: string,
+  bodyId: string,
+  cellId: string,
+  pinId: string
+): GameState {
+  const body = state.bodies.find((b) => b.id === bodyId);
+  const cell = body?.voronoiCells.find((c) => c.id === cellId);
+  const pin = cell?.surfacePins?.find((p) => p.id === pinId);
+  if (!body || !cell || !pin) return state;
+
+  const refund = !pin.isDraft ? pin.paidCost : undefined;
+  const nextFactions = refund
+    ? state.factions.map((f) => {
+        if (f.id !== factionId) return f;
+        const resources = { ...f.resources };
+        refundResources(resources, refund);
+        return { ...f, resources };
+      })
+    : state.factions;
+
+  const nextBodies = state.bodies.map((b) =>
+    b.id !== bodyId
+      ? b
+      : {
+          ...b,
+          voronoiCells: b.voronoiCells.map((c) =>
+            c.id !== cellId
+              ? c
+              : { ...c, surfacePins: (c.surfacePins ?? []).filter((p) => p.id !== pinId) }
+          ),
+        }
+  );
+  return { ...state, factions: nextFactions, bodies: nextBodies };
+}
+
+export function bulldozeSimCityRoad(
+  state: GameState,
+  factionId: string,
+  bodyId: string,
+  cellId: string,
+  roadId: string
+): GameState {
+  const body = state.bodies.find((b) => b.id === bodyId);
+  const cell = body?.voronoiCells.find((c) => c.id === cellId);
+  const road = cell?.surfaceRoads?.find((r) => r.id === roadId);
+  if (!body || !cell || !road) return state;
+
+  const refund = !road.isDraft ? road.paidCost : undefined;
+  const nextFactions = refund
+    ? state.factions.map((f) => {
+        if (f.id !== factionId) return f;
+        const resources = { ...f.resources };
+        refundResources(resources, refund);
+        return { ...f, resources };
+      })
+    : state.factions;
+
+  const nextBodies = state.bodies.map((b) =>
+    b.id !== bodyId
+      ? b
+      : {
+          ...b,
+          voronoiCells: b.voronoiCells.map((c) =>
+            c.id !== cellId
+              ? c
+              : { ...c, surfaceRoads: (c.surfaceRoads ?? []).filter((r) => r.id !== roadId) }
+          ),
+        }
+  );
+  return { ...state, factions: nextFactions, bodies: nextBodies };
+}
+
+export function bulldozeSimCityAtDir(
+  state: GameState,
+  factionId: string,
+  bodyId: string,
+  cellId: string,
+  dir: readonly [number, number, number],
+  eraseRadiusRad: number
+): GameState {
+  const body = state.bodies.find((b) => b.id === bodyId);
+  const cell = body?.voronoiCells.find((c) => c.id === cellId);
+  if (!body || !cell) return state;
+  const nDir = normalizeDir3(dir);
+
+  // First hit nearest pin within erase radius (or its own footprint)
+  let hitPin: SurfacePin | null = null;
+  let bestPinDist = Infinity;
+  for (const p of cell.surfacePins ?? []) {
+    const d = angularDistRad(nDir, p.localDir);
+    if (d <= Math.max(eraseRadiusRad, p.radiusRad * 0.9) && d < bestPinDist) {
+      bestPinDist = d;
+      hitPin = p;
+    }
+  }
+  if (hitPin) {
+    return bulldozeSimCityPin(state, factionId, bodyId, cellId, hitPin.id);
+  }
+
+  // Otherwise hit nearest drawn road segment
+  for (const r of cell.surfaceRoads ?? []) {
+    for (let i = 0; i < r.points.length; i++) {
+      if (angularDistRad(nDir, r.points[i]) <= eraseRadiusRad * 1.15) {
+        return bulldozeSimCityRoad(state, factionId, bodyId, cellId, r.id);
+      }
+    }
+  }
+  return state;
+}
+
+export function advanceDailySimCityConstruction(
+  state: GameState,
+  elapsedDays: number
+): { state: GameState; completedCount: number } {
+  if (elapsedDays <= 0) return { state, completedCount: 0 };
+  let completedCount = 0;
+  let changed = false;
+
+  const nextBodies = state.bodies.map((b) => {
+    let bodyChanged = false;
+    const nextCells = b.voronoiCells.map((c) => {
+      const hasActivePin = c.surfacePins?.some((p) => !p.isDraft && (p.constructionDaysRemaining ?? 0) > 0);
+      const hasActiveRoad = c.surfaceRoads?.some((r) => !r.isDraft && (r.constructionDaysRemaining ?? 0) > 0);
+      if (!hasActivePin && !hasActiveRoad) return c;
+
+      bodyChanged = true;
+      changed = true;
+      const nextPins = c.surfacePins?.map((p) => {
+        if (p.isDraft || (p.constructionDaysRemaining ?? 0) <= 0) return p;
+        const nextRem = Math.max(0, (p.constructionDaysRemaining ?? 0) - elapsedDays);
+        if (nextRem === 0) completedCount++;
+        return { ...p, constructionDaysRemaining: nextRem };
+      });
+      const nextRoads = c.surfaceRoads?.map((r) => {
+        if (r.isDraft || (r.constructionDaysRemaining ?? 0) <= 0) return r;
+        const nextRem = Math.max(0, (r.constructionDaysRemaining ?? 0) - elapsedDays);
+        if (nextRem === 0) completedCount++;
+        return { ...r, constructionDaysRemaining: nextRem };
+      });
+      return { ...c, surfacePins: nextPins, surfaceRoads: nextRoads };
+    });
+    return bodyChanged ? { ...b, voronoiCells: nextCells } : b;
+  });
+
+  if (!changed) return { state, completedCount: 0 };
+  return { state: { ...state, bodies: nextBodies }, completedCount };
+}

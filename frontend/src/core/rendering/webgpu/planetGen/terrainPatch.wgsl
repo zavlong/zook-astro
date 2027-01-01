@@ -402,6 +402,8 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
   var paintedAgri: f32 = 0.0;
   var paintedSolar: f32 = 0.0;
   var paintedMine: f32 = 0.0;
+  var constructingMask: f32 = 0.0;
+  var blueprintMask: f32 = 0.0;
   var roadMask: f32 = 0.0;
   var roadTypeOut: u32 = 0u;
   var roadDistEdge: f32 = 1.0;
@@ -453,11 +455,15 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
       let cp = settlement.cities[ci];
       let cFlags = cityPointFlags(cp);
       let isRuralPaint = (cFlags & (CITY_FLAG_PAINT_AGRI | CITY_FLAG_PAINT_SOLAR | CITY_FLAG_PAINT_MINE)) != 0u;
+      let cConstr = (cFlags & CITY_FLAG_UNDER_CONSTRUCTION) != 0u;
+      let cBlue = (cFlags & CITY_FLAG_BLUEPRINT) != 0u;
       if (isRuralPaint) {
         let pm = evalRuralPaintMask(dCity, cp, ci, seed);
         if ((cFlags & CITY_FLAG_PAINT_AGRI) != 0u) { paintedAgri = max(paintedAgri, pm); }
         if ((cFlags & CITY_FLAG_PAINT_SOLAR) != 0u) { paintedSolar = max(paintedSolar, pm); }
         if ((cFlags & CITY_FLAG_PAINT_MINE) != 0u) { paintedMine = max(paintedMine, pm); }
+        if (cConstr) { constructingMask = max(constructingMask, pm); }
+        if (cBlue) { blueprintMask = max(blueprintMask, pm); }
         continue;
       }
       let isSuburbPaint = (cFlags & CITY_FLAG_PAINT_SUBURB) != 0u;
@@ -474,6 +480,8 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
         if (cCityOk && dOut.x > bestSpaceport) {
           bestSpaceport = dOut.x;
           bestSpRing = max(bestSpRing, dOut.w);
+          if (cConstr) { constructingMask = max(constructingMask, dOut.x); }
+          if (cBlue) { blueprintMask = max(blueprintMask, dOut.x); }
         }
         if (cCityOk && dOut.y > bestSpClear) { bestSpClear = dOut.y; }
         if (cOpOk && dOut.z > bestOceanPort) { bestOceanPort = dOut.z; }
@@ -483,6 +491,8 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
         if (!isSuburbPaint && csmp.y > bestCore) {
           bestCore = csmp.y;
           bestFloat = select(bestFloat, 1.0, cFloat);
+          if (cConstr) { constructingMask = max(constructingMask, csmp.y); }
+          if (cBlue) { blueprintMask = max(blueprintMask, csmp.y); }
           if (cDomed) {
             bestDome = max(bestDome, csmp.y);
             bestDomeRing = max(bestDomeRing, smoothstep(0.24, 0.42, csmp.y) * (1.0 - smoothstep(0.46, 0.68, csmp.y)));
@@ -490,6 +500,8 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
         }
         if (csmp.z > bestSuburb) {
           bestSuburb = csmp.z;
+          if (cConstr) { constructingMask = max(constructingMask, csmp.z * 0.85); }
+          if (cBlue) { blueprintMask = max(blueprintMask, csmp.z * 0.85); }
           if (bestCore <= 0.35) { bestFloat = select(bestFloat, 1.0, cFloat); }
           if (cDomed) { bestDome = max(bestDome, csmp.z * 0.45); }
         }
@@ -651,6 +663,25 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
       let agriGlowCol = mix(vec3<f32>(1.0, 0.84, 0.52), u.colonyColor.rgb, 0.35);
       cityNightGlow = agriGlowCol * rural * 0.20 * agriMask * u.colonyMeta.x * nightW;
     }
+  }
+
+  // SimCity Phase 1: distinct Under-Construction hazard stripes & Draft Blueprint grid overlays
+  if (constructingMask > 0.14 && isNoSurface < 0.5 && isMolten < 0.5) {
+    let stripeCoord = (dCity.x + dCity.z) * u.anchorDir.w * 0.045;
+    let stripe = step(0.5, fract(stripeCoord));
+    let hazardCol = mix(vec3<f32>(0.18, 0.20, 0.24), vec3<f32>(0.96, 0.66, 0.14), stripe);
+    let cm = smoothstep(0.14, 0.52, constructingMask);
+    landCol = mix(landCol, hazardCol, cm * 0.62);
+    cityGroundMask = max(cityGroundMask, cm * 0.65);
+  }
+  if (blueprintMask > 0.14 && isNoSurface < 0.5 && isMolten < 0.5) {
+    let gx = abs(fract(dCity.x * u.anchorDir.w * 0.025) - 0.5);
+    let gz = abs(fract(dCity.z * u.anchorDir.w * 0.025) - 0.5);
+    let gridLine = 1.0 - smoothstep(0.0, 0.10, min(gx, gz));
+    let bpCol = mix(vec3<f32>(0.08, 0.44, 0.68), vec3<f32>(0.34, 0.90, 1.0), gridLine);
+    let bm = smoothstep(0.14, 0.48, blueprintMask);
+    landCol = mix(landCol, bpCol, bm * (0.36 + 0.34 * gridLine));
+    cityNightGlow = max(cityNightGlow, vec3<f32>(0.24, 0.85, 1.0) * bm * (0.25 + 0.45 * gridLine));
   }
 
   // Submerged seabed material OR elevated polar ice-shelf cliff wall / snow plateau

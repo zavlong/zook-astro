@@ -156,6 +156,18 @@ export interface SurfacePin {
   deltaPopCap: number;
   deltaUpkeep: number;
   label?: string;
+  /** Physical footprint area in km² (drives area-measured rural/housing cost & yield). */
+  areaKm2?: number;
+  /** Mapped macro 4X district type for 1:1 economy integration. */
+  districtType?: DistrictType;
+  /** True while queued as a Shift+Left-Click draft blueprint (0 cost until committed). */
+  isDraft?: boolean;
+  /** Total construction duration in calendar days. */
+  constructionDaysTotal?: number;
+  /** Remaining construction days before becoming operational (0 or undefined = built). */
+  constructionDaysRemaining?: number;
+  /** Escrowed upfront cost refunded 100% on bulldoze. */
+  paidCost?: Partial<ResourceMap>;
 }
 
 export type SurfaceRoadKind = 'highway' | 'arterial' | 'corridor';
@@ -167,6 +179,13 @@ export interface SurfaceRoadStroke {
   points: [number, number, number][];
   roadType: SurfaceRoadKind;
   widthM: number;
+  /** Polyline length in km (drives escrow cost & construction timer). */
+  lengthKm?: number;
+  /** True while queued as a draft blueprint (0 cost until committed). */
+  isDraft?: boolean;
+  constructionDaysTotal?: number;
+  constructionDaysRemaining?: number;
+  paidCost?: Partial<ResourceMap>;
 }
 
 export interface VoronoiCell {

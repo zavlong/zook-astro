@@ -89,6 +89,7 @@ export interface SurfaceGlobe3DProps {
   voronoiIceFreezeK?: number;
   useEarthRegions?: boolean;
   districtBadgeMode?: boolean;
+  hideCityMarkers?: boolean;
   badgeByIndex?: readonly (GlobeBadgeOverride | undefined)[];
   disableGlobalRural?: boolean;
   rtsControlMode?: boolean;
@@ -763,7 +764,9 @@ export const SurfaceGlobe3D: React.FC<SurfaceGlobe3DProps> = ({
 }) => {
   const markerDomRefs = useRef<GlobeMarkerDomRefs>(createGlobeMarkerDomRefs());
   const [hoveredDistrictBadge, setHoveredDistrictBadge] = useState<HoveredDistrictBadgeInfo | null>(null);
-  const showCityMarkers = Boolean(rest.colonyDesignation && rest.citySites && rest.citySites.length > 0);
+  const showCityMarkers = Boolean(
+    !rest.hideCityMarkers && rest.colonyDesignation && rest.citySites && rest.citySites.length > 0
+  );
   const useGpuDistrictBillboards = Boolean(rest.districtBadgeMode && showCityMarkers);
   const markerSpecs = useMemo(
     () => (showCityMarkers ? buildGlobeCityMarkerSpecs(rest.citySites) : []),

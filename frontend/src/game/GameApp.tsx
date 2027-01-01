@@ -46,14 +46,17 @@ import {
   isColonyShip,
   rerouteHoldingColonyShip,
 } from './sim/colonization';
+import { autoPlaceSurfacePin } from './sim/surfacePins';
 import {
-  addManualSurfaceRoad,
-  autoPlaceSurfacePin,
-  placeManualSurfacePin,
-  removeSurfacePin,
-  removeSurfaceRoad,
-  toggleSurfacePinLock,
-} from './sim/surfacePins';
+  bulldozeSimCityAtDir,
+  bulldozeSimCityPin,
+  bulldozeSimCityRoad,
+  clearSimCityBlueprints,
+  commitSimCityBlueprints,
+  moveDraftBlueprintPin,
+  placeSimCityPinWithEscrow,
+  placeSimCityRoadWithEscrow,
+} from './sim/simCityEngine';
 import type {
   DistrictType,
   GameOrder,
@@ -102,6 +105,9 @@ export function GameApp() {
   const [lightingPreset, setLightingPreset] = useState<SurfaceGlobeLightingPreset>('dayside');
   const [autoSpin, setAutoSpin] = useState(true);
   const [showVoronoi, setShowVoronoi] = useState(true);
+  const [showBuildingPins, setShowBuildingPins] = useState(false);
+  const [simCityUndoCount, setSimCityUndoCount] = useState(0);
+  const simCityUndoRef = useRef<GameState[]>([]);
   const [surfaceTileMode, setSurfaceTileMode] = useState<SurfaceTileMapMode>('political');
   const [surfaceResourceFilter, setSurfaceResourceFilter] = useState<SurfaceResourceFilter>('dominant');
   const [mapModeOpacity, setMapModeOpacity] = useState<number>(0.4);
@@ -505,15 +511,135 @@ export function GameApp() {
     [syncNextState]
   );
 
-  const handlePlaceManualPin = useCallback(
-    (bodyId: string, cellId: string, kind: SurfacePinKind, localDir: [number, number, number], radiusRad: number) => {
+  const pushSimCityUndo = useCallback((snapshot: GameState) => {
+    simCityUndoRef.current = [...simCityUndoRef.current.slice(-24), snapshot];
+    setSimCityUndoCount(simCityUndoRef.current.length);
+  }, []);
+
+  const handleSimCityUndo = useCallback(() => {
+    const stack = simCityUndoRef.current;
+    if (stack.length === 0) return;
+    const prevSnap = stack[stack.length - 1];
+    simCityUndoRef.current = stack.slice(0, -1);
+    setSimCityUndoCount(simCityUndoRef.current.length);
+    setState((cur) => syncNextState(prevSnap, cur));
+  }, [syncNextState]);
+
+  const handleSimCityPlacePin = useCallback(
+    (
+      bodyId: string,
+      cellId: string,
+      kind: SurfacePinKind,
+      localDir: [number, number, number],
+      radiusRad: number,
+      resolvedRadiusM: number,
+      isDraft: boolean
+    ) => {
       setState((prev) => {
         const player = prev.factions.find((f) => f.isPlayer);
         if (!player) return prev;
-        return syncNextState(placeManualSurfacePin(prev, player.id, bodyId, cellId, kind, localDir, radiusRad), prev);
+        const res = placeSimCityPinWithEscrow(prev, player.id, bodyId, cellId, kind, localDir, radiusRad, resolvedRadiusM, { isDraft });
+        if (!res.ok) return prev;
+        pushSimCityUndo(prev);
+        return syncNextState(res.state, prev);
       });
     },
+    [syncNextState, pushSimCityUndo]
+  );
+
+  const handleSimCityAddRoad = useCallback(
+    (
+      bodyId: string,
+      cellId: string,
+      points: [number, number, number][],
+      roadType: SurfaceRoadKind,
+      widthM: number,
+      resolvedRadiusM: number,
+      isDraft: boolean
+    ) => {
+      setState((prev) => {
+        const player = prev.factions.find((f) => f.isPlayer);
+        if (!player) return prev;
+        const res = placeSimCityRoadWithEscrow(prev, player.id, bodyId, cellId, points, { roadType, widthM, resolvedRadiusM, isDraft });
+        if (!res.ok) return prev;
+        pushSimCityUndo(prev);
+        return syncNextState(res.state, prev);
+      });
+    },
+    [syncNextState, pushSimCityUndo]
+  );
+
+  const handleSimCityCommitBlueprints = useCallback(
+    (bodyId: string, cellId: string, resolvedRadiusM: number) => {
+      setState((prev) => {
+        const player = prev.factions.find((f) => f.isPlayer);
+        if (!player) return prev;
+        const res = commitSimCityBlueprints(prev, player.id, bodyId, cellId, resolvedRadiusM);
+        if (!res.ok) return prev;
+        pushSimCityUndo(prev);
+        return syncNextState(res.state, prev);
+      });
+    },
+    [syncNextState, pushSimCityUndo]
+  );
+
+  const handleSimCityClearBlueprints = useCallback(
+    (bodyId: string, cellId: string) => {
+      setState((prev) => {
+        pushSimCityUndo(prev);
+        return syncNextState(clearSimCityBlueprints(prev, bodyId, cellId), prev);
+      });
+    },
+    [syncNextState, pushSimCityUndo]
+  );
+
+  const handleSimCityMoveDraftPin = useCallback(
+    (bodyId: string, cellId: string, pinId: string, newDir: [number, number, number]) => {
+      setState((prev) => syncNextState(moveDraftBlueprintPin(prev, bodyId, cellId, pinId, newDir), prev));
+    },
     [syncNextState]
+  );
+
+  const handleSimCityBulldozePin = useCallback(
+    (bodyId: string, cellId: string, pinId: string) => {
+      setState((prev) => {
+        const player = prev.factions.find((f) => f.isPlayer);
+        if (!player) return prev;
+        const next = bulldozeSimCityPin(prev, player.id, bodyId, cellId, pinId);
+        if (next === prev) return prev;
+        pushSimCityUndo(prev);
+        return syncNextState(next, prev);
+      });
+    },
+    [syncNextState, pushSimCityUndo]
+  );
+
+  const handleSimCityBulldozeRoad = useCallback(
+    (bodyId: string, cellId: string, roadId: string) => {
+      setState((prev) => {
+        const player = prev.factions.find((f) => f.isPlayer);
+        if (!player) return prev;
+        const next = bulldozeSimCityRoad(prev, player.id, bodyId, cellId, roadId);
+        if (next === prev) return prev;
+        pushSimCityUndo(prev);
+        return syncNextState(next, prev);
+      });
+    },
+    [syncNextState, pushSimCityUndo]
+  );
+
+  const handleSimCityBulldozeAtDir = useCallback(
+    (bodyId: string, cellId: string, dir: [number, number, number], eraseRadiusRad: number) => {
+      setState((prev) => {
+        const player = prev.factions.find((f) => f.isPlayer);
+        if (!player) return prev;
+        const next = bulldozeSimCityAtDir(prev, player.id, bodyId, cellId, dir, eraseRadiusRad);
+        if (next === prev) return prev;
+        pushSimCityUndo(prev);
+        return syncNextState(next, prev);
+      });
+    },
+    [syncNextState, pushSimCityUndo]
   );
 
   const handleAutoPlacePin = useCallback(
@@ -521,51 +647,11 @@ export function GameApp() {
       setState((prev) => {
         const player = prev.factions.find((f) => f.isPlayer);
         if (!player) return prev;
+        pushSimCityUndo(prev);
         return syncNextState(autoPlaceSurfacePin(prev, player.id, bodyId, cellId, kind), prev);
       });
     },
-    [syncNextState]
-  );
-
-  const handleTogglePinLock = useCallback(
-    (bodyId: string, cellId: string, pinId: string) => {
-      setState((prev) => syncNextState(toggleSurfacePinLock(prev, bodyId, cellId, pinId), prev));
-    },
-    [syncNextState]
-  );
-
-  const handleRemovePin = useCallback(
-    (bodyId: string, cellId: string, pinId: string) => {
-      setState((prev) => syncNextState(removeSurfacePin(prev, bodyId, cellId, pinId), prev));
-    },
-    [syncNextState]
-  );
-
-  const handleAddManualRoad = useCallback(
-    (
-      bodyId: string,
-      cellId: string,
-      points: [number, number, number][],
-      roadType: SurfaceRoadKind,
-      widthM: number
-    ) => {
-      setState((prev) => {
-        const player = prev.factions.find((f) => f.isPlayer);
-        if (!player) return prev;
-        return syncNextState(
-          addManualSurfaceRoad(prev, player.id, bodyId, cellId, points, { roadType, widthM }),
-          prev
-        );
-      });
-    },
-    [syncNextState]
-  );
-
-  const handleRemoveManualRoad = useCallback(
-    (bodyId: string, cellId: string, roadId: string) => {
-      setState((prev) => syncNextState(removeSurfaceRoad(prev, bodyId, cellId, roadId), prev));
-    },
-    [syncNextState]
+    [syncNextState, pushSimCityUndo]
   );
 
   const handleSaveShipDesign = useCallback((design: ShipDesign) => {
@@ -858,6 +944,7 @@ export function GameApp() {
             lightingPreset={lightingPreset}
             autoSpin={autoSpin}
             showVoronoi={showVoronoi}
+            showBuildingPins={showBuildingPins}
             surfaceTileMode={surfaceTileMode}
             surfaceResourceFilter={surfaceResourceFilter}
             mapModeOpacity={mapModeOpacity}
@@ -937,7 +1024,12 @@ export function GameApp() {
             onColonizeTile={(bId, cId) => handleColonizeTile(bId, cId)}
             onCancelPendingClaim={handleCancelPendingClaim}
             onRerouteHoldingShip={handleRerouteHoldingShip}
-            onOpenTerrainEdit={(bId, cId) => setTerrainEditTarget({ bodyId: bId, cellId: cId })}
+            onOpenTerrainEdit={(bId, cId) => {
+              setIsPlaying(false);
+              simCityUndoRef.current = [];
+              setSimCityUndoCount(0);
+              setTerrainEditTarget({ bodyId: bId, cellId: cId });
+            }}
             onClearFleetRoute={handleClearFleetRoute}
             onLockCamera={() => {
               setCenterView('orrery');
@@ -1001,12 +1093,22 @@ export function GameApp() {
             state={state}
             body={tBody}
             cell={tCell}
-            onPlaceManualPin={handlePlaceManualPin}
+            simTimeMonths={simRunnerRef.current?.frame.simTimeMonths ?? state.month}
+            isPlaying={isPlaying}
+            canUndo={simCityUndoCount > 0}
+            onPlacePin={handleSimCityPlacePin}
             onAutoPlacePin={handleAutoPlacePin}
-            onTogglePinLock={handleTogglePinLock}
-            onRemovePin={handleRemovePin}
-            onAddManualRoad={handleAddManualRoad}
-            onRemoveManualRoad={handleRemoveManualRoad}
+            onMoveDraftPin={handleSimCityMoveDraftPin}
+            onAddRoad={handleSimCityAddRoad}
+            onCommitBlueprints={handleSimCityCommitBlueprints}
+            onClearBlueprints={handleSimCityClearBlueprints}
+            onBulldozePin={handleSimCityBulldozePin}
+            onBulldozeRoad={handleSimCityBulldozeRoad}
+            onBulldozeAtDir={handleSimCityBulldozeAtDir}
+            onUndo={handleSimCityUndo}
+            onTogglePlay={() => setIsPlaying((p) => !p)}
+            onStepDay={handleStepDay}
+            onCommitTurn={handleCommitTurn}
             onExit={() => {
               setTerrainEditTarget(null);
               setCenterView('surface');
@@ -1033,6 +1135,7 @@ export function GameApp() {
             lightingPreset={lightingPreset}
             autoSpin={autoSpin}
             showVoronoi={showVoronoi}
+            showBuildingPins={showBuildingPins}
             surfaceTileMode={surfaceTileMode}
             surfaceResourceFilter={surfaceResourceFilter}
             mapModeOpacity={mapModeOpacity}
@@ -1049,6 +1152,7 @@ export function GameApp() {
             }
             onToggleAutoSpin={() => setAutoSpin((v) => !v)}
             onToggleVoronoi={() => setShowVoronoi((v) => !v)}
+            onToggleBuildingPins={() => setShowBuildingPins((v) => !v)}
             showOrbits={showOrbits}
             showBelts={showBelts}
             showHZ={showHZ}

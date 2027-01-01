@@ -49,6 +49,7 @@ import {
 } from './fleetTransit';
 import { canFleetMoveToBody } from './habitabilityRules';
 import { advanceDailyColonization, dispatchColonizeTile, isColonyShip } from './colonization';
+import { advanceDailySimCityConstruction } from './simCityEngine';
 import { advanceDailyShipLaunches, advanceMonth, applyMoveFleetOrder, formatSimDateWithDay } from './tickEngine';
 import type { FleetUnit, FleetWaypoint, GameOrder, GameState, SpaceCoord, WorldBody } from './types';
 
@@ -996,6 +997,14 @@ export function updateContinuous(
       runner.shipTracks = runner.shipTracks.filter((tr) => aliveIds.has(tr.id));
       for (const id of runner.frame.ships.keys()) {
         if (!aliveIds.has(id)) runner.frame.ships.delete(id);
+      }
+    }
+
+    const simCityRes = advanceDailySimCityConstruction(runner.state, elapsedDays);
+    if (simCityRes.state !== runner.state) {
+      runner.state = simCityRes.state;
+      if (simCityRes.completedCount > 0) {
+        colonizationEventsCount += simCityRes.completedCount;
       }
     } else {
       runner.state = colRes.state;

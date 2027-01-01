@@ -15,6 +15,7 @@ import {
   RESOURCE_KEYS,
 } from './catalog';
 import { isFleetInTransit } from './fleetTransit';
+import { computeTileAreaDistrictRollup } from './simCityEngine';
 import type {
   FactionState,
   GameResourceKey,
@@ -359,6 +360,48 @@ export function runMonthlyEconomy(state: GameState): void {
 
         applySecondaryConversion(faction.resources, flow, def.inputs, scaledOutputs, 1.0, body, state);
         addResearch(def.research, body.isHomeworld ? researchMult : 1.0);
+
+        // Apply SimCity Phase 1 area-measured districts & additional completed hubs
+        if (cell.surfacePins && cell.surfacePins.length > 0) {
+          const rollup = computeTileAreaDistrictRollup(cell, body);
+          if (rollup.suburbsAreaKm2 > 0) {
+            const subScale = rollup.suburbsAreaKm2 / 4.0;
+            flow.population += 0.35 * subScale;
+            flow.money += 1.4 * subScale * moneyTraitMult;
+          }
+          for (const entry of Object.values(rollup.byDistrict)) {
+            if (!entry || entry.areaFactor <= 0) continue;
+            const dDef = DISTRICTS[entry.district];
+            const dOut: Partial<ResourceMap> = {};
+            for (const [kRaw, v] of Object.entries(dDef.outputs)) {
+              const k = kRaw as GameResourceKey;
+              if (typeof v === 'number') dOut[k] = v * bonusMult(k) * entry.areaFactor;
+            }
+            const dIn: Partial<ResourceMap> = {};
+            for (const [kRaw, v] of Object.entries(dDef.inputs)) {
+              const k = kRaw as GameResourceKey;
+              if (typeof v === 'number') dIn[k] = v * entry.areaFactor;
+            }
+            applySecondaryConversion(faction.resources, flow, dIn, dOut, 1.0, body, state);
+            addResearch(dDef.research, (body.isHomeworld ? researchMult : 1.0) * entry.areaFactor);
+          }
+          for (const [dKey, cnt] of Object.entries(rollup.completedHubsByDistrict)) {
+            if (!cnt || cnt <= 0) continue;
+            const dDef = DISTRICTS[dKey as keyof typeof DISTRICTS];
+            const dOut: Partial<ResourceMap> = {};
+            for (const [kRaw, v] of Object.entries(dDef.outputs)) {
+              const k = kRaw as GameResourceKey;
+              if (typeof v === 'number') dOut[k] = v * bonusMult(k) * cnt;
+            }
+            const dIn: Partial<ResourceMap> = {};
+            for (const [kRaw, v] of Object.entries(dDef.inputs)) {
+              const k = kRaw as GameResourceKey;
+              if (typeof v === 'number') dIn[k] = v * cnt;
+            }
+            applySecondaryConversion(faction.resources, flow, dIn, dOut, 1.0, body, state);
+            addResearch(dDef.research, (body.isHomeworld ? researchMult : 1.0) * cnt);
+          }
+        }
       }
 
       // 2. Aerostat floating habitats (~1 bar sweet spot)
