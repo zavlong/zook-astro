@@ -31,7 +31,11 @@ import {
   withdrawResourcesFromDepot,
 } from './localLogistics';
 import { queueOrderWithUpfrontCost } from './orderEscrow';
-import { evaluateFleetRefuelStatus } from './propulsionFuel';
+import {
+  evaluateFleetRefuelStatus,
+  evaluateSurfaceTwrCapability,
+  getDesignSurfaceSafeAccelG,
+} from './propulsionFuel';
 import type {
   FleetUnit,
   GameResourceKey,
@@ -246,8 +250,40 @@ export function evaluateTradeRoute(
   const destOrbitalOk = dInfo.isOrbital || (dInfo.valid && destinationHasOrbitalStation);
   // Large zero-g freighters can service a surface route ONLY when an Orbital Station acts as shuttle hub!
   const heavyFreighterEligible = !isIntraplanetary && originOrbitalOk && destOrbitalOk;
-  const usesOrbitalShuttleHub =
+  let usesOrbitalShuttleHub =
     (!oInfo.isOrbital && originHasOrbitalStation) || (!dInfo.isOrbital && destinationHasOrbitalStation);
+
+  const kin = deriveShipKinematics(spec);
+  const rawAccelG = activeDesign?.kinematics?.rawInitialAccelG ?? kin.rawInitialAccelG;
+  const surfaceSafeAccelG = getDesignSurfaceSafeAccelG(activeDesign, rawAccelG);
+  const canEnterAtmo = activeDesign?.canEnterAtmosphere ?? SHIP_CLASSES[hullId].canEnterAtmosphere;
+  const hasOrbitalOnlyThruster = Boolean(activeDesign?.hasOrbitalOnlyThruster);
+
+  let landingWarning: string | undefined;
+  if (!oInfo.isOrbital) {
+    const oTwr = evaluateSurfaceTwrCapability(rawAccelG, canEnterAtmo, oInfo.gravityG, {
+      hasOrbitalStation: originHasOrbitalStation,
+      surfaceSafeAccelG,
+      hasOrbitalOnlyThruster,
+    });
+    if (!oTwr.canOperateOnSurface) {
+      landingWarning = oTwr.landingWarning ?? undefined;
+      if (originHasOrbitalStation) usesOrbitalShuttleHub = true;
+    }
+  }
+  if (!dInfo.isOrbital) {
+    const dTwr = evaluateSurfaceTwrCapability(rawAccelG, canEnterAtmo, dInfo.gravityG, {
+      hasOrbitalStation: destinationHasOrbitalStation,
+      surfaceSafeAccelG,
+      hasOrbitalOnlyThruster,
+    });
+    if (!dTwr.canOperateOnSurface) {
+      if (!landingWarning || !destinationHasOrbitalStation) {
+        landingWarning = dTwr.landingWarning ?? landingWarning;
+      }
+      if (destinationHasOrbitalStation) usesOrbitalShuttleHub = true;
+    }
+  }
 
   let distanceAU = 0;
   let oneWayDays = 2;
@@ -256,7 +292,6 @@ export function evaluateTradeRoute(
     const oPos = getBodyCoordsAU(oBody, state.bodies);
     const dPos = getBodyCoordsAU(dBody, state.bodies);
     distanceAU = round2(Math.hypot(dPos.xAU - oPos.xAU, (dPos.yAU ?? 0) - (oPos.yAU ?? 0), dPos.zAU - oPos.zAU));
-    const kin = deriveShipKinematics(spec);
     const prof = computeTransitProfile(Math.max(0.002, distanceAU) * AU_METERS, kin.initialAccelMs2, kin.deltaVMs, false);
     oneWayDays = Math.max(2, Math.round(prof.etaSeconds / 86_400));
   } else if (isIntraplanetary) {
@@ -320,6 +355,7 @@ export function evaluateTradeRoute(
     warningReason: netNegativeFuelWarning
       ? 'Net Negative Route (fuel > cargo)'
       : undefined,
+    landingWarning,
     blockedReason,
   };
 }
@@ -414,10 +450,33 @@ function findIdleCargoHull(state: GameState, route: TradeRoute): FleetUnit | nul
     if (fl.colonizeMission || fl.tradeAssignment || isFleetInTransit(fl)) return false;
     if (HAULER_PRIORITY[fl.shipClass] <= 0) return false;
     if (requiresAtmo && !fl.canEnterAtmosphere) return false;
-    if (oBody && originNeedsAtmo && !canFleetMoveToBody(fl.shipClass, oBody, 'atmosphere').allowed) {
+    const design = fl.designId ? state.shipDesigns.find((d) => d.id === fl.designId) : undefined;
+    const spec = getFleetPropulsionSpec(fl, design);
+    const rawAccelG = design?.kinematics?.rawInitialAccelG ?? deriveShipKinematics(spec).rawInitialAccelG;
+    const surfaceSafeAccelG = getDesignSurfaceSafeAccelG(design, rawAccelG);
+    const hasOrbitalOnlyThruster = Boolean(design?.hasOrbitalOnlyThruster);
+    if (
+      oBody &&
+      originNeedsAtmo &&
+      !canFleetMoveToBody(fl.shipClass, oBody, 'atmosphere', {
+        rawAccelG,
+        surfaceSafeAccelG,
+        hasOrbitalOnlyThruster,
+        hasOrbitalStation: false,
+      }).allowed
+    ) {
       return false;
     }
-    if (dBody && destNeedsAtmo && !canFleetMoveToBody(fl.shipClass, dBody, 'atmosphere').allowed) {
+    if (
+      dBody &&
+      destNeedsAtmo &&
+      !canFleetMoveToBody(fl.shipClass, dBody, 'atmosphere', {
+        rawAccelG,
+        surfaceSafeAccelG,
+        hasOrbitalOnlyThruster,
+        hasOrbitalStation: false,
+      }).allowed
+    ) {
       return false;
     }
     return true;
@@ -538,13 +597,26 @@ export function advanceTradeRoutesTick(
       const design = fl.designId ? next.shipDesigns.find((d) => d.id === fl.designId) : undefined;
       const cap = computeShipCargoCapacityUnits(fl, design);
       const isIntra = route.origin.bodyId === route.destination.bodyId;
-      // Large zero-g freighters ALWAYS dock at the Orbital Station stockpile (two-stage virtual shuttle transfer!)
+      const spec = getFleetPropulsionSpec(fl, design);
+      const rawAccelG = design?.kinematics?.rawInitialAccelG ?? deriveShipKinematics(spec).rawInitialAccelG;
+      const surfaceSafeAccelG = getDesignSurfaceSafeAccelG(design, rawAccelG);
+      const oBodyRef = next.bodies.find((b) => b.id === route.origin.bodyId);
+      const dBodyRef = next.bodies.find((b) => b.id === route.destination.bodyId);
+      const mustDockOriginOrbit =
+        !fl.canEnterAtmosphere ||
+        (route.origin.kind === 'tile' &&
+          Boolean(oBodyRef && surfaceSafeAccelG <= (oBodyRef.gravityG ?? 1.0) + 1e-4));
+      const mustDockDestOrbit =
+        !fl.canEnterAtmosphere ||
+        (route.destination.kind === 'tile' &&
+          Boolean(dBodyRef && surfaceSafeAccelG <= (dBodyRef.gravityG ?? 1.0) + 1e-4));
+      // Large zero-g freighters and orbital-only-drive/low-TWR ships dock at the Orbital Station stockpile!
       const shipOriginRef: TradeDepotRef =
-        !fl.canEnterAtmosphere && route.origin.kind === 'tile'
+        mustDockOriginOrbit && route.origin.kind === 'tile'
           ? { bodyId: route.origin.bodyId, cellId: null, kind: 'orbital' }
           : route.origin;
       const shipDestRef: TradeDepotRef =
-        !fl.canEnterAtmosphere && route.destination.kind === 'tile'
+        mustDockDestOrbit && route.destination.kind === 'tile'
           ? { bodyId: route.destination.bodyId, cellId: null, kind: 'orbital' }
           : route.destination;
 

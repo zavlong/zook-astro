@@ -548,6 +548,7 @@ export interface TradeRouteEvaluation {
   heavyFreighterEligible?: boolean;
   netNegativeFuelWarning: boolean;
   warningReason?: string;
+  landingWarning?: string;
   blockedReason?: string;
 }
 
@@ -655,6 +656,8 @@ export interface ShipModuleDef {
   fuelConsumption?: Partial<ResourceMap>;
   requiresTech?: TechId;
   isFtlModule?: boolean;
+  /** True for drives whose exhaust/radiation forbids atmospheric or surface-pad ignition. */
+  orbitalOnly?: boolean;
   tierLabel?: string;
   roleNote?: string;
   /** Colonist passenger capacity granted by habitation modules. */
@@ -683,6 +686,12 @@ export interface ShipDesign {
   fuelManifest?: GameResourceKey[];
   /** True when a separate FTL Drive module is installed (interstellar only). */
   hasFtlDrive?: boolean;
+  /** Summed thrust (N) from surface-safe thrusters only (excludes `orbitalOnly` drives). */
+  surfaceSafeThrustN?: number;
+  /** Raw un-capped acceleration (g) using only surface-safe thrusters against wet mass. */
+  surfaceSafeAccelG?: number;
+  /** True when any mounted thruster has `orbitalOnly: true` (NTR, Fusion, Antimatter). */
+  hasOrbitalOnlyThruster?: boolean;
   /** True for crewed hulls subject to the 2.0 G sustained acceleration safety cap. */
   isCrewed?: boolean;
   /** Optional multi-species crew homeworld gravities in Earth g (lowest sets the 2.0 × g cap). */

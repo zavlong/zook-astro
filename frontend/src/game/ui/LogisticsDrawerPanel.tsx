@@ -277,6 +277,20 @@ export function LogisticsDrawerPanel({
                 <span>{previewEval.blockedReason}</span>
               </div>
             )}
+            {previewEval.landingWarning && (
+              <div
+                data-route-landing-warning
+                className={cx(
+                  'rounded-xs px-1.5 py-1 border flex items-center gap-1 font-semibold',
+                  previewEval.usesOrbitalShuttleHub
+                    ? 'text-amber-300 bg-amber-500/12 border-amber-400/45'
+                    : 'text-danger bg-danger/12 border-danger/45'
+                )}
+              >
+                <AlertTriangle className="size-3 shrink-0" />
+                <span>{previewEval.landingWarning}</span>
+              </div>
+            )}
             {previewEval.netNegativeFuelWarning && (
               <div
                 data-net-negative-warning
@@ -413,6 +427,21 @@ export function LogisticsDrawerPanel({
                           ? 'Orbital Route'
                           : 'Direct Pad Only'}
                     </span>
+                  </div>
+                )}
+
+                {ev.landingWarning && (
+                  <div
+                    data-route-landing-warning
+                    className={cx(
+                      'rounded-xs px-1.5 py-0.5 border flex items-center gap-1 font-mono text-[8px] font-semibold',
+                      ev.usesOrbitalShuttleHub
+                        ? 'text-amber-300 bg-amber-500/12 border-amber-400/45'
+                        : 'text-danger bg-danger/12 border-danger/45'
+                    )}
+                  >
+                    <AlertTriangle className="size-3 shrink-0" />
+                    <span>{ev.landingWarning}</span>
                   </div>
                 )}
 

@@ -81,6 +81,8 @@ export interface DrydockAnalysisPanelProps {
   shipThrusters?: readonly string[];
   maxThrusters?: number;
   savedShipDesigns: readonly ShipDesign[];
+  selectedBodyGravityG?: number;
+  selectedBodyName?: string;
   onLoadShipDesign: (design: ShipDesign) => void;
   onRemoveShipSlot: (cat: ShipSlotCategory) => void;
   onRemoveThrusterAt?: (idx: number) => void;
@@ -105,6 +107,8 @@ export function DrydockAnalysisPanel({
   shipThrusters = [],
   maxThrusters = 3,
   savedShipDesigns,
+  selectedBodyGravityG,
+  selectedBodyName,
   onLoadShipDesign,
   onRemoveShipSlot,
   onRemoveThrusterAt,
@@ -159,6 +163,11 @@ export function DrydockAnalysisPanel({
           {shipDesign.kinematics && (
             <ShipMobilityReadout
               kinematics={shipDesign.kinematics}
+              canEnterAtmosphere={shipDesign.canEnterAtmosphere}
+              surfaceSafeAccelG={shipDesign.surfaceSafeAccelG}
+              hasOrbitalOnlyThruster={shipDesign.hasOrbitalOnlyThruster}
+              selectedBodyGravityG={selectedBodyGravityG}
+              selectedBodyName={selectedBodyName}
               fuelMassT={fuelMassT}
               oneWayNoBrake={oneWayNoBrake}
               asymmetricMass={asymmetricMass}

@@ -69,6 +69,7 @@ const DEFAULT_SHIP_MODULES: Partial<Record<ShipSlotCategory, string>> = {
 export interface DesignerDrydockModalProps {
   mode: 'ship' | 'station';
   state: GameState;
+  selectedBodyId?: string;
   onSwitchTool: (tool: RailToolId) => void;
   onClose: () => void;
   onSaveShipDesign: (design: ShipDesign) => void;
@@ -78,12 +79,17 @@ export interface DesignerDrydockModalProps {
 export function DesignerDrydockModal({
   mode,
   state,
+  selectedBodyId,
   onSwitchTool,
   onClose,
   onSaveShipDesign,
   onSaveStationDesign,
 }: DesignerDrydockModalProps) {
   const player = state.factions.find((f) => f.isPlayer)!;
+  const selectedBody =
+    state.bodies.find((b) => b.id === selectedBodyId) ??
+    state.bodies.find((b) => b.isHomeworld) ??
+    state.bodies[0];
   const thumbs = useMemo(() => getCachedPartThumbnails(), []);
 
   // Ship state (allows empty slots when user strips hull to build from scratch!)
@@ -534,6 +540,15 @@ export function DesignerDrydockModal({
                                 ×{stackCount}
                               </span>
                             )}
+                            {cat === 'propulsion' && mod.orbitalOnly && (
+                              <span
+                                data-orbital-thruster-badge
+                                title="Orbital-only ignition — cannot fire in atmosphere or on surface launch pads"
+                                className="absolute top-0.5 left-0.5 px-1 rounded-xs border border-amber-400/60 bg-amber-500/20 text-amber-300 font-mono text-[6.5px] font-bold leading-tight uppercase"
+                              >
+                                ORB
+                              </span>
+                            )}
                             <div className="w-full aspect-square rounded-[2px] bg-[#0a1322]/90 flex items-center justify-center overflow-hidden">
                               {thumbUrl ? (
                                 <img
@@ -634,6 +649,8 @@ export function DesignerDrydockModal({
           shipThrusters={shipThrusters}
           maxThrusters={HULL_MAX_THRUSTERS[hullId] ?? 3}
           savedShipDesigns={state.shipDesigns}
+          selectedBodyGravityG={selectedBody?.gravityG}
+          selectedBodyName={selectedBody?.name}
           onLoadShipDesign={(d) => {
             setHullId(d.hullId);
             setShipName(d.name);

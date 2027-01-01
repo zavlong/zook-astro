@@ -365,4 +365,96 @@ describe('Local Stockpiles, Road Distribution, T1 Landing Pad & Automated Trade 
     expect(mCellAfter.localStockpile!.alloys).toBeCloseTo(cargoInOrbit, 1);
     expect(mCellAfter.localStockpile!.alloys).toBeGreaterThan(0);
   });
+
+  it('flags low-TWR and orbitalOnly-drive shuttles with Orbital Station vs Cannot Unload landing warnings', () => {
+    const state = createInitialGameState({ seed: 2028, tickMode: 'wego' });
+    const player = state.factions.find((f) => f.isPlayer)!;
+    const earth = state.bodies.find((b) => b.isHomeworld)!;
+    const mars = state.bodies.find((b) => b.name === 'Mars')!;
+    const earthPort = earth.voronoiCells.find((c) => c.ownerFactionId === player.id && c.district === 'spaceport')!;
+    const marsCell = mars.voronoiCells.find((c) => !c.isOcean)!;
+
+    marsCell.ownerFactionId = player.id;
+    marsCell.district = 'landing_pad';
+    earth.orbitalZone.slots.forEach((s) => { s.ownerFactionId = null; s.module = null; });
+    mars.orbitalZone.slots.forEach((s) => { s.ownerFactionId = null; s.module = null; });
+    mars.logisticsGraphVersion = (mars.logisticsGraphVersion ?? 0) + 1;
+    invalidatePlanetLogisticsCache();
+
+    const ionShuttle = computeShipDesignStats(
+      'shuttle',
+      { power: 'fission_bus', cargo: 'payload_pod', sensors: 'optical_mast', weapons: 'whipple_plate' },
+      'Ion Shuttle',
+      'des-ion-sh',
+      undefined,
+      ['ion_hall']
+    );
+    const amShuttle = computeShipDesignStats(
+      'shuttle',
+      { power: 'fission_bus', cargo: 'payload_pod', sensors: 'optical_mast', weapons: 'whipple_plate' },
+      'AM Orbital Shuttle',
+      'des-am-sh',
+      undefined,
+      ['antimatter_torch']
+    );
+    state.shipDesigns.push(ionShuttle, amShuttle);
+
+    // Without Orbital Station: Cannot Unload
+    const ionNoStation = evaluateTradeRoute(
+      {
+        factionId: player.id,
+        origin: { bodyId: earth.id, cellId: earthPort.id, kind: 'tile' },
+        destination: { bodyId: mars.id, cellId: marsCell.id, kind: 'tile' },
+        preferredDesignId: ionShuttle.id,
+        assignedFleetIds: [],
+      },
+      state
+    );
+    expect(ionNoStation.landingWarning).toContain('No Orbital Station — Ship Cannot Unload');
+
+    const amNoStation = evaluateTradeRoute(
+      {
+        factionId: player.id,
+        origin: { bodyId: earth.id, cellId: null, kind: 'orbital' },
+        destination: { bodyId: mars.id, cellId: marsCell.id, kind: 'tile' },
+        preferredDesignId: amShuttle.id,
+        assignedFleetIds: [],
+      },
+      state
+    );
+    expect(amNoStation.landingWarning).toContain('Orbital-only drive cannot fire in atmosphere');
+    expect(amNoStation.landingWarning).toContain('No Orbital Station — Ship Cannot Unload');
+
+    // Add Orbital Stations -> suggests Route via Orbital Station + enables shuttle hub
+    earth.orbitalZone.slots[0].ownerFactionId = player.id;
+    earth.orbitalZone.slots[0].module = 'sensor_relay';
+    mars.orbitalZone.slots[0].ownerFactionId = player.id;
+    mars.orbitalZone.slots[0].module = 'sensor_relay';
+
+    const ionWithStation = evaluateTradeRoute(
+      {
+        factionId: player.id,
+        origin: { bodyId: earth.id, cellId: earthPort.id, kind: 'tile' },
+        destination: { bodyId: mars.id, cellId: marsCell.id, kind: 'tile' },
+        preferredDesignId: ionShuttle.id,
+        assignedFleetIds: [],
+      },
+      state
+    );
+    expect(ionWithStation.usesOrbitalShuttleHub).toBe(true);
+    expect(ionWithStation.landingWarning).toContain('Route via Orbital Station');
+
+    const amWithStation = evaluateTradeRoute(
+      {
+        factionId: player.id,
+        origin: { bodyId: earth.id, cellId: null, kind: 'orbital' },
+        destination: { bodyId: mars.id, cellId: marsCell.id, kind: 'tile' },
+        preferredDesignId: amShuttle.id,
+        assignedFleetIds: [],
+      },
+      state
+    );
+    expect(amWithStation.usesOrbitalShuttleHub).toBe(true);
+    expect(amWithStation.landingWarning).toContain('Route via Orbital Station');
+  });
 });

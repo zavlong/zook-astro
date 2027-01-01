@@ -146,6 +146,10 @@ export function formatFuelManifestLabel(
 export interface MultiThrusterAggregation {
   thrusters: string[];
   totalThrustN: number;
+  surfaceSafeThrustN: number;
+  surfaceSafeAccelMs2: number;
+  surfaceSafeAccelG: number;
+  hasOrbitalOnlyThruster: boolean;
   effectiveExhaustVelocityMs: number;
   totalFuelConsumption: Partial<ResourceMap>;
   totalEnergyDrawKw: number;
@@ -202,6 +206,8 @@ export function aggregateMultiThrusterPropulsion(
   }
 
   let totalThrustN = 0;
+  let totalSurfaceSafeThrustN = 0;
+  let hasOrbitalOnlyThruster = false;
   let totalMassFlowKgS = 0;
   let addedDryMassT = 0;
   let addedFuelMassT = 0;
@@ -241,6 +247,11 @@ export function aggregateMultiThrusterPropulsion(
       const ve = Math.max(100, mod.exhaustVelocityMs ?? 4_500);
       totalThrustN += scaledF;
       totalMassFlowKgS += scaledF / ve;
+      if (mod.orbitalOnly) {
+        hasOrbitalOnlyThruster = true;
+      } else {
+        totalSurfaceSafeThrustN += scaledF;
+      }
     }
   };
 
@@ -257,6 +268,8 @@ export function aggregateMultiThrusterPropulsion(
 
   // Fallback station-keeping RCS if player stripped every thruster
   const finalThrustN = totalThrustN > 0 ? totalThrustN : 450_000 * thrustScale;
+  const surfaceSafeThrustN =
+    resolvedThrusterDefs.length === 0 ? finalThrustN : totalSurfaceSafeThrustN;
   const effectiveExhaustVelocityMs =
     totalMassFlowKgS > 0 && totalThrustN > 0
       ? totalThrustN / totalMassFlowKgS
@@ -267,6 +280,9 @@ export function aggregateMultiThrusterPropulsion(
     fuelMassOverrideT !== undefined && Number.isFinite(fuelMassOverrideT)
       ? Math.max(1, fuelMassOverrideT)
       : Math.max(1, defaultFuelMassT + addedFuelMassT);
+  const wetMassKg = (dryMassT + fuelMassT) * 1_000;
+  const surfaceSafeAccelMs2 = surfaceSafeThrustN / wetMassKg;
+  const surfaceSafeAccelG = surfaceSafeAccelMs2 / 9.80665;
 
   const propulsion: ShipPropulsionSpec = {
     dryMassT,
@@ -292,6 +308,10 @@ export function aggregateMultiThrusterPropulsion(
   return {
     thrusters: resolvedIds,
     totalThrustN: finalThrustN,
+    surfaceSafeThrustN,
+    surfaceSafeAccelMs2,
+    surfaceSafeAccelG,
+    hasOrbitalOnlyThruster,
     effectiveExhaustVelocityMs,
     totalFuelConsumption,
     totalEnergyDrawKw,
@@ -354,6 +374,162 @@ export function evaluateFleetRefuelStatus(
 
   const supplyFactor = missing.length > 0 ? 0.5 : low.length > 0 ? 0.8 : 1.0;
   return { manifest, missing, low, supplyFactor };
+}
+
+export interface SurfaceGravityBenchmark {
+  id: 'ceres' | 'moon' | 'mars' | 'earth';
+  label: string;
+  gravityG: number;
+}
+
+/** Standard planetary gravity benchmarks for Ship Designer TWR chips. */
+export const SURFACE_GRAVITY_BENCHMARKS: readonly SurfaceGravityBenchmark[] = [
+  { id: 'ceres', label: 'Ceres', gravityG: 0.03 },
+  { id: 'moon', label: 'Moon', gravityG: 0.16 },
+  { id: 'mars', label: 'Mars', gravityG: 0.38 },
+  { id: 'earth', label: 'Earth', gravityG: 1.0 },
+];
+
+export interface SurfaceTwrEvaluation {
+  rawAccelG: number;
+  surfaceSafeAccelG: number;
+  surfaceGravityG: number;
+  canEnterAtmosphere: boolean;
+  hasOrbitalOnlyThruster: boolean;
+  isHybridLoadout: boolean;
+  blockedByHazardousThrusterOnly: boolean;
+  passesGravity: boolean;
+  canOperateOnSurface: boolean;
+  isOrbitalOnlyVsEarth: boolean;
+  benchmarks: Array<SurfaceGravityBenchmark & { pass: boolean }>;
+  surfaceBuildReason: string | null;
+  landingWarning: string | null;
+  landingWarningShort: string | null;
+}
+
+export interface SurfaceTwrOptions {
+  hasOrbitalStation?: boolean;
+  surfaceSafeAccelG?: number;
+  hasOrbitalOnlyThruster?: boolean;
+}
+
+export function getDesignSurfaceSafeAccelG(
+  design?: Pick<ShipDesign, 'surfaceSafeAccelG' | 'kinematics' | 'totalThrustN' | 'propulsion' | 'hasOrbitalOnlyThruster'> | null,
+  fallbackRawAccelG?: number
+): number {
+  if (design && typeof design.surfaceSafeAccelG === 'number' && Number.isFinite(design.surfaceSafeAccelG)) {
+    return Math.max(0, design.surfaceSafeAccelG);
+  }
+  if (design?.kinematics && Number.isFinite(design.kinematics.rawInitialAccelG)) {
+    return Math.max(0, design.kinematics.rawInitialAccelG);
+  }
+  if (design?.totalThrustN && design?.propulsion) {
+    const wetKg = Math.max(1, (design.propulsion.dryMassT + design.propulsion.fuelMassT) * 1_000);
+    return Math.max(0, design.totalThrustN / wetKg / 9.80665);
+  }
+  return Number.isFinite(fallbackRawAccelG) ? Math.max(0, fallbackRawAccelG!) : 0;
+}
+
+export function formatAccelG(g: number): string {
+  if (!Number.isFinite(g) || g <= 0) return '0.00g';
+  if (g >= 100) return `${g.toFixed(0)}g`;
+  if (g >= 10) return `${g.toFixed(1)}g`;
+  if (g >= 0.01) return `${g.toFixed(2)}g`;
+  return `${g.toFixed(3)}g`;
+}
+
+/**
+ * Evaluates a hull's surface-safe thrust-to-weight acceleration (`a_surfaceSafe`)
+ * against standard gravity benchmarks and a target body's surface gravity.
+ * `orbitalOnly` drives (NTR, Fusion, Antimatter) are excluded from surface thrust.
+ */
+export function evaluateSurfaceTwrCapability(
+  rawAccelG: number,
+  canEnterAtmosphere: boolean,
+  surfaceGravityG: number,
+  optsOrHasStation?: boolean | SurfaceTwrOptions
+): SurfaceTwrEvaluation {
+  const EPS = 1e-4;
+  const opts: SurfaceTwrOptions =
+    typeof optsOrHasStation === 'boolean'
+      ? { hasOrbitalStation: optsOrHasStation }
+      : (optsOrHasStation ?? {});
+  const hasOrbitalStation = opts.hasOrbitalStation;
+  const gSafe = Math.max(0, surfaceGravityG);
+  const rawSafe = Number.isFinite(rawAccelG) ? Math.max(0, rawAccelG) : 0;
+  const effectiveSurfaceAccelG =
+    typeof opts.surfaceSafeAccelG === 'number' && Number.isFinite(opts.surfaceSafeAccelG)
+      ? Math.max(0, opts.surfaceSafeAccelG)
+      : rawSafe;
+  const hasOrbitalOnlyThruster = Boolean(opts.hasOrbitalOnlyThruster);
+  const blockedByHazardousThrusterOnly = hasOrbitalOnlyThruster && effectiveSurfaceAccelG <= EPS;
+  const isHybridLoadout = hasOrbitalOnlyThruster && effectiveSurfaceAccelG > EPS;
+
+  const passesGravity = effectiveSurfaceAccelG > gSafe + EPS;
+  const canOperateOnSurface = canEnterAtmosphere && passesGravity;
+  const isOrbitalOnlyVsEarth = !canEnterAtmosphere || effectiveSurfaceAccelG <= 1.0 + EPS;
+
+  const benchmarks = SURFACE_GRAVITY_BENCHMARKS.map((b) => ({
+    ...b,
+    pass: canEnterAtmosphere && effectiveSurfaceAccelG > b.gravityG + EPS,
+  }));
+
+  const safeLabel = formatAccelG(effectiveSurfaceAccelG);
+  const surfLabel = `${gSafe.toFixed(2)}g`;
+
+  let surfaceBuildReason: string | null = null;
+  if (!canOperateOnSurface) {
+    if (!canEnterAtmosphere) {
+      surfaceBuildReason = 'Orbital-only hull cannot be built on surface — Build at Orbital Shipyard';
+    } else if (blockedByHazardousThrusterOnly) {
+      surfaceBuildReason = `Insufficient TWR (${surfLabel} required, design has 0.00g surface-safe — orbital-only drive) — Build at Orbital Shipyard`;
+    } else {
+      surfaceBuildReason = `Insufficient TWR (${surfLabel} required, design has ${safeLabel}${isHybridLoadout ? ' surface-safe' : ''}) — Build at Orbital Shipyard`;
+    }
+  }
+
+  let landingWarning: string | null = null;
+  let landingWarningShort: string | null = null;
+  if (!canOperateOnSurface) {
+    if (hasOrbitalStation) {
+      if (!canEnterAtmosphere) {
+        landingWarning = 'Orbital-only hull — Route via Orbital Station';
+        landingWarningShort = 'Orbital-only — Route via Orbital Station';
+      } else if (blockedByHazardousThrusterOnly) {
+        landingWarning = 'Orbital-only drive cannot fire in atmosphere — Route via Orbital Station';
+        landingWarningShort = 'Orbital drive — Route via Orbital Station';
+      } else {
+        landingWarning = `Surface TWR too low (${safeLabel} ≤ ${surfLabel}) — Route via Orbital Station`;
+        landingWarningShort = `TWR ≤ ${surfLabel} — Route via Orbital Station`;
+      }
+    } else {
+      if (!canEnterAtmosphere) {
+        landingWarning = 'No Orbital Station — Ship Cannot Unload';
+      } else if (blockedByHazardousThrusterOnly) {
+        landingWarning = 'Orbital-only drive cannot fire in atmosphere · No Orbital Station — Ship Cannot Unload';
+      } else {
+        landingWarning = `Surface TWR too low (${safeLabel} ≤ ${surfLabel}) · No Orbital Station — Ship Cannot Unload`;
+      }
+      landingWarningShort = 'No Orbital Station — Ship Cannot Unload';
+    }
+  }
+
+  return {
+    rawAccelG: rawSafe,
+    surfaceSafeAccelG: effectiveSurfaceAccelG,
+    surfaceGravityG: gSafe,
+    canEnterAtmosphere,
+    hasOrbitalOnlyThruster,
+    isHybridLoadout,
+    blockedByHazardousThrusterOnly,
+    passesGravity,
+    canOperateOnSurface,
+    isOrbitalOnlyVsEarth,
+    benchmarks,
+    surfaceBuildReason,
+    landingWarning,
+    landingWarningShort,
+  };
 }
 
 /** True if the star system contains a dead-star remnant (neutron star, pulsar, black hole, white dwarf). */

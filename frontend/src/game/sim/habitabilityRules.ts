@@ -11,7 +11,8 @@
  */
 
 import { SHIP_CLASSES } from './catalog';
-import type { BodyAccessReport, ShipClassId, TechId, WorldBody } from './types';
+import { evaluateSurfaceTwrCapability, getDesignSurfaceSafeAccelG } from './propulsionFuel';
+import type { BodyAccessReport, ShipClassId, ShipDesign, TechId, WorldBody } from './types';
 
 export interface HabitabilityEnvelope {
   tempMinK: number;
@@ -108,9 +109,22 @@ export function evaluateBodyAccess(
 export function canBuildShipAtBody(
   shipClass: ShipClassId,
   body: WorldBody,
-  factionId: string
+  factionId: string,
+  design?: Pick<
+    ShipDesign,
+    | 'canEnterAtmosphere'
+    | 'kinematics'
+    | 'totalThrustN'
+    | 'propulsion'
+    | 'isFtl'
+    | 'surfaceSafeAccelG'
+    | 'hasOrbitalOnlyThruster'
+  > | null
 ): { allowed: boolean; reason: string | null } {
   const def = SHIP_CLASSES[shipClass];
+  const hasOrbitalShipyard = body.orbitalZone.slots.some(
+    (s) => s.ownerFactionId === factionId && s.module === 'orbital_shipyard'
+  );
 
   if (def.buildLocation === 'grounded_spaceport') {
     const hasSpaceportOrPad = body.voronoiCells.some(
@@ -127,6 +141,38 @@ export function canBuildShipAtBody(
             )
           ))
     );
+    if (!hasSpaceportOrPad && !hasOrbitalShipyard) {
+      return {
+        allowed: false,
+        reason: `Requires a Landing Pad (T1) or Grounded Spaceport on ${body.name}.`,
+      };
+    }
+    if (design) {
+      const rawAccelG =
+        design.kinematics?.rawInitialAccelG ??
+        (design.totalThrustN && design.propulsion
+          ? design.totalThrustN /
+            (Math.max(1, design.propulsion.dryMassT + design.propulsion.fuelMassT) * 1_000) /
+            9.80665
+          : 0);
+      const surfaceSafeAccelG = getDesignSurfaceSafeAccelG(design, rawAccelG);
+      const twr = evaluateSurfaceTwrCapability(
+        rawAccelG,
+        design.canEnterAtmosphere,
+        body.gravityG ?? 1.0,
+        {
+          hasOrbitalStation: hasOrbitalShipyard,
+          surfaceSafeAccelG,
+          hasOrbitalOnlyThruster: design.hasOrbitalOnlyThruster,
+        }
+      );
+      if (!twr.canOperateOnSurface) {
+        if (hasOrbitalShipyard) {
+          return { allowed: true, reason: null };
+        }
+        return { allowed: false, reason: twr.surfaceBuildReason };
+      }
+    }
     if (!hasSpaceportOrPad) {
       return {
         allowed: false,
@@ -137,10 +183,7 @@ export function canBuildShipAtBody(
   }
 
   if (def.buildLocation === 'orbital_shipyard') {
-    const hasShipyard = body.orbitalZone.slots.some(
-      (s) => s.ownerFactionId === factionId && s.module === 'orbital_shipyard'
-    );
-    if (!hasShipyard) {
+    if (!hasOrbitalShipyard) {
       return {
         allowed: false,
         reason: `Gravity-well limit: ${def.label} requires a zero-g Orbital Shipyard around ${body.name}.`,
@@ -165,16 +208,45 @@ export function canBuildShipAtBody(
 export function canFleetMoveToBody(
   shipClass: ShipClassId,
   targetBody: WorldBody,
-  mode: 'orbit' | 'atmosphere' = 'orbit'
+  mode: 'orbit' | 'atmosphere' = 'orbit',
+  opts?: {
+    rawAccelG?: number;
+    surfaceSafeAccelG?: number;
+    hasOrbitalOnlyThruster?: boolean;
+    hasOrbitalStation?: boolean;
+  }
 ): { allowed: boolean; reason: string | null } {
   const def = SHIP_CLASSES[shipClass];
-  if (mode === 'atmosphere' && !def.canEnterAtmosphere) {
-    return {
-      allowed: false,
-      reason: def.isFtl
-        ? 'FTL-capable vessels are strictly deep-space-only and cannot enter planetary atmospheres.'
-        : `${def.label} is a zero-g hull and cannot enter ${targetBody.name}'s atmosphere.`,
-    };
+  if (mode === 'atmosphere') {
+    if (!def.canEnterAtmosphere) {
+      const hint =
+        opts?.hasOrbitalStation === true
+          ? ' — Route via Orbital Station'
+          : opts?.hasOrbitalStation === false
+            ? ' — No Orbital Station — Ship Cannot Unload'
+            : '';
+      return {
+        allowed: false,
+        reason: def.isFtl
+          ? `FTL-capable vessels are strictly deep-space-only and cannot enter planetary atmospheres.${hint}`
+          : `${def.label} is a zero-g hull and cannot enter ${targetBody.name}'s atmosphere.${hint}`,
+      };
+    }
+    if (opts?.rawAccelG !== undefined || opts?.surfaceSafeAccelG !== undefined) {
+      const twr = evaluateSurfaceTwrCapability(
+        opts.rawAccelG ?? opts.surfaceSafeAccelG ?? 0,
+        def.canEnterAtmosphere,
+        targetBody.gravityG ?? 1.0,
+        {
+          hasOrbitalStation: opts.hasOrbitalStation,
+          surfaceSafeAccelG: opts.surfaceSafeAccelG,
+          hasOrbitalOnlyThruster: opts.hasOrbitalOnlyThruster,
+        }
+      );
+      if (!twr.canOperateOnSurface) {
+        return { allowed: false, reason: twr.landingWarning };
+      }
+    }
   }
   if (def.isFtl && mode !== 'orbit') {
     return {

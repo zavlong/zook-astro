@@ -10,9 +10,15 @@
 import { useMemo } from 'react';
 import { cx } from '../../../core/utils/cx';
 import { computeBenchmarkEtas, type DerivedKinematics } from '../../../sim/propulsion';
+import { evaluateSurfaceTwrCapability, formatAccelG } from '../../sim/propulsionFuel';
 
 export interface ShipMobilityReadoutProps {
   kinematics: DerivedKinematics;
+  canEnterAtmosphere?: boolean;
+  surfaceSafeAccelG?: number;
+  hasOrbitalOnlyThruster?: boolean;
+  selectedBodyGravityG?: number;
+  selectedBodyName?: string;
   fuelMassT: number;
   oneWayNoBrake: boolean;
   asymmetricMass: boolean;
@@ -23,6 +29,11 @@ export interface ShipMobilityReadoutProps {
 
 export function ShipMobilityReadout({
   kinematics,
+  canEnterAtmosphere = true,
+  surfaceSafeAccelG,
+  hasOrbitalOnlyThruster = false,
+  selectedBodyGravityG = 1.0,
+  selectedBodyName,
   fuelMassT,
   oneWayNoBrake,
   asymmetricMass,
@@ -37,6 +48,19 @@ export function ShipMobilityReadout({
     () => computeBenchmarkEtas(kinematics, { oneWayNoBrake, asymmetricMass }),
     [kinematics, oneWayNoBrake, asymmetricMass]
   );
+
+  const twr = useMemo(
+    () =>
+      evaluateSurfaceTwrCapability(
+        kinematics.rawInitialAccelG,
+        canEnterAtmosphere,
+        selectedBodyGravityG,
+        { surfaceSafeAccelG, hasOrbitalOnlyThruster }
+      ),
+    [kinematics.rawInitialAccelG, canEnterAtmosphere, selectedBodyGravityG, surfaceSafeAccelG, hasOrbitalOnlyThruster]
+  );
+
+  const showOrbitalOnlyBadge = twr.isOrbitalOnlyVsEarth || !twr.canOperateOnSurface;
 
   return (
     <div className="rounded-sm border border-line bg-fill-1/85 p-2 flex flex-col gap-2">
@@ -81,16 +105,24 @@ export function ShipMobilityReadout({
         </div>
       )}
 
-      {/* Fundamental Rocket Kinematics */}
-      <div className="grid grid-cols-3 gap-1 font-mono text-[9.5px]">
-        <div className="rounded-[3px] border border-line/80 bg-[#070d18] px-1.5 py-1 text-center">
-          <div className="text-[7.5px] text-ink-3 uppercase">Accel a₀</div>
+      {/* Fundamental Rocket Kinematics (2×2 Grid separating Cruise a_eff from Raw TWR a_raw) */}
+      <div className="grid grid-cols-2 gap-1 font-mono text-[9.5px]">
+        <div
+          className="rounded-[3px] border border-line/80 bg-[#070d18] px-1.5 py-1 text-center"
+          title={`Sustained crew-capped cruise acceleration: ${kinematics.initialAccelMs2.toFixed(2)} m/s²`}
+        >
+          <div className="text-[7.5px] text-ink-3 uppercase">Cruise a_eff</div>
           <div className="text-ok font-semibold zk-num mt-0.5">
-            {kinematics.initialAccelG >= 1
-              ? kinematics.initialAccelG.toFixed(2)
-              : kinematics.initialAccelG >= 0.01
-                ? kinematics.initialAccelG.toFixed(3)
-                : kinematics.initialAccelG.toFixed(4)} g
+            {formatAccelG(kinematics.initialAccelG)}
+          </div>
+        </div>
+        <div
+          className="rounded-[3px] border border-line/80 bg-[#070d18] px-1.5 py-1 text-center"
+          title={`Raw un-capped thrust-to-mass: ${kinematics.rawInitialAccelMs2.toFixed(2)} m/s² wet · ${formatAccelG(kinematics.rawFinalAccelG)} dry`}
+        >
+          <div className="text-[7.5px] text-ink-3 uppercase">Raw TWR a_raw</div>
+          <div className="text-signal font-semibold zk-num mt-0.5">
+            {formatAccelG(kinematics.rawInitialAccelG)}
           </div>
         </div>
         <div className="rounded-[3px] border border-line/80 bg-[#070d18] px-1.5 py-1 text-center">
@@ -106,6 +138,87 @@ export function ShipMobilityReadout({
           </div>
         </div>
       </div>
+
+      {/* Surface-Capable Gravity Benchmarks Strip */}
+      <div
+        data-surface-twr-strip
+        className="rounded-[3px] border border-line/80 bg-[#070d18]/90 px-1.5 py-1.5 flex flex-col gap-1 font-mono"
+      >
+        <div className="flex items-center justify-between gap-1 text-[8px]">
+          <span className="uppercase tracking-[0.04em] text-ink-3">Surface-Capable</span>
+          {twr.hasOrbitalOnlyThruster ? (
+            <span
+              className={cx(
+                'zk-num font-semibold',
+                twr.isHybridLoadout ? 'text-ok' : 'text-amber-300'
+              )}
+              title={
+                twr.isHybridLoadout
+                  ? 'Hybrid loadout: surface-safe boosters cover launch/landing while NTR/Fusion/AM stay shut down in atmosphere'
+                  : 'NTR, Fusion, and Antimatter drives cannot fire in atmosphere or on surface pads'
+              }
+            >
+              Safe TWR: {formatAccelG(twr.surfaceSafeAccelG)}{' '}
+              <span className="text-[7px] uppercase opacity-85">
+                ({twr.isHybridLoadout ? 'Hybrid' : 'Orb Drive'})
+              </span>
+            </span>
+          ) : (
+            <span className="text-[7.5px] text-ink-3 zk-num">
+              {canEnterAtmosphere ? `vs ${formatAccelG(twr.surfaceSafeAccelG)}` : 'Zero-G Hull'}
+            </span>
+          )}
+        </div>
+        <div className="grid grid-cols-2 gap-1">
+          {twr.benchmarks.map((b) => (
+            <span
+              key={b.id}
+              data-twr-chip={b.id}
+              data-twr-pass={b.pass ? 'true' : 'false'}
+              title={
+                b.pass
+                  ? `Passes ${b.label} (${b.gravityG.toFixed(2)}g) with ${formatAccelG(twr.surfaceSafeAccelG)} surface-safe TWR`
+                  : !canEnterAtmosphere
+                    ? `Orbital-only hull cannot land on ${b.label}`
+                    : twr.blockedByHazardousThrusterOnly
+                      ? `Orbital-only drive cannot ignite in ${b.label}'s atmosphere/surface pad`
+                      : `Insufficient surface-safe TWR for ${b.label} (${b.gravityG.toFixed(2)}g required, has ${formatAccelG(twr.surfaceSafeAccelG)})`
+              }
+              className={cx(
+                'px-1.5 py-0.5 rounded-[2px] border text-[8px] flex items-center justify-between gap-1 zk-num',
+                b.pass
+                  ? 'border-ok/45 bg-ok/12 text-ok'
+                  : 'border-danger/40 bg-danger/10 text-danger/90'
+              )}
+            >
+              <span className="truncate">
+                {b.label} ({b.gravityG.toFixed(2)}g)
+              </span>
+              <span className="font-bold shrink-0">{b.pass ? '✓' : '✗'}</span>
+            </span>
+          ))}
+        </div>
+      </div>
+
+      {showOrbitalOnlyBadge && (
+        <div
+          data-orbital-only-badge
+          className="rounded-[3px] border border-danger/55 bg-danger/14 px-2 py-1 flex flex-col gap-0.5 font-mono text-[8px] text-danger"
+        >
+          <span className="font-semibold leading-snug">
+            Orbital-Only Hull — Cannot Land or Build on Surface
+          </span>
+          {twr.blockedByHazardousThrusterOnly ? (
+            <span className="text-[7.5px] text-amber-200/90 leading-snug">
+              NTR / Fusion / Antimatter drives cannot fire in atmosphere — stack Hydrox/Methylox boosters for surface ops.
+            </span>
+          ) : !twr.passesGravity && selectedBodyName ? (
+            <span className="text-[7.5px] text-danger/85 leading-snug">
+              Fails {selectedBodyName} ({selectedBodyGravityG.toFixed(2)}g) surface TWR ({formatAccelG(twr.surfaceSafeAccelG)} safe).
+            </span>
+          ) : null}
+        </div>
+      )}
 
       <div className="flex items-center justify-between gap-2 text-[9px] font-mono text-ink-3 px-0.5">
         <span className="truncate">

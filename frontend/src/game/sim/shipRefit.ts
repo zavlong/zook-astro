@@ -269,7 +269,18 @@ export function listPlayerShipyards(
   const sites: PlayerShipyardSite[] = [];
   for (const body of state.bodies) {
     const hasSpaceport = body.voronoiCells.some(
-      (c) => c.ownerFactionId === player.id && c.district === 'spaceport'
+      (c) =>
+        c.ownerFactionId === player.id &&
+        (c.district === 'spaceport' ||
+          c.district === 'landing_pad' ||
+          Boolean(
+            c.surfacePins?.some(
+              (p) =>
+                (p.kind === 'spaceport' || p.kind === 'landing_pad') &&
+                !p.isDraft &&
+                (p.constructionDaysRemaining ?? 0) <= 0
+            )
+          ))
     );
     const hasOrbitalShipyard = body.orbitalZone.slots.some(
       (s) => s.ownerFactionId === player.id && s.module === 'orbital_shipyard'

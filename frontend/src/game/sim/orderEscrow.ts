@@ -301,7 +301,7 @@ export function queueOrderWithUpfrontCost(
     const hullId = design?.hullId ?? order.shipClass;
     const def = SHIP_CLASSES[hullId];
     const techOk = !def.requiresTech || faction.unlockedTechs.includes(def.requiresTech);
-    if (body && techOk && canBuildShipAtBody(hullId, body, factionId).allowed) {
+    if (body && techOk && canBuildShipAtBody(hullId, body, factionId, design).allowed) {
       const totalDays = Math.max(1, Math.round(def.buildMonths * DAYS_PER_MONTH));
       const nextSeq = state.nextEntitySeq + 1;
       return {

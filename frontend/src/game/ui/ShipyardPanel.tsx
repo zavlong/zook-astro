@@ -440,46 +440,64 @@ export function ShipyardPanel({
             <div className="flex flex-col gap-1">
               <span className="zk-label">Custom Designs</span>
               {state.shipDesigns.map((d) => {
-                const gate = canBuildShipAtBody(d.hullId, activeYardBody, player.id);
+                const gate = canBuildShipAtBody(d.hullId, activeYardBody, player.id, d);
                 const def = SHIP_CLASSES[d.hullId];
                 const techOk = !def.requiresTech || player.unlockedTechs.includes(def.requiresTech);
                 const afford = canAfford(player.resources, d.cost);
                 const ok = gate.allowed && techOk && afford;
+                const isTwrLock = !gate.allowed && Boolean(gate.reason?.includes('TWR') || gate.reason?.includes('Orbital-only'));
                 return (
                   <div
                     key={d.id}
-                    className="rounded-sm border border-signal/35 bg-signal/8 px-2 py-1.5 flex items-center justify-between gap-2"
+                    title={!gate.allowed ? (gate.reason ?? undefined) : undefined}
+                    className={cx(
+                      'rounded-sm border px-2 py-1.5 flex flex-col gap-1',
+                      !gate.allowed
+                        ? 'opacity-60 border-line bg-fill-1/60'
+                        : 'border-signal/35 bg-signal/8'
+                    )}
                   >
-                    <div className="min-w-0 flex flex-col gap-0.5">
-                      <div className="flex items-center gap-1.5">
-                        <span className="text-[11px] font-medium text-ink truncate">{d.name}</span>
-                        <Badge tone={d.isFtl ? 'accent' : d.canEnterAtmosphere ? 'ok' : 'signal'} variant="soft">
-                          {d.badge}
-                        </Badge>
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="min-w-0 flex flex-col gap-0.5">
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-[11px] font-medium text-ink truncate">{d.name}</span>
+                          <Badge tone={d.isFtl ? 'accent' : d.canEnterAtmosphere && !isTwrLock ? 'ok' : 'signal'} variant="soft">
+                            {isTwrLock ? 'ORBITAL' : d.badge}
+                          </Badge>
+                        </div>
+                        <ResourceCostStrip cost={d.cost} resources={player.resources} iconSize={10} />
                       </div>
-                      <ResourceCostStrip cost={d.cost} resources={player.resources} iconSize={10} />
+                      <Button
+                        size="xs"
+                        variant={ok ? 'primary' : 'secondary'}
+                        disabled={!ok}
+                        title={!gate.allowed ? (gate.reason ?? undefined) : undefined}
+                        onClick={() =>
+                          onQueueOrder({
+                            kind: 'build_ship',
+                            bodyId: activeYardBody.id,
+                            shipClass: d.hullId,
+                            designId: d.id,
+                          })
+                        }
+                      >
+                        {!techOk ? (
+                          <Lock className="size-3" />
+                        ) : !gate.allowed ? (
+                          isTwrLock || def.buildLocation === 'orbital_shipyard' ? 'Orbital Only' : 'Need Port'
+                        ) : (
+                          `Build · ${buildDaysLabel(def.buildMonths)}`
+                        )}
+                      </Button>
                     </div>
-                    <Button
-                      size="xs"
-                      variant={ok ? 'primary' : 'secondary'}
-                      disabled={!ok}
-                      onClick={() =>
-                        onQueueOrder({
-                          kind: 'build_ship',
-                          bodyId: activeYardBody.id,
-                          shipClass: d.hullId,
-                          designId: d.id,
-                        })
-                      }
-                    >
-                      {!techOk ? (
-                        <Lock className="size-3" />
-                      ) : !gate.allowed ? (
-                        def.buildLocation === 'orbital_shipyard' ? 'Need Orb' : 'Need Port'
-                      ) : (
-                        `Build · ${buildDaysLabel(def.buildMonths)}`
-                      )}
-                    </Button>
+                    {!gate.allowed && gate.reason && (
+                      <div
+                        data-twr-lock-reason
+                        className="font-mono text-[8px] text-amber-300/90 leading-snug"
+                      >
+                        {gate.reason}
+                      </div>
+                    )}
                   </div>
                 );
               })}

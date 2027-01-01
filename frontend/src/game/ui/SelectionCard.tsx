@@ -28,7 +28,7 @@ import {
 } from 'lucide-react';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
-import { DAYS_PER_MONTH } from '../../sim/propulsion';
+import { DAYS_PER_MONTH, deriveShipKinematics } from '../../sim/propulsion';
 import {
   AEROSTAT_MODULE_LIST,
   AEROSTAT_MODULES,
@@ -61,9 +61,11 @@ import {
   formatSpaceCoordLabel,
   formatSpeedAU,
   getBodyCoordsAU,
+  getFleetPropulsionSpec,
   isFleetInTransit,
 } from '../sim/fleetTransit';
 import { evaluateBodyAccess, canBuildShipAtBody } from '../sim/habitabilityRules';
+import { evaluateSurfaceTwrCapability, getDesignSurfaceSafeAccelG } from '../sim/propulsionFuel';
 import { findBestIdleColonyShip, previewColonizeDispatch } from '../sim/colonization';
 import {
   findAvailableDomeForAutoQueue,
@@ -1120,8 +1122,8 @@ export function SelectionCard({
                 );
               })()}
 
-              {/* Spaceport Ship Launch Queue (collapse zero-g hulls!) */}
-              {cell.district === 'spaceport' && cell.ownerFactionId === player.id && (
+              {/* Spaceport / Landing Pad Ship Launch Queue (collapse zero-g hulls!) */}
+              {(cell.district === 'spaceport' || cell.district === 'landing_pad') && cell.ownerFactionId === player.id && (
                 <div className="pt-2 border-t border-line flex flex-col gap-1">
                   <div className="zk-label">Launch Pad</div>
                   {SHIP_CLASS_LIST.filter((s) => s.canEnterAtmosphere).map((ship) => {
@@ -1156,28 +1158,43 @@ export function SelectionCard({
                     );
                   })}
 
-                  {/* Saved custom atmospheric ship designs */}
-                  {state.shipDesigns
-                    .filter((d) => d.canEnterAtmosphere)
-                    .map((d) => {
-                      const afford = canAfford(player.resources, d.cost);
-                      const buildMonths = SHIP_CLASSES[d.hullId].buildMonths;
-                      return (
-                        <div
-                          key={d.id}
-                          className="rounded-sm border border-ok/35 bg-ok/8 px-2 py-1.5 flex items-center justify-between gap-2"
-                        >
+                  {/* Saved custom ship designs (surface-locked grayed out with TWR reason) */}
+                  {state.shipDesigns.map((d) => {
+                    const afford = canAfford(player.resources, d.cost);
+                    const buildMonths = SHIP_CLASSES[d.hullId].buildMonths;
+                    const rawG = d.kinematics?.rawInitialAccelG ?? 0;
+                    const safeG = getDesignSurfaceSafeAccelG(d, rawG);
+                    const twr = evaluateSurfaceTwrCapability(rawG, d.canEnterAtmosphere, body.gravityG ?? 1.0, {
+                      surfaceSafeAccelG: safeG,
+                      hasOrbitalOnlyThruster: d.hasOrbitalOnlyThruster,
+                    });
+                    const surfaceOk = twr.canOperateOnSurface;
+                    const ok = surfaceOk && afford;
+                    return (
+                      <div
+                        key={d.id}
+                        title={!surfaceOk ? (twr.surfaceBuildReason ?? undefined) : undefined}
+                        className={
+                          surfaceOk
+                            ? 'rounded-sm border border-ok/35 bg-ok/8 px-2 py-1.5 flex flex-col gap-1'
+                            : 'rounded-sm border border-line/70 bg-fill-1/50 opacity-60 px-2 py-1.5 flex flex-col gap-1'
+                        }
+                      >
+                        <div className="flex items-center justify-between gap-2">
                           <div className="min-w-0">
                             <div className="flex items-center gap-1.5">
                               <span className="text-[11px] font-medium text-ink truncate">{d.name}</span>
-                              <Badge tone="ok" variant="soft">{d.badge}</Badge>
+                              <Badge tone={surfaceOk ? 'ok' : 'signal'} variant="soft">
+                                {surfaceOk ? d.badge : 'ORBITAL'}
+                              </Badge>
                             </div>
                             <ResourceCostStrip cost={d.cost} resources={player.resources} iconSize={10} />
                           </div>
                           <Button
                             size="xs"
-                            variant={afford ? 'primary' : 'secondary'}
-                            disabled={!afford}
+                            variant={ok ? 'primary' : 'secondary'}
+                            disabled={!ok}
+                            title={!surfaceOk ? (twr.surfaceBuildReason ?? undefined) : undefined}
                             onClick={() =>
                               onQueueOrder({
                                 kind: 'build_ship',
@@ -1187,11 +1204,20 @@ export function SelectionCard({
                               })
                             }
                           >
-                            {buildMonths}m
+                            {!surfaceOk ? 'Orbital' : `${buildMonths}m`}
                           </Button>
                         </div>
-                      );
-                    })}
+                        {!surfaceOk && twr.surfaceBuildReason && (
+                          <div
+                            data-twr-lock-reason
+                            className="font-mono text-[8px] text-amber-300/90 leading-snug"
+                          >
+                            {twr.surfaceBuildReason}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
 
                   <button
                     type="button"
@@ -1605,6 +1631,26 @@ export function SelectionCard({
                   }
                 }
                 const hasRoute = Boolean(fl.waypoints.length > 0 || queuedMove);
+                const checkBody =
+                  targetBody ??
+                  (queuedMove && queuedMove.kind === 'move_fleet' && queuedMove.targetBodyId
+                    ? bodyById[queuedMove.targetBodyId] ?? null
+                    : null) ??
+                  (fl.bodyId ? bodyById[fl.bodyId] ?? null : null);
+                const flDesign = fl.designId ? state.shipDesigns.find((d) => d.id === fl.designId) : undefined;
+                const flSpec = getFleetPropulsionSpec(fl, flDesign, fFaction);
+                const flRawG = flDesign?.kinematics?.rawInitialAccelG ?? deriveShipKinematics(flSpec).rawInitialAccelG;
+                const flSafeG = getDesignSurfaceSafeAccelG(flDesign, flRawG);
+                const checkHasOrbitalStation = Boolean(checkBody && hasOrbitalStation(checkBody, fl.factionId));
+                const fleetLandingTwr =
+                  checkBody && !checkBody.isGasOrIceGiant
+                    ? evaluateSurfaceTwrCapability(flRawG, fl.canEnterAtmosphere, checkBody.gravityG ?? 1.0, {
+                        hasOrbitalStation: checkHasOrbitalStation,
+                        surfaceSafeAccelG: flSafeG,
+                        hasOrbitalOnlyThruster: Boolean(flDesign?.hasOrbitalOnlyThruster),
+                      })
+                    : null;
+                const showLandingWarn = Boolean(fleetLandingTwr && !fleetLandingTwr.canOperateOnSurface);
 
                 return (
                   <div
@@ -1628,7 +1674,7 @@ export function SelectionCard({
                         </span>
                       </div>
                     </div>
-                    {(etaBadge || hasRoute || modTag || (fl.passengerCapacity ?? 0) > 0) && (
+                    {(etaBadge || hasRoute || modTag || showLandingWarn || (fl.passengerCapacity ?? 0) > 0) && (
                       <div className="flex items-center justify-between gap-1.5 pt-1 border-t border-line/60">
                         <div className="flex items-center gap-1.5 flex-wrap">
                           {etaBadge && (
@@ -1639,6 +1685,19 @@ export function SelectionCard({
                           {(fl.passengerCapacity ?? 0) > 0 && (
                             <span className="px-1.5 py-px rounded-[3px] bg-ok/15 border border-ok/40 font-mono text-[8.5px] text-ok">
                               Colonists: {Math.round(fl.passengerCapacity! / 1000)}K
+                            </span>
+                          )}
+                          {showLandingWarn && fleetLandingTwr?.landingWarningShort && (
+                            <span
+                              data-fleet-landing-warning
+                              title={fleetLandingTwr.landingWarning ?? undefined}
+                              className={`px-1.5 py-px rounded-[3px] border font-mono text-[8px] ${
+                                checkHasOrbitalStation
+                                  ? 'bg-amber-500/15 border-amber-400/45 text-amber-300'
+                                  : 'bg-danger/15 border-danger/45 text-danger'
+                              }`}
+                            >
+                              {fleetLandingTwr.landingWarningShort}
                             </span>
                           )}
                           {modTag && (

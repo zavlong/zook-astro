@@ -1788,6 +1788,7 @@ export function GameApp() {
         <DesignerDrydockModal
           mode={activeTool === 'station_designer' ? 'station' : 'ship'}
           state={state}
+          selectedBodyId={selectedBody.id}
           onSwitchTool={setActiveTool}
           onClose={() => setActiveTool(null)}
           onSaveShipDesign={handleSaveShipDesign}

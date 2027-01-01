@@ -8,11 +8,13 @@ import {
 import { DISTRICTS, ORBITAL_MODULES, RESOURCE_META } from './catalog';
 import { computeShipDesignStats, SHIP_MODULES } from './designerCatalog';
 import { runMonthlyEconomy } from './economyTick';
+import { canBuildShipAtBody } from './habitabilityRules';
 import { createInitialGameState } from './initialState';
 import {
   canBuildDeadStarHarvester,
   canPerformInterstellarJump,
   evaluateFleetRefuelStatus,
+  evaluateSurfaceTwrCapability,
   formatFuelManifestLabel,
   REFINING_RECIPES,
 } from './propulsionFuel';
@@ -257,5 +259,145 @@ describe('Starship Fuel Economy, 6 Propulsion Tiers, Multi-Thruster Stacking, An
       },
     };
     expect(canBuildDeadStarHarvester(deadState, deadState.bodies[0]).allowed).toBe(true);
+  });
+
+  it('enforces orbitalOnly hazardous thruster exclusion and hybrid surface-safe TWR gating', () => {
+    const modById = Object.fromEntries(SHIP_MODULES.map((m) => [m.id, m]));
+    expect(modById.ntr_core.orbitalOnly).toBe(true);
+    expect(modById.fusion_torch.orbitalOnly).toBe(true);
+    expect(modById.antimatter_torch.orbitalOnly).toBe(true);
+    expect(Boolean(modById.hydrox_bell.orbitalOnly)).toBe(false);
+    expect(Boolean(modById.chem_bell.orbitalOnly)).toBe(false);
+    expect(Boolean(modById.ion_hall.orbitalOnly)).toBe(false);
+
+    const state = createInitialGameState({ seed: 2028, tickMode: 'wego' });
+    const player = state.factions.find((f) => f.isPlayer)!;
+    const earth = state.bodies.find((b) => b.isHomeworld)!;
+    // Strip any orbital shipyard from Earth to verify pure surface-pad gating
+    earth.orbitalZone.slots.forEach((s) => {
+      if (s.module === 'orbital_shipyard') {
+        s.ownerFactionId = null;
+        s.module = null;
+      }
+    });
+
+    const baseMods = {
+      power: 'fission_bus',
+      cargo: 'payload_pod',
+      sensors: 'optical_mast',
+      weapons: 'whipple_plate',
+    };
+
+    // 1. Pure Antimatter Shuttle: massive raw TWR, ZERO surface-safe TWR -> blocked on Earth surface!
+    const amOnly = computeShipDesignStats(
+      'shuttle',
+      baseMods,
+      'AM Pure',
+      'des-am-pure',
+      undefined,
+      ['antimatter_torch']
+    );
+    expect(amOnly.kinematics!.rawInitialAccelG).toBeGreaterThan(100);
+    expect(amOnly.hasOrbitalOnlyThruster).toBe(true);
+    expect(amOnly.surfaceSafeAccelG).toBe(0);
+    const amTwr = evaluateSurfaceTwrCapability(
+      amOnly.kinematics!.rawInitialAccelG,
+      amOnly.canEnterAtmosphere,
+      earth.gravityG,
+      {
+        surfaceSafeAccelG: amOnly.surfaceSafeAccelG,
+        hasOrbitalOnlyThruster: amOnly.hasOrbitalOnlyThruster,
+      }
+    );
+    expect(amTwr.blockedByHazardousThrusterOnly).toBe(true);
+    expect(amTwr.benchmarks.every((b) => !b.pass)).toBe(true);
+    const amEarthGate = canBuildShipAtBody(amOnly.hullId, earth, player.id, amOnly);
+    expect(amEarthGate.allowed).toBe(false);
+    expect(amEarthGate.reason).toContain('Insufficient TWR (1.00g required, design has 0.00g surface-safe');
+    expect(amEarthGate.reason).toContain('Build at Orbital Shipyard');
+
+    // 2. Hybrid Loadout (Antimatter + Hydrox): Hydrox booster covers Earth launch/landing!
+    const amHybrid = computeShipDesignStats(
+      'shuttle',
+      baseMods,
+      'AM Hybrid',
+      'des-am-hyb',
+      undefined,
+      ['antimatter_torch', 'hydrox_bell']
+    );
+    expect(amHybrid.hasOrbitalOnlyThruster).toBe(true);
+    expect(amHybrid.surfaceSafeAccelG!).toBeGreaterThan(1.0);
+    const hybTwr = evaluateSurfaceTwrCapability(
+      amHybrid.kinematics!.rawInitialAccelG,
+      amHybrid.canEnterAtmosphere,
+      earth.gravityG,
+      {
+        surfaceSafeAccelG: amHybrid.surfaceSafeAccelG,
+        hasOrbitalOnlyThruster: amHybrid.hasOrbitalOnlyThruster,
+      }
+    );
+    expect(hybTwr.isHybridLoadout).toBe(true);
+    expect(hybTwr.benchmarks.every((b) => b.pass)).toBe(true);
+    expect(canBuildShipAtBody(amHybrid.hullId, earth, player.id, amHybrid).allowed).toBe(true);
+
+    // 3. Pure Ion Shuttle: passes Ceres (0.03g), fails Moon/Mars/Earth; blocked on Earth surface pad!
+    const ionOnly = computeShipDesignStats(
+      'shuttle',
+      baseMods,
+      'Ion Hopper',
+      'des-ion-hop',
+      undefined,
+      ['ion_hall']
+    );
+    expect(ionOnly.hasOrbitalOnlyThruster).toBe(false);
+    expect(ionOnly.surfaceSafeAccelG).toBeCloseTo(ionOnly.kinematics!.rawInitialAccelG, 5);
+    const ionTwr = evaluateSurfaceTwrCapability(
+      ionOnly.kinematics!.rawInitialAccelG,
+      ionOnly.canEnterAtmosphere,
+      earth.gravityG,
+      {
+        surfaceSafeAccelG: ionOnly.surfaceSafeAccelG,
+        hasOrbitalOnlyThruster: ionOnly.hasOrbitalOnlyThruster,
+      }
+    );
+    const chip = (id: string) => ionTwr.benchmarks.find((b) => b.id === id)!.pass;
+    expect(chip('ceres')).toBe(true);
+    expect(chip('moon')).toBe(false);
+    expect(chip('mars')).toBe(false);
+    expect(chip('earth')).toBe(false);
+    const ionEarthGate = canBuildShipAtBody(ionOnly.hullId, earth, player.id, ionOnly);
+    expect(ionEarthGate.allowed).toBe(false);
+    expect(ionEarthGate.reason).toContain('Insufficient TWR (1.00g required, design has');
+    expect(ionEarthGate.reason).toContain('Build at Orbital Shipyard');
+
+    // Passes on Ceres-gravity body with a pad
+    const ceresLike = {
+      ...earth,
+      id: 'ceres-test',
+      name: 'Ceres Test',
+      gravityG: 0.03,
+    };
+    expect(canBuildShipAtBody(ionOnly.hullId, ceresLike, player.id, ionOnly).allowed).toBe(true);
+
+    // 4. NTR + Ion Hybrid: surfaceSafeAccelG ignores NTR and uses ONLY Ion thrust!
+    const ntrIon = computeShipDesignStats(
+      'shuttle',
+      baseMods,
+      'NTR-Ion',
+      'des-ntr-ion',
+      undefined,
+      ['ntr_core', 'ion_hall']
+    );
+    expect(ntrIon.hasOrbitalOnlyThruster).toBe(true);
+    expect(ntrIon.surfaceSafeAccelG!).toBeLessThan(0.16);
+    expect(ntrIon.surfaceSafeAccelG!).toBeGreaterThan(0.03);
+    expect(canBuildShipAtBody(ntrIon.hullId, earth, player.id, ntrIon).allowed).toBe(false);
+    expect(canBuildShipAtBody(ntrIon.hullId, ceresLike, player.id, ntrIon).allowed).toBe(true);
+
+    // 5. Adding an Orbital Shipyard unlocks pure Antimatter & Ion construction in orbit!
+    earth.orbitalZone.slots[0].ownerFactionId = player.id;
+    earth.orbitalZone.slots[0].module = 'orbital_shipyard';
+    expect(canBuildShipAtBody(amOnly.hullId, earth, player.id, amOnly).allowed).toBe(true);
+    expect(canBuildShipAtBody(ionOnly.hullId, earth, player.id, ionOnly).allowed).toBe(true);
   });
 });
