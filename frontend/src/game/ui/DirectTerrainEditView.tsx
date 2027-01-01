@@ -23,6 +23,7 @@ import {
 import { compressSurfaceRadiusM } from '../../core/rendering/webgpu/planetGen/terrainFloatingOrigin';
 import type { RealisticPlanetBody } from '../../core/data/starSystemData';
 import { canAfford } from '../sim/economyTick';
+import { computeTileOverview } from '../sim/tileOverview';
 import { createFieldContext, normalizeDir3 } from '../sim/planetFieldSampler';
 import {
   computeBuildingTooltipStats,
@@ -299,13 +300,21 @@ export function DirectTerrainEditView({
     return buildSurfacePinRoadNetwork(body, cell, rawSites, resolvedR, planetParams.planetSeed, previewRoad);
   }, [baseRoadNet, body, cell, rawSites, resolvedR, planetParams.planetSeed, isRoadTool, draftRoadPoints, snappedCursor, roadKind, activeRoadSpec.widthM]);
 
+  const cityOverview = useMemo(
+    () => computeTileOverview(cell, body, owner, state),
+    [cell, body, owner, state]
+  );
+
   const allBuildings = useMemo(
     () => [...pins, ...pregenPins].filter((p) => !isAreaMeasuredPinKind(p.kind)),
     [pins, pregenPins]
   );
 
+  const allInspectablePins = useMemo(() => [...pins, ...pregenPins], [pins, pregenPins]);
+
   const findNearestBuildingAtDir = useCallback(
     (dir: [number, number, number]): SurfacePin | null => {
+      // 1. Prefer discrete buildings / hubs / landmarks first
       let best: SurfacePin | null = null;
       let bestDist = Infinity;
       for (const p of allBuildings) {
@@ -316,9 +325,21 @@ export function DirectTerrainEditView({
           best = p;
         }
       }
+      if (best) return best;
+      // 2. Otherwise inspect area-measured painted zones (Residential / Industrial / Agri / Solar / Mine)
+      if (!effectiveEditMode || (!isBiomePaintTool && !isBulldozeTool)) {
+        for (const p of allInspectablePins) {
+          if (!isAreaMeasuredPinKind(p.kind)) continue;
+          const d = angularDistRad(dir, p.localDir);
+          if (d <= p.radiusRad && d < bestDist) {
+            bestDist = d;
+            best = p;
+          }
+        }
+      }
       return best;
     },
-    [allBuildings, liveResolvedR]
+    [allBuildings, allInspectablePins, liveResolvedR, effectiveEditMode, isBiomePaintTool, isBulldozeTool]
   );
 
   const hoveredBuilding = useMemo(() => {
@@ -327,15 +348,18 @@ export function DirectTerrainEditView({
   }, [cursorInfo, findNearestBuildingAtDir]);
 
   const inspectedBuilding = useMemo(
-    () => (inspectedPinId ? allBuildings.find((p) => p.id === inspectedPinId) ?? null : null),
-    [inspectedPinId, allBuildings]
+    () => (inspectedPinId ? allInspectablePins.find((p) => p.id === inspectedPinId) ?? null : null),
+    [inspectedPinId, allInspectablePins]
   );
 
   const activeTooltipPin = inspectedBuilding ?? hoveredBuilding;
   const activeTooltipStats = useMemo(() => {
     if (!activeTooltipPin) return null;
-    return computeBuildingTooltipStats(activeTooltipPin, cell, body, owner, state);
-  }, [activeTooltipPin, cell, body, owner, state]);
+    return computeBuildingTooltipStats(activeTooltipPin, cell, body, owner, state, {
+      population: cityOverview.population,
+      gdpBillions: cityOverview.gdpBillions,
+    });
+  }, [activeTooltipPin, cell, body, owner, state, cityOverview.population, cityOverview.gdpBillions]);
 
   const hoveredEval = useMemo(() => {
     if (!cursorInfo || !effectiveEditMode || isRoadTool || isBulldozeTool) return null;
@@ -626,16 +650,18 @@ export function DirectTerrainEditView({
                   height: isBiomePaintTool ? Math.max(20, Math.min(128, Math.round(52 * brushMult))) : 34,
                 }}
               />
-              <div className="ml-6 -mt-8 px-2 py-1 rounded-sm border border-rim bg-[rgb(6_10_18/0.94)] font-mono text-[9.5px] whitespace-nowrap shadow-zk-2 flex flex-col gap-0.5">
-                <div className={hoveredEval.suitable ? 'text-ok font-semibold' : 'text-danger font-semibold'}>
-                  {activeSpec.label} · {hoveredEval.reason}
-                  {isBiomePaintTool && <span className="text-ink-3 ml-1">({activeAreaKm2.toFixed(1)} km²)</span>}
+              {!(!inspectedBuilding && hoveredBuilding) && (
+                <div className="ml-6 -mt-8 px-2 py-1 rounded-sm border border-rim bg-[rgb(6_10_18/0.94)] font-mono text-[9.5px] whitespace-nowrap shadow-zk-2 flex flex-col gap-0.5">
+                  <div className={hoveredEval.suitable ? 'text-ok font-semibold' : 'text-danger font-semibold'}>
+                    {activeSpec.label} · {hoveredEval.reason}
+                    {isBiomePaintTool && <span className="text-ink-3 ml-1">({activeAreaKm2.toFixed(1)} km²)</span>}
+                  </div>
+                  <ResourceCostStrip cost={activeCost} resources={player.resources} iconSize={9.5} />
+                  <div className="text-[8px] text-ink-3">
+                    {isBiomePaintTool ? 'Drag to paint · Shift+Scroll=Size · Shift=Blueprint' : 'Dbl-click to build · Shift=Blueprint'}
+                  </div>
                 </div>
-                <ResourceCostStrip cost={activeCost} resources={player.resources} iconSize={9.5} />
-                <div className="text-[8px] text-ink-3">
-                  {isBiomePaintTool ? 'Drag to paint · Shift+Scroll=Size · Shift=Blueprint' : 'Dbl-click to build · Shift=Blueprint'}
-                </div>
-              </div>
+              )}
             </>
           ) : null}
         </div>
@@ -696,29 +722,35 @@ export function DirectTerrainEditView({
             </div>
           </div>
 
-          <div className="grid grid-cols-3 gap-1">
-            <div className="rounded-xs border border-line bg-fill-1 px-1.5 py-1">
-              <div className="flex items-center gap-0.5 text-[7px] uppercase text-ink-3">
-                <Users className="size-2.5 text-teal-400" />
-                Pop
+          <div className={activeTooltipStats.tracksPopulation ? 'grid grid-cols-3 gap-1' : 'grid grid-cols-2 gap-1'}>
+            {activeTooltipStats.tracksPopulation && (
+              <div className="rounded-xs border border-line bg-fill-1 px-1.5 py-1">
+                <div className="flex items-center gap-0.5 text-[7px] uppercase text-ink-3">
+                  <Users className="size-2.5 text-teal-400" />
+                  Pop Impact
+                </div>
+                <div className="text-ok font-semibold zk-num truncate">{activeTooltipStats.populationLabel}</div>
+                <div className="text-[7px] text-ink-3 zk-num truncate">
+                  Cap {activeTooltipStats.popCapLabel} · {activeTooltipStats.popShareLabel}
+                </div>
               </div>
-              <div className="text-ink font-semibold zk-num truncate">{activeTooltipStats.populationLabel}</div>
-              <div className="text-[7px] text-ink-3 zk-num">Cap {activeTooltipStats.popCapLabel}</div>
-            </div>
+            )}
             <div className="rounded-xs border border-line bg-fill-1 px-1.5 py-1">
               <div className="flex items-center gap-0.5 text-[7px] uppercase text-ink-3">
                 <Briefcase className="size-2.5 text-amber-400" />
                 Jobs
               </div>
               <div className="text-ink font-semibold zk-num truncate">
-                {activeTooltipStats.employmentLabel.replace(' jobs', '')}
+                {activeTooltipStats.employmentLabel}
               </div>
-              <div className="text-[7px] text-ink-3 zk-num">{activeTooltipStats.staffingPct}% staffed</div>
+              <div className="text-[7px] text-ink-3 zk-num truncate">
+                {activeTooltipStats.employmentShareLabel} · {activeTooltipStats.staffingPct}% staffed
+              </div>
             </div>
             <div className="rounded-xs border border-line bg-fill-1 px-1.5 py-1">
-              <div className="text-[7px] uppercase text-ink-3">GDP</div>
-              <div className="text-ink font-semibold zk-num truncate">{activeTooltipStats.gdpLabel}</div>
-              <div className="text-[7px] text-ink-3">Output</div>
+              <div className="text-[7px] uppercase text-ink-3">GDP Impact</div>
+              <div className="text-ok font-semibold zk-num truncate">{activeTooltipStats.gdpLabel}</div>
+              <div className="text-[7px] text-ink-3 zk-num truncate">{activeTooltipStats.gdpShareLabel}</div>
             </div>
           </div>
 

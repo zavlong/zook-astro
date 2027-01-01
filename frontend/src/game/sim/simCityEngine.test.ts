@@ -19,12 +19,14 @@ import {
   computePinAreaKm2,
   computeSurfacePinCost,
   computeTileAreaDistrictRollup,
+  isResidentialPinKind,
   mapPinKindToDistrict,
   moveDraftBlueprintPin,
   placeSimCityPinWithEscrow,
   placeSimCityRoadWithEscrow,
   REFERENCE_DISTRICT_AREA_KM2,
 } from './simCityEngine';
+import { computeTileOverview } from './tileOverview';
 import { buildPlanetParamsForBody } from '../../core/rendering/webgpu/planetGen/planetParamsBuilder';
 import {
   buildSurfacePinRoadNetwork,
@@ -402,14 +404,46 @@ describe('SimCity Phase 1 — area-measured districts, escrow, blueprints, const
     );
     expect(distFromCenter).toBeGreaterThan(300 / R);
 
-    // 6. Building tooltip stats include population, employment & economics (0 GDP while constructing, >0 when built)
+    // 6. Building tooltip stats are strictly per-building (NOT city totals), pop only for residential kinds
     const constructingStats = computeBuildingTooltipStats(dtCell.surfacePins![0], dtCell, earth, player, dtRes.state);
     expect(constructingStats.status).toBe('Constructing');
+    expect(constructingStats.tracksPopulation).toBe(true);
     expect(constructingStats.employmentJobs).toBeGreaterThan(0);
     const builtPin = { ...dtCell.surfacePins![0], constructionDaysRemaining: 0 };
     const builtStats = computeBuildingTooltipStats(builtPin, dtCell, earth, player, dtRes.state);
     expect(builtStats.status).toBe('Built');
     expect(builtStats.gdpBillions).toBeGreaterThan(0);
-    expect(builtStats.populationLabel.length).toBeGreaterThan(0);
+    expect(builtStats.population).toBeGreaterThan(0);
+
+    // Pregenerated non-residential Spaceport shows strictly its own jobs & GDP, NO population
+    expect(isResidentialPinKind('spaceport')).toBe(false);
+    expect(isResidentialPinKind('residential_brush')).toBe(true);
+    expect(isResidentialPinKind('dome_core')).toBe(true);
+    expect(isResidentialPinKind('downtown_seed')).toBe(true);
+    const pregenSp = {
+      ...builtPin,
+      id: 'pregen-dist-houston',
+      kind: 'spaceport' as const,
+      districtType: 'spaceport' as const,
+      label: 'Spaceport',
+    };
+    const baseOverview = computeTileOverview(coastal, earth, player, wealthy);
+    const pregenSpStats = computeBuildingTooltipStats(pregenSp, coastal, earth, player, wealthy, baseOverview);
+    expect(pregenSpStats.tracksPopulation).toBe(false);
+    expect(pregenSpStats.population).toBe(0);
+    expect(pregenSpStats.employmentJobs).toBe(18_000);
+    expect(pregenSpStats.gdpBillions).toBeLessThan(30);
+
+    // Player Spaceport GDP matches exact delta added to City Stats total
+    const spPlace = placeSimCityPinWithEscrow(wealthy, player.id, earth.id, coastal.id, 'spaceport', flatCoastDir, 360 / R, R);
+    expect(spPlace.ok, spPlace.reason).toBe(true);
+    const spCellBuilt = {
+      ...spPlace.state.bodies.find((b) => b.id === earth.id)!.voronoiCells.find((c) => c.id === coastal.id)!,
+    };
+    spCellBuilt.surfacePins = spCellBuilt.surfacePins!.map((p) => ({ ...p, constructionDaysRemaining: 0 }));
+    const afterOverview = computeTileOverview(spCellBuilt, earth, player, spPlace.state);
+    const playerSpStats = computeBuildingTooltipStats(spCellBuilt.surfacePins![0], spCellBuilt, earth, player, spPlace.state, afterOverview);
+    expect(afterOverview.gdpBillions - baseOverview.gdpBillions).toBeCloseTo(playerSpStats.gdpBillions, 1);
+    expect(afterOverview.population).toBe(baseOverview.population);
   });
 });

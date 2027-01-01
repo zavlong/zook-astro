@@ -8,7 +8,7 @@
 
 import { DISTRICTS } from './catalog';
 import type { TileDomain, TilePotentials } from './planetFieldSampler';
-import { computeTileAreaDistrictRollup } from './simCityEngine';
+import { computePinEconomicImpact, computeTileAreaDistrictRollup } from './simCityEngine';
 import {
   computeTileHabitability,
   getTileResourceDistribution,
@@ -549,16 +549,22 @@ export function computeTileOverview(
     if (def.research.biology) effectiveResearch.biology = Math.round(def.research.biology * homeResearchMult * biologyTechMult * 10) / 10;
   }
 
-  // Add completed SimCity area-measured zones & discrete buildings (1:1 economy sync)
+  // Add completed SimCity area-measured zones & discrete buildings (1:1 economy, GDP & residential pop sync)
+  let simCityExtraPop = 0;
   let simCityExtraPopCap = 0;
+  let simCityExtraGdpB = 0;
   let simCityHasActive = false;
   if (cell.surfacePins && cell.surfacePins.length > 0) {
+    for (const pin of cell.surfacePins) {
+      const imp = computePinEconomicImpact(pin, cell, body);
+      if (!imp.isOperational) continue;
+      simCityExtraGdpB += imp.activeGdpBillions;
+      if (imp.tracksPopulation) {
+        simCityExtraPop += imp.population;
+        simCityExtraPopCap += imp.popCap;
+      }
+    }
     const rollup = computeTileAreaDistrictRollup(cell, body);
-    simCityExtraPopCap += Math.round(
-      rollup.residentialAreaKm2 * 45_000 +
-        rollup.industrialAreaKm2 * 15_000 +
-        rollup.completedHubCount * 120_000
-    );
     if (rollup.residentialAreaKm2 > 0) {
       simCityHasActive = true;
       const resScale = rollup.residentialAreaKm2 / 4.0;
@@ -608,6 +614,8 @@ export function computeTileOverview(
     }
   }
 
+  population += simCityExtraPop;
+
   let gdpBillions = 0;
   if (body.isHomeworld) {
     // Whole Voronoi tile GDP derived from regional tile population & Year-2000 regional GDP/capita
@@ -618,6 +626,7 @@ export function computeTileOverview(
   } else if (cell.construction) {
     gdpBillions = 4.2;
   }
+  gdpBillions += simCityExtraGdpB;
 
   // Capacity-driven popCap (`buildableLand * areaFrac`) & efficiency-driven popGrowthRate (`habitability`)
   const areaScale = Math.max(0.002, cell.areaFrac ?? (body.isHomeworld ? 0.003 : 0.02));

@@ -808,21 +808,111 @@ export function advanceDailySimCityConstruction(
   return { state: { ...state, bodies: nextBodies }, completedCount };
 }
 
+export function isResidentialPinKind(kind: SurfacePinKind): boolean {
+  return kind === 'residential_brush' || kind === 'dome_core' || kind === 'downtown_seed';
+}
+
+export interface PinEconomicImpact {
+  isOperational: boolean;
+  tracksPopulation: boolean;
+  population: number;
+  popCap: number;
+  employmentJobs: number;
+  potentialGdpBillions: number;
+  activeGdpBillions: number;
+}
+
+const HUB_BASE_GDP_B: Partial<Record<SurfacePinKind, number>> = {
+  planetary_capital: 24.0,
+  trade_exchange: 18.5,
+  electronics_fab: 16.5,
+  downtown_seed: 16.0,
+  data_center: 15.0,
+  seaport: 14.5,
+  university: 14.0,
+  spaceport: 12.5,
+  alloy_foundry: 11.0,
+  deep_mine: 9.5,
+  industrial_brush: 9.0,
+  polymer_plant: 8.5,
+  dome_core: 6.5,
+  mining_rig: 5.2,
+  solar_brush: 4.2,
+  agriculture_brush: 3.8,
+  residential_brush: 2.4,
+};
+
+export function computePinEconomicImpact(
+  pin: SurfacePin,
+  cell: VoronoiCell,
+  _body: WorldBody
+): PinEconomicImpact {
+  const isPregen = pin.id.startsWith('pregen-');
+  const isOperational = isPregen || (!pin.isDraft && (pin.constructionDaysRemaining ?? 0) <= 0);
+  const areaScale = isAreaMeasuredPinKind(pin.kind)
+    ? Math.max(0.25, (pin.areaKm2 ?? REFERENCE_DISTRICT_AREA_KM2) / REFERENCE_DISTRICT_AREA_KM2)
+    : 1;
+  const hab01 = cell.isOcean ? 0.72 : Math.max(0.05, cell.habitability ?? 0.65);
+  const mult = Math.round((0.55 + 0.65 * hab01) * 100) / 100;
+  const tracksPopulation = isResidentialPinKind(pin.kind);
+
+  const isPregenDowntown = isPregen && pin.kind === 'downtown_seed';
+  const anchorM = isPregenDowntown ? getEarthCityAnchorPopM(cell.baseName ?? cell.name) : null;
+
+  let employmentJobs = Math.round((HUB_BASE_EMPLOYMENT[pin.kind] ?? 6_000) * areaScale);
+  let potentialGdpBillions = Math.round((HUB_BASE_GDP_B[pin.kind] ?? 6.0) * mult * areaScale * 10) / 10;
+
+  let population = 0;
+  let popCap = 0;
+
+  if (tracksPopulation) {
+    if (isPregenDowntown && anchorM !== null) {
+      population = Math.round(anchorM * 1_000_000 * 0.28);
+      popCap = Math.round(population * 1.18);
+      employmentJobs = Math.round(anchorM * 1_000_000 * 0.48 * 0.22);
+      potentialGdpBillions = Math.round(anchorM * 24 * 0.22 * 10) / 10;
+    } else if (pin.kind === 'residential_brush') {
+      popCap = Math.round(45_000 * areaScale * (0.65 + hab01 * 0.7));
+      population = isOperational ? Math.round(popCap * 0.82) : 0;
+    } else if (pin.kind === 'dome_core') {
+      popCap = Math.max(80_000, pin.deltaPopCap);
+      population = isOperational ? Math.round(popCap * 0.78) : 0;
+    } else {
+      popCap = Math.max(120_000, pin.deltaPopCap);
+      population = isOperational ? Math.round(popCap * 0.80) : 0;
+    }
+  }
+
+  return {
+    isOperational,
+    tracksPopulation,
+    population,
+    popCap,
+    employmentJobs,
+    potentialGdpBillions,
+    activeGdpBillions: isOperational ? potentialGdpBillions : 0,
+  };
+}
+
 export interface BuildingTooltipStats {
   title: string;
   subtitle: string;
   status: 'Built' | 'Constructing' | 'Draft Blueprint' | 'Existing City';
   statusDays?: number;
   styleLabel: 'Floating' | 'Domed' | 'Open-Air';
+  tracksPopulation: boolean;
   population: number;
   populationLabel: string;
   popCap: number;
   popCapLabel: string;
+  popShareLabel?: string;
   employmentJobs: number;
   employmentLabel: string;
+  employmentShareLabel: string;
   staffingPct: number;
   gdpBillions: number;
   gdpLabel: string;
+  gdpShareLabel: string;
   inputs: Partial<ResourceMap>;
   outputs: Partial<ResourceMap>;
   research: Partial<ResearchMap>;
@@ -852,12 +942,21 @@ const HUB_BASE_EMPLOYMENT: Partial<Record<SurfacePinKind, number>> = {
   industrial_brush: 8_200,
 };
 
+function fmtSharePct(part: number, total: number): string {
+  if (total <= 0 || part <= 0) return '—';
+  const pct = (part / total) * 100;
+  if (pct >= 99.5) return '100% of city';
+  if (pct < 0.1) return '<0.1% of city';
+  return `${pct >= 10 ? Math.round(pct) : pct.toFixed(1)}% of city`;
+}
+
 export function computeBuildingTooltipStats(
   pin: SurfacePin,
   cell: VoronoiCell,
   body: WorldBody,
   owner: FactionState | null,
-  _state: GameState
+  _state: GameState,
+  cityTotals?: { population: number; gdpBillions: number }
 ): BuildingTooltipStats {
   const isPregen = pin.id.startsWith('pregen-');
   const remDays = Math.ceil(pin.constructionDaysRemaining ?? 0);
@@ -878,90 +977,105 @@ export function computeBuildingTooltipStats(
   const def = districtId ? DISTRICTS[districtId] : null;
   const hab01 = cell.isOcean ? 0.72 : Math.max(0.05, cell.habitability ?? 0.65);
   const mult = Math.round((0.55 + 0.65 * hab01) * 100) / 100;
+  const areaScale = isAreaMeasuredPinKind(pin.kind)
+    ? Math.max(0.25, (pin.areaKm2 ?? REFERENCE_DISTRICT_AREA_KM2) / REFERENCE_DISTRICT_AREA_KM2)
+    : 1;
 
-  let popCap = Math.max(0, pin.deltaPopCap);
-  let population = isPregen ? popCap : status === 'Built' ? Math.round(popCap * (0.68 + 0.24 * hab01)) : 0;
-  let employmentJobs = HUB_BASE_EMPLOYMENT[pin.kind] ?? 6_000;
-  let gdpBillions = 0;
-
-  if (isPregen) {
-    const anchorM = getEarthCityAnchorPopM(cell.baseName ?? cell.name);
-    if (anchorM !== null) {
-      population = Math.round(anchorM * 1_000_000);
-      popCap = Math.round(population * 1.18);
-      employmentJobs = Math.round(population * 0.48);
-      gdpBillions = Math.round(anchorM * 32 * 10) / 10;
-    } else {
-      employmentJobs = Math.round(Math.max(12_000, population * 0.46));
-      gdpBillions = Math.round((population / 1_000_000) * 18 * 10) / 10;
-    }
-  } else if (status === 'Built') {
-    if (def) {
-      const baseGdp = def.outputs.money ? def.outputs.money * 9.5 : 45;
-      gdpBillions = Math.round(baseGdp * mult * 10) / 10;
-    } else if (pin.kind === 'downtown_seed') {
-      gdpBillions = Math.round(85 * mult * 10) / 10;
-    } else if (pin.kind === 'dome_core') {
-      gdpBillions = Math.round(52 * mult * 10) / 10;
-    }
-  }
+  const impact = computePinEconomicImpact(pin, cell, body);
+  const cityTotalPop = Math.max(1, cityTotals?.population ?? Math.max(impact.population, 100_000));
+  const cityTotalJobs = Math.max(1, Math.round(cityTotalPop * 0.48));
+  const cityTotalGdpB = Math.max(0.1, cityTotals?.gdpBillions ?? Math.max(impact.potentialGdpBillions, 1));
 
   const inputs: Partial<ResourceMap> = {};
   const outputs: Partial<ResourceMap> = {};
   const research: Partial<ResearchMap> = {};
   if (def) {
     for (const [k, v] of Object.entries(def.inputs)) {
-      if (typeof v === 'number' && v > 0) inputs[k as GameResourceKey] = Math.round(v * 10) / 10;
+      if (typeof v === 'number' && v > 0) inputs[k as GameResourceKey] = Math.round(v * areaScale * 10) / 10;
     }
     for (const [k, v] of Object.entries(def.outputs)) {
-      if (typeof v === 'number' && v > 0) outputs[k as GameResourceKey] = Math.round(v * mult * 10) / 10;
+      if (typeof v === 'number' && v > 0) outputs[k as GameResourceKey] = Math.round(v * mult * areaScale * 10) / 10;
     }
     for (const [k, v] of Object.entries(def.research)) {
-      if (typeof v === 'number' && v > 0) research[k as keyof ResearchMap] = Math.round(v * mult * 10) / 10;
+      if (typeof v === 'number' && v > 0) research[k as keyof ResearchMap] = Math.round(v * mult * areaScale * 10) / 10;
     }
-  } else if (isPregen || pin.kind === 'downtown_seed') {
-    outputs.money = isPregen ? Math.max(4, Math.round((population / 2_500_000) * 10) / 10) : 6.0;
-    outputs.population = isPregen ? Math.round(Math.max(0.8, population / 8_000_000) * 10) / 10 : 1.0;
-    inputs.energy = isPregen ? Math.max(2, Math.round(population / 4_000_000)) : 2;
-    inputs.food = isPregen ? Math.max(2, Math.round(population / 4_500_000)) : 1.5;
+  } else if (pin.kind === 'downtown_seed') {
+    outputs.money = Math.round((isPregen ? Math.max(2.4, impact.potentialGdpBillions / 14) : 6.0) * 10) / 10;
+    outputs.population = Math.round((isPregen ? Math.max(0.5, impact.population / 3_500_000) : 1.0) * 10) / 10;
+    inputs.energy = isPregen ? Math.max(1, Math.round((impact.population / 2_500_000) * 10) / 10) : 2;
+    inputs.food = isPregen ? Math.max(1, Math.round((impact.population / 2_800_000) * 10) / 10) : 1.5;
   } else if (pin.kind === 'dome_core') {
     inputs.energy = 2;
     inputs.oxygen = 1;
     outputs.population = 0.8;
     outputs.money = 3.2;
+  } else if (pin.kind === 'residential_brush') {
+    outputs.population = Math.round(0.35 * areaScale * 10) / 10;
+    outputs.money = Math.round(1.4 * areaScale * 10) / 10;
+  } else if (pin.kind === 'industrial_brush') {
+    inputs.metals = Math.round(2.0 * areaScale * 10) / 10;
+    inputs.organics = Math.round(1.0 * areaScale * 10) / 10;
+    inputs.energy = Math.round(1.5 * areaScale * 10) / 10;
+    outputs.alloys = Math.round(2.2 * areaScale * 10) / 10;
+    outputs.polymers = Math.round(1.8 * areaScale * 10) / 10;
+    outputs.money = Math.round(3.0 * areaScale * 10) / 10;
   }
 
   const staffingPct =
-    status === 'Draft Blueprint' || status === 'Constructing'
+    !impact.isOperational
       ? 0
       : isPregen
         ? 100
-        : Math.max(25, Math.min(100, Math.round(((population + (owner ? 25_000 : 0)) / Math.max(1, employmentJobs)) * 100)));
+        : Math.max(
+            25,
+            Math.min(
+              100,
+              Math.round(((cityTotalJobs + (owner ? 25_000 : 0)) / Math.max(1, impact.employmentJobs)) * 100)
+            )
+          );
 
   const fmtJobs = (n: number) =>
     n >= 1_000_000 ? `${(n / 1_000_000).toFixed(2)}M` : n >= 1_000 ? `${Math.round(n / 1_000)}K` : `${n}`;
 
+  const shownGdpB = impact.isOperational ? impact.activeGdpBillions : impact.potentialGdpBillions;
+
   return {
     title: pin.label ?? SURFACE_PIN_CATALOG[pin.kind].label,
-    subtitle: def ? def.label : isPregen ? 'Urban Metro Core' : SURFACE_PIN_CATALOG[pin.kind].label,
+    subtitle: def
+      ? def.label
+      : pin.kind === 'downtown_seed'
+        ? 'Urban Metro Core'
+        : SURFACE_PIN_CATALOG[pin.kind].label,
     status,
     statusDays: status === 'Constructing' ? remDays : undefined,
     styleLabel,
-    population,
-    populationLabel: population > 0 ? formatPopulation(population) : status === 'Built' ? 'Staffed' : '—',
-    popCap,
-    popCapLabel: popCap > 0 ? formatPopulation(popCap) : '—',
-    employmentJobs,
-    employmentLabel: `${fmtJobs(employmentJobs)} jobs`,
+    tracksPopulation: impact.tracksPopulation,
+    population: impact.population,
+    populationLabel: impact.tracksPopulation
+      ? impact.isOperational
+        ? `+${formatPopulation(impact.population)}`
+        : `+${formatPopulation(impact.popCap)} cap`
+      : '—',
+    popCap: impact.popCap,
+    popCapLabel: impact.popCap > 0 ? `+${formatPopulation(impact.popCap)}` : '—',
+    popShareLabel: impact.tracksPopulation
+      ? impact.isOperational
+        ? fmtSharePct(impact.population, cityTotalPop)
+        : 'Est. when built'
+      : undefined,
+    employmentJobs: impact.employmentJobs,
+    employmentLabel: `+${fmtJobs(impact.employmentJobs)}`,
+    employmentShareLabel: fmtSharePct(impact.employmentJobs, cityTotalJobs),
     staffingPct,
-    gdpBillions,
-    gdpLabel: formatGdpBillions(gdpBillions),
+    gdpBillions: impact.activeGdpBillions,
+    gdpLabel: `+${formatGdpBillions(shownGdpB)}`,
+    gdpShareLabel: impact.isOperational ? fmtSharePct(impact.activeGdpBillions, cityTotalGdpB) : 'Est. when built',
     inputs,
     outputs,
     research,
-    upkeepPowerMW: Math.max(0, Math.round(Math.max(0, -pin.deltaMW) * 10) / 10),
-    upkeepCredits: Math.round(pin.deltaUpkeep * 10) / 10,
-    upkeepLifeSupport: styleLabel === 'Open-Air' ? 0 : Math.round((1 - hab01) * 3.5 * 10) / 10,
+    upkeepPowerMW: Math.max(0, Math.round(Math.max(0, -pin.deltaMW) * areaScale * 10) / 10),
+    upkeepCredits: Math.round(pin.deltaUpkeep * areaScale * 10) / 10,
+    upkeepLifeSupport: styleLabel === 'Open-Air' ? 0 : Math.round((1 - hab01) * 3.5 * areaScale * 10) / 10,
     canBulldoze: !isPregen,
   };
 }
