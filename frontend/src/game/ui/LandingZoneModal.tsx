@@ -11,7 +11,7 @@ import { Globe, Lock, Navigation, Rocket, X } from 'lucide-react';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { cx } from '../../core/utils/cx';
-import { DEORBIT_DAYS } from '../sim/colonization';
+import { DEORBIT_DAYS, isOffWorldNonAdjacentColonizable } from '../sim/colonization';
 import { computeTileOverview } from '../sim/tileOverview';
 import { evaluateTileClaimReachability } from '../sim/tileReachability';
 import { habitabilityToHex } from '../sim/tileTerrainData';
@@ -45,19 +45,21 @@ export function LandingZoneModal({
           ? state.factions.find((f) => f.id === cell.ownerFactionId) ?? null
           : null;
         const ov = computeTileOverview(cell, body, owner, state);
-        const reach = evaluateTileClaimReachability(body, cell, player.id);
-        return { cell, owner, ov, reach };
+        const reach = evaluateTileClaimReachability(body, cell, player.id, player.unlockedTechs);
+        const shipLandable = isOffWorldNonAdjacentColonizable(body, cell, player.unlockedTechs);
+        const effectiveAllowed = reach.allowed || shipLandable;
+        return { cell, owner, ov, reach, effectiveAllowed };
       })
       .sort((a, b) => {
-        const aOk = !a.owner && !a.cell.pendingClaim && a.reach.allowed ? 1 : 0;
-        const bOk = !b.owner && !b.cell.pendingClaim && b.reach.allowed ? 1 : 0;
+        const aOk = !a.owner && !a.cell.pendingClaim && a.effectiveAllowed ? 1 : 0;
+        const bOk = !b.owner && !b.cell.pendingClaim && b.effectiveAllowed ? 1 : 0;
         if (aOk !== bOk) return bOk - aOk;
         return b.ov.habitabilityPct - a.ov.habitabilityPct;
       });
-  }, [body, state, player.id]);
+  }, [body, state, player.id, player.unlockedTechs]);
 
   const defaultSelected =
-    sites.find((s) => !s.owner && !s.cell.pendingClaim && s.reach.allowed)?.cell.id ??
+    sites.find((s) => !s.owner && !s.cell.pendingClaim && s.effectiveAllowed)?.cell.id ??
     sites[0]?.cell.id ??
     null;
   const [selectedCellId, setSelectedCellId] = useState<string | null>(defaultSelected);
@@ -105,9 +107,9 @@ export function LandingZoneModal({
         {/* Interactive Region Selector Map (Equirectangular scatter of all non-ocean tiles) */}
         <div className="px-4 pt-3">
           <div className="relative h-[168px] w-full rounded-md border border-line bg-[#060d1b] overflow-hidden">
-            {sites.map(({ cell, owner, ov, reach }) => {
+            {sites.map(({ cell, owner, ov, effectiveAllowed }) => {
               const isSel = cell.id === selectedCellId;
-              const blocked = Boolean(owner || cell.pendingClaim || !reach.allowed);
+              const blocked = Boolean(owner || cell.pendingClaim || !effectiveAllowed);
               const leftPct = ((cell.lon + 180) / 360) * 100;
               const topPct = ((90 - cell.lat) / 180) * 100;
               return (
@@ -144,10 +146,10 @@ export function LandingZoneModal({
 
         {/* Scrollable Tile Candidate List */}
         <div className="flex-1 min-h-0 overflow-y-auto px-4 py-2.5 flex flex-col gap-1">
-          {sites.map(({ cell, owner, ov, reach }) => {
+          {sites.map(({ cell, owner, ov, reach, effectiveAllowed }) => {
             const isSel = cell.id === selectedCellId;
             const pending = Boolean(cell.pendingClaim);
-            const claimable = !owner && !pending && reach.allowed;
+            const claimable = !owner && !pending && effectiveAllowed;
             return (
               <button
                 key={cell.id}
@@ -176,7 +178,7 @@ export function LandingZoneModal({
                   {pending && (
                     <Badge tone="warn" variant="soft">Pending</Badge>
                   )}
-                  {!owner && !pending && !reach.allowed && (
+                  {!owner && !pending && !effectiveAllowed && (
                     <span className="inline-flex items-center gap-0.5 font-mono text-[9px] text-warn">
                       <Lock className="size-2.5" />
                       {reach.reason}

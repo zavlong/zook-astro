@@ -15,6 +15,7 @@ import { X } from 'lucide-react';
 import { cx } from '../../core/utils/cx';
 import { isAreaMeasuredPinKind } from '../sim/simCityEngine';
 import type {
+  SurfaceBridgeStyle,
   SurfacePinDensityCap,
   SurfacePinKind,
   SurfacePinSpecialization,
@@ -23,8 +24,15 @@ import type {
   SurfaceRoadElevationMode,
   SurfaceRoadKind,
   SurfaceUtilityKind,
+  TerraformMode,
 } from '../sim/types';
-import { SIMCITY_ROAD_ELEVATIONS, SIMCITY_ROAD_KINDS, type TerrainEditTool } from './SimCityToolPalette';
+import {
+  SIMCITY_BRIDGE_STYLES,
+  SIMCITY_ROAD_ELEVATIONS,
+  SIMCITY_ROAD_KINDS,
+  SIMCITY_TERRAFORM_MODES,
+  type TerrainEditTool,
+} from './SimCityToolPalette';
 
 export const ARCH_THEMES: ReadonlyArray<{ id: number; label: string }> = [
   { id: 5, label: 'Metro' },
@@ -56,6 +64,8 @@ export interface SimCityCustomizePopoverProps {
   roadKind: SurfaceRoadKind;
   roadCurveMode: SurfaceRoadCurveMode;
   roadElevationMode: SurfaceRoadElevationMode;
+  bridgeStyle: SurfaceBridgeStyle;
+  terraformMode: TerraformMode;
   utilityKind: SurfaceUtilityKind;
   utilityUnderground: boolean;
   openAirFarmLocked?: boolean;
@@ -69,6 +79,8 @@ export interface SimCityCustomizePopoverProps {
   onSetRoadKind: (k: SurfaceRoadKind) => void;
   onSetRoadCurveMode: (m: SurfaceRoadCurveMode) => void;
   onSetRoadElevationMode: (m: SurfaceRoadElevationMode) => void;
+  onSetBridgeStyle: (s: SurfaceBridgeStyle) => void;
+  onSetTerraformMode: (m: TerraformMode) => void;
   onSetUtilityKind: (k: SurfaceUtilityKind) => void;
   onSetUtilityUnderground: (ug: boolean) => void;
   onClose: () => void;
@@ -84,6 +96,8 @@ export function SimCityCustomizePopover({
   roadKind,
   roadCurveMode,
   roadElevationMode,
+  bridgeStyle,
+  terraformMode,
   utilityKind,
   utilityUnderground,
   openAirFarmLocked = false,
@@ -97,6 +111,8 @@ export function SimCityCustomizePopover({
   onSetRoadKind,
   onSetRoadCurveMode,
   onSetRoadElevationMode,
+  onSetBridgeStyle,
+  onSetTerraformMode,
   onSetUtilityKind,
   onSetUtilityUnderground,
   onClose,
@@ -111,6 +127,7 @@ export function SimCityCustomizePopover({
   const hasFusion = unlockedTechs.includes('fusion_torch_drives');
   const isAgri = activeTool === 'agriculture_brush';
   const isDome = activeTool === 'dome_core';
+  const isCivic = activeTool === 'downtown_seed';
   const isUni = activeTool === 'university';
   const isFoundry = activeTool === 'alloy_foundry' || activeTool === 'industrial_brush';
   const isSpaceport = activeTool === 'spaceport';
@@ -262,6 +279,24 @@ export function SimCityCustomizePopover({
               ))}
             </div>
           </div>
+          {roadElevationMode === 'bridge' && (
+            <div className="flex flex-col gap-1">
+              <span className={sectionTitle}>Bridge Model</span>
+              <div className="flex flex-wrap gap-1">
+                {SIMCITY_BRIDGE_STYLES.map((bs) => (
+                  <button
+                    key={bs.id}
+                    type="button"
+                    title={bs.title}
+                    onClick={() => onSetBridgeStyle(bs.id)}
+                    className={chip(bridgeStyle === bs.id)}
+                  >
+                    {bs.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
           <div className="flex flex-col gap-1">
             <span className={sectionTitle}>Curve Geometry</span>
             <div className="flex flex-wrap gap-1">
@@ -282,6 +317,26 @@ export function SimCityCustomizePopover({
             </div>
           </div>
         </>
+      )}
+
+      {/* Terraform Mode */}
+      {isTerraform && (
+        <div className="flex flex-col gap-1">
+          <span className={sectionTitle}>Terraform Mode</span>
+          <div className="flex flex-wrap gap-1">
+            {SIMCITY_TERRAFORM_MODES.map((tm) => (
+              <button
+                key={tm.id}
+                type="button"
+                title={tm.title}
+                onClick={() => onSetTerraformMode(tm.id)}
+                className={chip(terraformMode === tm.id)}
+              >
+                {tm.label}
+              </button>
+            ))}
+          </div>
+        </div>
       )}
 
       {/* Utility Grid Placement */}
@@ -373,7 +428,7 @@ export function SimCityCustomizePopover({
       )}
 
       {/* Quick Brush Size Presets */}
-      {(isZone || isTerraform || isBulldoze) && (
+      {(isZone || isTerraform || isBulldoze || isDome || isCivic) && (
         <div className="flex flex-col gap-1">
           <span className={sectionTitle}>Brush Size Preset</span>
           <div className="flex items-center gap-1">

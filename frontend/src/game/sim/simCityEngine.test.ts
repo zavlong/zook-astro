@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   CITY_FLAG_BLUEPRINT,
+  CITY_FLAG_DOME_CLIPPED,
+  CITY_FLAG_DOME_SHELL,
   CITY_FLAG_UNDER_CONSTRUCTION,
   CITY_POINT_FLOATS,
   MAX_COLONY_CITIES,
@@ -41,6 +43,9 @@ import {
 import { computeTileOverview } from './tileOverview';
 import { buildPlanetParamsForBody } from '../../core/rendering/webgpu/planetGen/planetParamsBuilder';
 import {
+  ROAD_TYPE_BRIDGE_ARCH,
+  ROAD_TYPE_BRIDGE_TRUSS,
+  ROAD_TYPE_BRIDGE_VIADUCT,
   ROAD_TYPE_CAUSEWAY,
   ROAD_TYPE_OXYGEN_UNDERGROUND,
   ROAD_TYPE_POWER_UNDERGROUND,
@@ -442,7 +447,7 @@ describe('SimCity Phase 1 — area-measured districts, escrow, blueprints, const
     // Pregenerated non-residential Spaceport shows strictly its own jobs & GDP, NO population
     expect(isResidentialPinKind('spaceport')).toBe(false);
     expect(isResidentialPinKind('residential_brush')).toBe(true);
-    expect(isResidentialPinKind('dome_core')).toBe(true);
+    expect(isResidentialPinKind('dome_core')).toBe(false);
     expect(isResidentialPinKind('downtown_seed')).toBe(true);
     const pregenSp = {
       ...builtPin,
@@ -974,5 +979,97 @@ describe('SimCity Phase 1 — area-measured districts, escrow, blueprints, const
     const ugPowLine = ugCell.surfaceUtilities!.find((u) => u.kind === 'power_line')!;
     const ugRefunded = bulldozeSimCityUtility(ugPow.state, player.id, mars.id, marsLand.id, ugPowLine.id);
     expect(ugRefunded.factions.find((f) => f.isPlayer)!.resources.money).toBeCloseTo(pStart, 1);
+
+    // 7. All 4 bridge styles store & convert cleanly to distinct road types
+    const styleToType = [
+      ['cable_stayed', ROAD_TYPE_CAUSEWAY],
+      ['arch', ROAD_TYPE_BRIDGE_ARCH],
+      ['viaduct', ROAD_TYPE_BRIDGE_VIADUCT],
+      ['truss', ROAD_TYPE_BRIDGE_TRUSS],
+    ] as const;
+    for (const [bStyle, expectedType] of styleToType) {
+      const bRes = placeSimCityRoadWithEscrow(sMars, player.id, mars.id, marsLand.id, [marsDir, offDir], {
+        roadType: 'highway',
+        widthM: 18,
+        resolvedRadiusM: R,
+        elevationMode: 'bridge',
+        bridgeStyle: bStyle,
+      });
+      expect(bRes.ok, bRes.reason).toBe(true);
+      const bBody = bRes.state.bodies.find((b) => b.id === mars.id)!;
+      const bCell = bBody.voronoiCells.find((c) => c.id === marsLand.id)!;
+      expect(bCell.surfaceRoads?.[0].bridgeStyle).toBe(bStyle);
+      const bNet = buildSurfacePinRoadNetwork(bBody, bCell, [], R, 2028, null);
+      expect(bNet.roadSegments.some((seg) => seg.roadType === expectedType)).toBe(true);
+    }
+
+    // 8. Terraform raise, lower, and level modes store metadata & allow stacking raise/lower
+    const tRaise1 = applySimCityTerraformWithEscrow(sMars, player.id, mars.id, marsLand.id, marsDir, 400 / R, R, {
+      mode: 'raise',
+      targetHeightM: 35,
+    });
+    expect(tRaise1.ok, tRaise1.reason).toBe(true);
+    const tRaise2 = applySimCityTerraformWithEscrow(tRaise1.state, player.id, mars.id, marsLand.id, marsDir, 400 / R, R, {
+      mode: 'raise',
+      targetHeightM: 35,
+    });
+    expect(tRaise2.ok, tRaise2.reason).toBe(true);
+    const tLower = applySimCityTerraformWithEscrow(tRaise2.state, player.id, mars.id, marsLand.id, marsDir, 400 / R, R, {
+      mode: 'lower',
+      targetHeightM: 35,
+    });
+    expect(tLower.ok, tLower.reason).toBe(true);
+    const tLevel = applySimCityTerraformWithEscrow(tLower.state, player.id, mars.id, marsLand.id, marsDir, 400 / R, R, {
+      mode: 'level',
+      targetHeightM: 120,
+    });
+    expect(tLevel.ok, tLevel.reason).toBe(true);
+    const tCell = tLevel.state.bodies.find((b) => b.id === mars.id)!.voronoiCells.find((c) => c.id === marsLand.id)!;
+    expect(tCell.terrainFlattens?.map((p) => p.mode)).toEqual(['raise', 'raise', 'lower', 'level']);
+    expect(tCell.terrainFlattens?.[3].targetHeightM).toBe(120);
+    const tLevelDup = applySimCityTerraformWithEscrow(tLevel.state, player.id, mars.id, marsLand.id, marsDir, 400 / R, R, {
+      mode: 'level',
+      targetHeightM: 120,
+    });
+    expect(tLevelDup.ok).toBe(false);
+
+    // 9. Standalone Pressurized Dome shell decoupled from inner city
+    const soloDomeRes = placeSimCityPinWithEscrow(sMars, player.id, mars.id, marsLand.id, 'dome_core', marsDir, 520 / R, R);
+    expect(soloDomeRes.ok, soloDomeRes.reason).toBe(true);
+    const soloWithCity = placeSimCityPinWithEscrow(soloDomeRes.state, player.id, mars.id, marsLand.id, 'downtown_seed', marsDir, 420 / R, R);
+    expect(soloWithCity.ok, soloWithCity.reason).toBe(true);
+    const dBody = soloWithCity.state.bodies.find((b) => b.id === mars.id)!;
+    const dCell = dBody.voronoiCells.find((c) => c.id === marsLand.id)!;
+    const dCityPts = surfacePinsToCityPoints(dBody, [dCell], { resolvedRadiusM: R });
+    const domePt = dCityPts.find((pt) => pt.isDomeShell);
+    const cityPt = dCityPts.find((pt) => !pt.isDomeShell);
+    expect(domePt?.isDomeShell).toBe(true);
+    expect(cityPt?.isDomed).toBe(false);
+    const packedDome = new Float32Array(MAX_COLONY_CITIES * CITY_POINT_FLOATS);
+    packCityPointsStorage(dCityPts, packedDome);
+    expect((Math.round(packedDome[6]) & CITY_FLAG_DOME_SHELL) !== 0).toBe(true);
+    // Open-air agriculture unlocked inside a standalone Pressurized Dome on Mars
+    const insideAgriEval = scorePinSuitability(marsDir, 'agriculture_brush', dCell, dBody, marsField);
+    expect(insideAgriEval.suitable).toBe(true);
+    expect(insideAgriEval.reason).toMatch(/dome/i);
+
+    // 10. Scalable Dome & Civic Core costs scale with enclosed area + dome-edge clipping flag & ring road clamp
+    expect(computeSurfacePinCost('dome_core', 3.0).alloys ?? 0).toBeGreaterThan(
+      computeSurfacePinCost('dome_core', 0.4).alloys ?? 0
+    );
+    expect(computeSurfacePinCost('downtown_seed', 2.5).money ?? 0).toBeGreaterThan(
+      computeSurfacePinCost('downtown_seed', 0.4).money ?? 0
+    );
+    expect(cityPt?.isDomeClipped).toBe(true);
+    const cityIdx = dCityPts.findIndex((pt) => !pt.isDomeShell);
+    expect((Math.round(packedDome[cityIdx * CITY_POINT_FLOATS + 6]) & CITY_FLAG_DOME_CLIPPED) !== 0).toBe(true);
+    const clippedNet = buildSurfacePinRoadNetwork(dBody, dCell, dCityPts, R, 2028, null);
+    const domePtR = domePt!.coreRadius;
+    for (const seg of clippedNet.roadSegments) {
+      for (const pt of [seg.a, seg.b]) {
+        const dot = Math.max(-1, Math.min(1, pt[0] * domePt!.dir[0] + pt[1] * domePt!.dir[1] + pt[2] * domePt!.dir[2]));
+        expect(Math.acos(dot)).toBeLessThanOrEqual(domePtR);
+      }
+    }
   });
 });

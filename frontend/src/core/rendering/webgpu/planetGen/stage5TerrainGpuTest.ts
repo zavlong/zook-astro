@@ -191,7 +191,7 @@ export async function runStage5TerrainParityTest(): Promise<Stage5TerrainParityR
     ]);
 
     const bakeBuf = ctx.device.createBuffer({
-      size: 704,
+      size: 2240,
       usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
     });
     const ringMetaBuf = ctx.device.createBuffer({
@@ -260,7 +260,7 @@ export async function runStage5TerrainParityTest(): Promise<Stage5TerrainParityR
     const centerVertByteOffset = (33 * CLIPMAP_BAKE_STRIDE + 33) * 16;
 
     const runTap = async (f: TangentFrame, xz: [number, number]): Promise<{ heightM: number; pureSlope: number; probeH: number }> => {
-      const staging = new ArrayBuffer(704);
+      const staging = new ArrayBuffer(2240);
       const bf = new Float32Array(staging);
       const bu = new Uint32Array(staging);
       const bi = new Int32Array(staging);

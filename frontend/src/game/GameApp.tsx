@@ -69,10 +69,12 @@ import type {
   SurfacePinDensityCap,
   SurfacePinSpecialization,
   SurfacePinSubVariant,
+  SurfaceBridgeStyle,
   SurfaceRoadCurveMode,
   SurfaceRoadElevationMode,
   SurfaceRoadKind,
   SurfaceUtilityKind,
+  TerraformMode,
   SpaceCoord,
   StationDesign,
   SurfacePinKind,
@@ -572,12 +574,22 @@ export function GameApp() {
       cellId: string,
       localDir: [number, number, number],
       radiusRad: number,
-      resolvedRadiusM: number
+      resolvedRadiusM: number,
+      opts?: { mode?: TerraformMode; targetHeightM?: number }
     ) => {
       setState((prev) => {
         const player = prev.factions.find((f) => f.isPlayer);
         if (!player) return prev;
-        const res = applySimCityTerraformWithEscrow(prev, player.id, bodyId, cellId, localDir, radiusRad, resolvedRadiusM);
+        const res = applySimCityTerraformWithEscrow(
+          prev,
+          player.id,
+          bodyId,
+          cellId,
+          localDir,
+          radiusRad,
+          resolvedRadiusM,
+          opts
+        );
         if (!res.ok) return prev;
         pushSimCityUndo(prev);
         return syncNextState(res.state, prev);
@@ -596,7 +608,8 @@ export function GameApp() {
       resolvedRadiusM: number,
       isDraft: boolean,
       curveMode?: SurfaceRoadCurveMode,
-      elevationMode?: SurfaceRoadElevationMode
+      elevationMode?: SurfaceRoadElevationMode,
+      bridgeStyle?: SurfaceBridgeStyle
     ) => {
       setState((prev) => {
         const player = prev.factions.find((f) => f.isPlayer);
@@ -608,6 +621,7 @@ export function GameApp() {
           isDraft,
           curveMode,
           elevationMode,
+          bridgeStyle,
         });
         if (!res.ok) return prev;
         pushSimCityUndo(prev);

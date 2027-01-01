@@ -54,6 +54,8 @@ export const CITY_FLAG_BLUEPRINT = 512; // 1 << 9
 export const CITY_FLAG_PAINT_INDUSTRIAL = 1024; // 1 << 10
 export const CITY_LANDMARK_SHIFT = 11;
 export const CITY_LANDMARK_MASK = 31 << CITY_LANDMARK_SHIFT; // 5 bits (0..31)
+export const CITY_FLAG_DOME_SHELL = 65536; // 1 << 16 (standalone empty pressurized dome enclosure)
+export const CITY_FLAG_DOME_CLIPPED = 131072; // 1 << 17 (clips city/zone buildings & ground strictly inside covering dome shell(s))
 
 export type CityLandmarkType =
   | 0
@@ -142,6 +144,10 @@ export interface CityPoint {
   isIndustrialComplex?: boolean;
   /** Unique 3D hero landmark archetype (1=Uni, 2=Data, 3=Trade, 4=Alloys, 5=Elec, 6=Polymers, 7=DeepMine). */
   landmarkType?: CityLandmarkType;
+  /** True when this entry is a standalone pressurized dome shell (encloses buildings without spawning a city). */
+  isDomeShell?: boolean;
+  /** True when this city/zone sits inside a dome shell and must clip buildings/ground strictly at the dome rim. */
+  isDomeClipped?: boolean;
   /** Optional SimCity build state (`complete` | `constructing` | `blueprint`). */
   buildState?: 'complete' | 'constructing' | 'blueprint';
 }
@@ -576,6 +582,8 @@ export function packCityPointsStorage(
         (s.paintZone === 'suburb' ? CITY_FLAG_PAINT_SUBURB : 0) |
         (s.paintZone === 'industrial' || s.isIndustrialComplex ? CITY_FLAG_PAINT_INDUSTRIAL : 0) |
         (((s.landmarkType ?? 0) & 31) << CITY_LANDMARK_SHIFT) |
+        (s.isDomeShell ? CITY_FLAG_DOME_SHELL : 0) |
+        (s.isDomeClipped ? CITY_FLAG_DOME_CLIPPED : 0) |
         (s.buildState === 'constructing' ? CITY_FLAG_UNDER_CONSTRUCTION : 0) |
         (s.buildState === 'blueprint' ? CITY_FLAG_BLUEPRINT : 0);
       target[base + 0] = s.dir[0];
@@ -693,6 +701,9 @@ export {
   ROAD_TYPE_OXYGEN_PIPE,
   ROAD_TYPE_POWER_UNDERGROUND,
   ROAD_TYPE_OXYGEN_UNDERGROUND,
+  ROAD_TYPE_BRIDGE_ARCH,
+  ROAD_TYPE_BRIDGE_VIADUCT,
+  ROAD_TYPE_BRIDGE_TRUSS,
   packRoadSegmentsStorage,
   buildInterCityCandidatePlan,
   selectInterCityEdgesFromSamples,

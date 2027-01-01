@@ -27,8 +27,10 @@ struct TerrainBakeUniforms {
   camProbeXZ: vec4<f32>,
   // 176..191 (.x = climateBaseLayer, .y = hasClimate [0/1], .z = hasCustomHeightmap [0/1], .w = flattenPadCount)
   climateMeta: vec4<u32>,
-  // 192..703 (up to 32 auto-leveling hub skirts & manual Terraform flatten pads: .xyz = unit dir, .w = radiusRad)
-  flattenPads: array<vec4<f32>, 32>,
+  // 192..1215 (up to 64 auto-leveling hub skirts & manual Terraform pads: .xyz = unit dir, .w = radiusRad)
+  flattenPads: array<vec4<f32>, 64>,
+  // 1216..2239 (.x = mode [0=flatten, 1=raise, 2=lower, 3=level], .y = targetOrDeltaM, .zw = reserved)
+  flattenPadMeta: array<vec4<f32>, 64>,
 };
 
 struct ClipmapRingMeta {
@@ -401,23 +403,29 @@ fn evalTerrainFromDetail(
     let seaFinalH = select(bedH, max(bedH, shelfWallH), hasActiveShelf);
     heightM = select(landFinalH, seaFinalH, finalIsSea);
 
-    // Auto-leveling hub foundation skirts & manual Terraform / Flatten pads
-    let padCount = min(bake.climateMeta.w, 32u);
-    if (padCount > 0u && !finalIsSea) {
-      var padFlatW: f32 = 0.0;
+    // Auto-leveling hub foundation skirts & chronological manual Terraform (flatten / raise / lower / level) pads
+    let padCount = min(bake.climateMeta.w, 64u);
+    if (padCount > 0u) {
       for (var pi: u32 = 0u; pi < padCount; pi = pi + 1u) {
         let pad = bake.flattenPads[pi];
-        if (pad.w > 0.00001) {
-          let dPad = length(dir3D - pad.xyz);
-          let rOuter = pad.w * 1.65;
-          let w = 1.0 - smootherstep(pad.w * 0.72, rOuter, dPad);
-          padFlatW = max(padFlatW, w);
+        if (pad.w <= 0.00001) { continue; }
+        let padMeta = bake.flattenPadMeta[pi];
+        let mode = u32(padMeta.x + 0.5);
+        let dPad = length(dir3D - pad.xyz);
+        let w = 1.0 - smootherstep(pad.w * 0.45, pad.w * 1.0, dPad);
+        if (w <= 0.001) { continue; }
+        if (mode == 0u) {
+          if (!finalIsSea) {
+            let terraceTarget = select(macroH, max(1.8, macroH), hasSea);
+            heightM = mix(heightM, terraceTarget, w * 0.92);
+          }
+        } else if (mode == 1u) {
+          heightM = heightM + padMeta.y * w;
+        } else if (mode == 2u) {
+          heightM = heightM - padMeta.y * w;
+        } else if (mode == 3u) {
+          heightM = mix(heightM, padMeta.y, w * 0.95);
         }
-      }
-      if (padFlatW > 0.001) {
-        // Blend terrain toward the smoothed macro shelf/terrace height (flattens hills & craters)
-        let terraceTarget = select(macroH, max(1.8, macroH), hasSea);
-        heightM = mix(heightM, terraceTarget, padFlatW * 0.92);
       }
     }
 

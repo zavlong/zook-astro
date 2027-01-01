@@ -21,8 +21,8 @@ import {
 } from './fleetTransit';
 import { canBuildShipAtBody } from './habitabilityRules';
 import { queueOrderWithUpfrontCost } from './orderEscrow';
-import { autoPlaceSurfacePin } from './surfacePins';
-import { evaluateTileClaimReachability } from './tileReachability';
+import { autoPlaceSurfacePin, placeManualSurfacePin } from './surfacePins';
+import { evaluateTileClaimReachability, hasExtremeHabitats } from './tileReachability';
 import type {
   FleetUnit,
   GameState,
@@ -93,6 +93,18 @@ export interface ColonizeDispatchInfo {
   reason?: string;
 }
 
+export function isOffWorldNonAdjacentColonizable(
+  body: WorldBody,
+  cell: VoronoiCell,
+  unlockedTechs?: readonly import('./types').TechId[]
+): boolean {
+  const isHomeworld = Boolean(body.isHomeworld || body.id === 'earth');
+  if (isHomeworld) return false;
+  if (cell.ownerFactionId !== null) return false;
+  if (cell.isOcean && !hasExtremeHabitats(unlockedTechs)) return false;
+  return true;
+}
+
 export function previewColonizeDispatch(
   state: GameState,
   factionId: string,
@@ -101,10 +113,13 @@ export function previewColonizeDispatch(
 ): ColonizeDispatchInfo {
   const faction = state.factions.find((f) => f.id === factionId);
   const reach = evaluateTileClaimReachability(body, cell, factionId, faction?.unlockedTechs);
-  if (!reach.allowed) {
+  const isHardBlocked =
+    cell.ownerFactionId !== null || (cell.isOcean && !hasExtremeHabitats(faction?.unlockedTechs));
+  const canUseOffWorldShip = !reach.allowed && !isHardBlocked && isOffWorldNonAdjacentColonizable(body, cell, faction?.unlockedTechs);
+  if (!reach.allowed && !canUseOffWorldShip) {
     return { mode: 'blocked', label: 'Unreachable', reason: reach.reason };
   }
-  if (hasLocalColonyOnBody(body, factionId)) {
+  if (reach.allowed && hasLocalColonyOnBody(body, factionId)) {
     return { mode: 'local_expand', label: 'Claim Tile' };
   }
   const idle = findBestIdleColonyShip(state, factionId, body.id);
@@ -112,9 +127,16 @@ export function previewColonizeDispatch(
     return { mode: 'deorbit', label: `Deploy (${DEORBIT_DAYS}d)`, fleetName: idle.name, etaDays: DEORBIT_DAYS };
   }
   if (idle) {
-    return { mode: 'dispatch', label: 'Colonize', fleetName: idle.name };
+    return {
+      mode: 'dispatch',
+      label: canUseOffWorldShip ? 'Colonize (Ship)' : 'Colonize',
+      fleetName: idle.name,
+    };
   }
-  return { mode: 'build_ship', label: 'Colonize (Build)' };
+  return {
+    mode: 'build_ship',
+    label: canUseOffWorldShip ? 'Colonize (Build Ship)' : 'Colonize (Build)',
+  };
 }
 
 function estimateTransitDays(
@@ -160,7 +182,11 @@ export function dispatchColonizeTile(
   if (!body || !cell || !faction) return { state, mode: 'blocked' };
 
   const reach = evaluateTileClaimReachability(body, cell, factionId, faction.unlockedTechs);
-  if (!reach.allowed || cell.pendingClaim) {
+  const isHardBlocked =
+    cell.ownerFactionId !== null || (cell.isOcean && !hasExtremeHabitats(faction.unlockedTechs));
+  const canUseOffWorldShip =
+    !reach.allowed && !isHardBlocked && isOffWorldNonAdjacentColonizable(body, cell, faction.unlockedTechs);
+  if ((!reach.allowed && !canUseOffWorldShip) || cell.pendingClaim) {
     return { state, mode: 'blocked' };
   }
 
@@ -169,9 +195,9 @@ export function dispatchColonizeTile(
     return { state, mode: 'blocked' };
   }
 
-  // Same-planet local expansion: no Colony Ship required or built unless player
-  // explicitly targeted a specific Colony Ship (e.g. Landing Zone popup / reroute).
-  if (hasLocalColonyOnBody(body, factionId) && !opts?.preferredFleetId) {
+  // Same-planet local expansion: no Colony Ship required or built for adjacent/sea-reachable
+  // tiles unless player explicitly targeted a specific Colony Ship (e.g. Landing Zone popup / reroute).
+  if (reach.allowed && hasLocalColonyOnBody(body, factionId) && !opts?.preferredFleetId) {
     const queued = queueOrderWithUpfrontCost(state, factionId, {
       kind: 'claim_tile',
       bodyId,
@@ -392,6 +418,13 @@ export function advanceDailyColonization(
         ),
       };
       next = autoPlaceSurfacePin(next, fl.factionId, body.id, cell.id, 'dome_core');
+      const landedAfterDome = next.bodies
+        .find((b) => b.id === body.id)
+        ?.voronoiCells.find((c) => c.id === cell.id);
+      const domeAnchor = landedAfterDome?.surfacePins?.[landedAfterDome.surfacePins.length - 1]?.localDir;
+      if (domeAnchor) {
+        next = placeManualSurfacePin(next, fl.factionId, body.id, cell.id, 'downtown_seed', domeAnchor);
+      }
       deployedFleetIds.add(fl.id);
       changedCount++;
       newEvents.push({

@@ -54,9 +54,7 @@ struct WaterVSOut {
   @location(5) patchXZ: vec2<f32>,
   @location(6) @interpolate(flat) innerBounds: vec4<f32>,
   @location(7) skirtFlag: f32,
-  @location(8) cityMasks: vec4<f32>, // (core, suburb, spaceport, oceanPort)
-  @location(9) districtRings: vec2<f32>, // (spRing, domeRing)
-  @location(10) dir3D: vec3<f32>,
+  @location(8) dir3D: vec3<f32>,
 };
 
 @vertex
@@ -108,42 +106,7 @@ fn vs_water(
 
   let localOffsetM = u.east.xyz * xz.x + u.north.xyz * xz.y;
   let dir3DW = normalize(u.anchorDir.xyz + localOffsetM * invR);
-  var bestCoreW: f32 = 0.0;
-  var bestSubW: f32 = 0.0;
-  var bestSpW: f32 = 0.0;
-  var bestSpClrW: f32 = 0.0;
-  var bestSpRingW: f32 = 0.0;
-  var bestOpW: f32 = 0.0;
-  var bestDomeRingW: f32 = 0.0;
-  let cityCountW = min(u32(max(0.0, u.colonyMeta.w) + 0.5), MAX_COLONY_CITIES);
-  if (cityCountW > 0u && u.colonyMeta.x > 0.01 && seaIceMask < 0.08 && isMolten < 0.5) {
-    for (var ci: u32 = 0u; ci < cityCountW; ci = ci + 1u) {
-      let cp = settlement.cities[ci];
-      let cFlags = cityPointFlags(cp);
-      let cFloat = (cFlags & CITY_FLAG_FLOATING) != 0u;
-      let cDomed = (cFlags & CITY_FLAG_DOMED) != 0u;
-      if (cFloat) {
-        let csmp = evalCityPoint(dir3DW, cp, ci, u.planet.planetSeed);
-        let dOut = evalCityDistricts(dir3DW, cp);
-        bestCoreW = max(bestCoreW, csmp.y);
-        bestSubW = max(bestSubW, csmp.z);
-        bestSpW = max(bestSpW, dOut.x);
-        bestSpClrW = max(bestSpClrW, dOut.y);
-        bestSpRingW = max(bestSpRingW, dOut.w);
-        bestOpW = max(bestOpW, dOut.z);
-        if (cDomed) {
-          bestDomeRingW = max(bestDomeRingW, smoothstep(0.24, 0.42, csmp.y) * (1.0 - smoothstep(0.46, 0.68, csmp.y)));
-        }
-      } else if ((cFlags & CITY_FLAG_OCEANPORT) != 0u && waterDepthM < 180.0) {
-        let dOut = evalCityDistricts(dir3DW, cp);
-        bestOpW = max(bestOpW, dOut.z);
-      }
-    }
-  }
-  bestSubW = bestSubW * (1.0 - bestSpClrW * 0.92);
-  let cityDen = max(max(bestCoreW, bestSubW), max(bestSpW, bestOpW));
-  let deckLiftT = max(smoothstep(0.14, 0.24, max(bestCoreW, bestSubW)), smoothstep(0.32, 0.55, max(bestSpW, bestOpW)));
-  let waveAmp = depthDamp * (1.0 - seaIceMask) * (1.0 - deckLiftT) * maxAmp;
+  let waveAmp = depthDamp * (1.0 - seaIceMask) * maxAmp;
 
   let c7 = splitPlanetCell(u.anchorCell.xyz, u.anchorFrac.xyz, localOffsetM, 7u);
   let t = u.cameraMeta.w * select(1.0, 0.25, isMolten > 0.5);
@@ -153,8 +116,7 @@ fn vs_water(
   let waveDisp = (w1 * 0.48 + w2 * 0.34 + w3 * 0.18) * waveAmp;
   // Tiny shore-feather lift prevents hard triangle Z-clipping inside the smooth [0, 2 m] fade band
   let shoreLift = smoothstep(2.0, -1.0, waterDepthM) * 0.06 * step(-3.0, waterDepthM);
-  let deckLiftM = deckLiftT * select(2.2, 2.8, max(bestCoreW, max(bestSubW, bestSpW)) > 0.14);
-  let relPos = vec3<f32>(xz.x, seaY + waveDisp + shoreLift + deckLiftM, -xz.y) + u.tileRelCam.xyz;
+  let relPos = vec3<f32>(xz.x, seaY + waveDisp + shoreLift, -xz.y) + u.tileRelCam.xyz;
 
   var out: WaterVSOut;
   out.pos = u.viewProj * vec4<f32>(relPos, 1.0);
@@ -166,8 +128,6 @@ fn vs_water(
   out.patchXZ = xz;
   out.innerBounds = rMeta.innerBounds;
   out.skirtFlag = select(0.0, 1.0, isSkirt);
-  out.cityMasks = vec4<f32>(bestCoreW, bestSubW, bestSpW, bestOpW);
-  out.districtRings = vec2<f32>(bestSpRingW, bestDomeRingW);
   out.dir3D = dir3DW;
   return out;
 }
@@ -231,51 +191,7 @@ fn fs_water(in: WaterVSOut) -> @location(0) vec4<f32> {
   let atmoFogColor = mix(vec3<f32>(0.02, 0.032, 0.064), u.skyHorizon.rgb, dayFactor) * (0.35 + 0.65 * dayFactor);
   let horizonFallback = mix(vec3<f32>(0.012, 0.018, 0.036), atmoFogColor, clamp(atmo, 0.0, 1.0));
 
-  // Buoyant floating-city megaplatforms, outer Spaceport decks & coastal OceanPort piers
-  let wCore = in.cityMasks.x;
-  let wSub = in.cityMasks.y;
-  let wSp = in.cityMasks.z;
-  let wOp = in.cityMasks.w;
-  if (
-    (wSp > 0.35 || wOp > 0.35 || wCore > 0.35 || wSub > 0.16) &&
-    seaIceMask < 0.08 &&
-    isMolten < 0.5
-  ) {
-    let isBiomeLayer = u.extra.y > 0.5 && u.extra.y < 1.5;
-    let nightW = 1.0 - smoothstep(-0.12, 0.22, L.y);
-    var deckBase = vec3<f32>(0.36, 0.50, 0.58);
-    var deckGlow = vec3<f32>(0.0);
-    if (wSp > 0.35) {
-      deckBase = select(
-        mix(vec3<f32>(0.15, 0.18, 0.23), vec3<f32>(0.55, 0.92, 1.0), in.districtRings.x * 0.88),
-        mix(vec3<f32>(0.22, 0.74, 0.97), vec3<f32>(0.88, 0.97, 1.0), in.districtRings.x * 0.75),
-        isBiomeLayer
-      );
-      deckGlow = vec3<f32>(0.55, 0.92, 1.0) * u.colonyMeta.x * (0.65 + 0.85 * in.districtRings.x) * nightW;
-    } else if (wOp > 0.35) {
-      deckBase = select(vec3<f32>(0.17, 0.42, 0.44), vec3<f32>(0.08, 0.72, 0.65), isBiomeLayer);
-      deckGlow = vec3<f32>(0.28, 0.92, 0.82) * u.colonyMeta.x * 0.78 * nightW;
-    } else if (wCore > 0.35) {
-      deckBase = select(
-        vec3<f32>(0.42, 0.47, 0.53),
-        mix(vec3<f32>(0.48, 0.78, 0.91), u.colonyColor.rgb, 0.28),
-        isBiomeLayer
-      );
-      deckBase = mix(deckBase, vec3<f32>(0.50, 0.92, 1.0), in.districtRings.y * 0.80);
-      deckGlow = u.colonyColor.rgb * u.colonyMeta.x * 0.72 * nightW + vec3<f32>(0.35, 0.88, 1.0) * in.districtRings.y * 0.42 * nightW;
-    } else {
-      deckBase = select(vec3<f32>(0.36, 0.50, 0.58), vec3<f32>(0.36, 0.56, 0.68), isBiomeLayer);
-      deckGlow = u.colonyColor.rgb * u.colonyMeta.x * 0.22 * nightW;
-    }
-    let deckNdl = max(0.0, L.y);
-    var dLit = deckBase * (skyReflectCol * 0.36 + starTint * deckNdl * 1.15) + deckGlow;
-    dLit = dLit / (vec3<f32>(0.88) + dLit * 0.32);
-    dLit = mix(dLit, atmoFogColor, fogBlend);
-    dLit = mix(dLit, horizonFallback, edgeFade);
-    return vec4<f32>(dLit, 1.0);
-  }
-
-  // Aquatic / floating causeway decks & faint underwater transit tubes across unfrozen ocean
+  // Faint underwater transit tubes & tunnels across unfrozen ocean (3D bridges render above water with no opaque ribbon)
   let wCityCount = min(u32(max(0.0, u.colonyMeta.w) + 0.5), MAX_COLONY_CITIES);
   if (wCityCount > 0u && u.colonyMeta.x > 0.01 && seaIceMask < 0.08 && isMolten < 0.5) {
     let dW = normalize(in.dir3D);
@@ -283,17 +199,16 @@ fn fs_water(in: WaterVSOut) -> @location(0) vec4<f32> {
     let hdrTotal = min(u32(max(0.0, settlement.roads[0].aAndWidth.y) + 0.5), MAX_ROAD_SEGMENTS - 1u);
     let minVisW = (0.35 + dist * 0.0014) / max(u.anchorDir.w, 1000.0);
     var wRoadM: f32 = 0.0;
-    var wRoadT: u32 = 0u;
     for (var ri: u32 = 1u; ri <= hdrInter; ri = ri + 1u) {
       let seg = settlement.roads[ri];
       let rt = roadSegmentType(seg);
-      if (rt != ROAD_TYPE_CAUSEWAY && rt != ROAD_TYPE_UNDERWATER_TUBE && rt != ROAD_TYPE_TUNNEL) { continue; }
+      if (rt != ROAD_TYPE_UNDERWATER_TUBE && rt != ROAD_TYPE_TUNNEL) { continue; }
       let effW = max(seg.aAndWidth.w, minVisW);
       let a = seg.aAndWidth.xyz;
       let b = seg.bAndType.xyz;
       if (length(dW - (a + b) * 0.5) > length(b - a) * 0.5 + effW * 1.6) { continue; }
       let m = 1.0 - smoothstep(effW * 0.72, effW * 1.15, distToRoadSegment(dW, a, b));
-      if (m > wRoadM) { wRoadM = m; wRoadT = rt; }
+      if (m > wRoadM) { wRoadM = m; }
     }
     for (var ci: u32 = 0u; ci < wCityCount; ci = ci + 1u) {
       let cp = settlement.cities[ci];
@@ -304,26 +219,25 @@ fn fs_water(in: WaterVSOut) -> @location(0) vec4<f32> {
         for (var lri: u32 = rOff; lri < rEnd; lri = lri + 1u) {
           let seg = settlement.roads[lri];
           let rt = roadSegmentType(seg);
-          if (rt != ROAD_TYPE_CAUSEWAY && rt != ROAD_TYPE_UNDERWATER_TUBE && rt != ROAD_TYPE_TUNNEL) { continue; }
+          if (rt != ROAD_TYPE_UNDERWATER_TUBE && rt != ROAD_TYPE_TUNNEL) { continue; }
           let effW = max(seg.aAndWidth.w, minVisW * 0.75);
           let a = seg.aAndWidth.xyz;
           let b = seg.bAndType.xyz;
           if (length(dW - (a + b) * 0.5) > length(b - a) * 0.5 + effW * 1.6) { continue; }
           let m = 1.0 - smoothstep(effW * 0.70, effW * 1.12, distToRoadSegment(dW, a, b));
-          if (m > wRoadM) { wRoadM = m; wRoadT = rt; }
+          if (m > wRoadM) { wRoadM = m; }
         }
       }
     }
     if (wRoadM > 0.04) {
       let nightW = 1.0 - smoothstep(-0.12, 0.22, L.y);
-      let isTube = wRoadT == ROAD_TYPE_UNDERWATER_TUBE || wRoadT == ROAD_TYPE_TUNNEL;
-      var rc = select(vec3<f32>(0.32, 0.52, 0.58), vec3<f32>(0.18, 0.70, 0.86), isTube);
-      let rg = vec3<f32>(0.24, 0.90, 0.96) * select(0.55, 0.38, isTube) * nightW * u.colonyMeta.x;
+      let rc = vec3<f32>(0.18, 0.70, 0.86);
+      let rg = vec3<f32>(0.24, 0.90, 0.96) * 0.38 * nightW * u.colonyMeta.x;
       var rLit = rc * (skyReflectCol * 0.36 + starTint * max(0.0, L.y) * 1.15) + rg;
       rLit = rLit / (vec3<f32>(0.88) + rLit * 0.32);
       rLit = mix(rLit, atmoFogColor, fogBlend);
       rLit = mix(rLit, horizonFallback, edgeFade);
-      return vec4<f32>(rLit, select(clamp(wRoadM, 0.0, 1.0), clamp(wRoadM * 0.44, 0.0, 0.48), isTube));
+      return vec4<f32>(rLit, clamp(wRoadM * 0.44, 0.0, 0.48));
     }
   }
 

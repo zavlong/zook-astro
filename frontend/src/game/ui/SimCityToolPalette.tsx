@@ -45,6 +45,7 @@ import type {
   GameResourceKey,
   ResearchMap,
   ResourceMap,
+  SurfaceBridgeStyle,
   SurfacePinDensityCap,
   SurfacePinKind,
   SurfacePinSpecialization,
@@ -53,6 +54,7 @@ import type {
   SurfaceRoadElevationMode,
   SurfaceRoadKind,
   SurfaceUtilityKind,
+  TerraformMode,
 } from '../sim/types';
 import { DistrictIcon, ResourceCostStrip, ResourceFlowStrip } from './ResourceIcons';
 import { SimCityCustomizePopover } from './SimCityCustomizePopover';
@@ -84,6 +86,28 @@ export const SIMCITY_ROAD_ELEVATIONS: ReadonlyArray<{
   { id: 'ground', label: 'Ground', title: 'Follow terrain surface' },
   { id: 'bridge', label: 'Bridge', title: 'Elevated sloped bridge with piers & pylons' },
   { id: 'tunnel', label: 'Tunnel', title: 'Underground tunnel with 3D entry & exit portals' },
+];
+
+export const SIMCITY_BRIDGE_STYLES: ReadonlyArray<{
+  id: SurfaceBridgeStyle;
+  short: string;
+  label: string;
+  title: string;
+}> = [
+  { id: 'cable_stayed', short: 'Cable', label: 'Cable-Stayed', title: 'Tower pylons with fanned stay cables' },
+  { id: 'arch', short: 'Arch', label: 'Steel Arch', title: 'Parabolic silver-blue tied-arch spans' },
+  { id: 'viaduct', short: 'Viaduct', label: 'Concrete Viaduct', title: 'Sleek towerless hammerhead concrete viaduct' },
+  { id: 'truss', short: 'Truss', label: 'Steel Truss', title: 'Heavy industrial oxide-red through-truss' },
+];
+
+export const SIMCITY_TERRAFORM_MODES: ReadonlyArray<{
+  id: TerraformMode;
+  label: string;
+  title: string;
+}> = [
+  { id: 'raise', label: 'Raise', title: 'Raise terrain (+35 m per click/drag)' },
+  { id: 'lower', label: 'Lower', title: 'Lower terrain (-35 m per click/drag)' },
+  { id: 'level', label: 'Level', title: 'Right-click to sample elevation, left-click/drag to grade flat' },
 ];
 
 const ZONE_ORDER: readonly SurfacePinKind[] = [
@@ -125,7 +149,11 @@ export interface SimCityToolPaletteProps {
   brushMult: number;
   activeAreaKm2: number;
   bulldozeRadiusM: number;
+  domeRadiusM: number;
+  civicRadiusM: number;
   terraformRadiusM: number;
+  terraformMode: TerraformMode;
+  terraformLevelM: number | null;
   terraformCost: Partial<ResourceMap>;
   playerResources: ResourceMap;
   sitingSummary: string;
@@ -134,6 +162,7 @@ export interface SimCityToolPaletteProps {
   roadKind: SurfaceRoadKind;
   roadCurveMode: SurfaceRoadCurveMode;
   roadElevationMode: SurfaceRoadElevationMode;
+  bridgeStyle: SurfaceBridgeStyle;
   utilityKind: SurfaceUtilityKind;
   utilityUnderground: boolean;
   requiresOxygenGrid: boolean;
@@ -150,9 +179,11 @@ export interface SimCityToolPaletteProps {
   onSelectTab: (tab: SimCityPaletteTab) => void;
   onSelectTool: (tool: TerrainEditTool) => void;
   onSetBrushMult: (mult: number) => void;
+  onSetTerraformMode: (mode: TerraformMode) => void;
   onSetRoadKind: (kind: SurfaceRoadKind) => void;
   onSetRoadCurveMode: (mode: SurfaceRoadCurveMode) => void;
   onSetRoadElevationMode: (mode: SurfaceRoadElevationMode) => void;
+  onSetBridgeStyle: (style: SurfaceBridgeStyle) => void;
   onSetUtilityKind: (kind: SurfaceUtilityKind) => void;
   onSetUtilityUnderground: (ug: boolean) => void;
   onSetSubVariant: (v: SurfacePinSubVariant) => void;
@@ -171,7 +202,11 @@ export function SimCityToolPalette({
   brushMult,
   activeAreaKm2,
   bulldozeRadiusM,
+  domeRadiusM,
+  civicRadiusM,
   terraformRadiusM,
+  terraformMode,
+  terraformLevelM,
   terraformCost,
   playerResources,
   sitingSummary,
@@ -180,6 +215,7 @@ export function SimCityToolPalette({
   roadKind,
   roadCurveMode,
   roadElevationMode,
+  bridgeStyle,
   utilityKind,
   utilityUnderground,
   requiresOxygenGrid,
@@ -196,9 +232,11 @@ export function SimCityToolPalette({
   onSelectTab,
   onSelectTool,
   onSetBrushMult,
+  onSetTerraformMode,
   onSetRoadKind,
   onSetRoadCurveMode,
   onSetRoadElevationMode,
+  onSetBridgeStyle,
   onSetUtilityKind,
   onSetUtilityUnderground,
   onSetSubVariant,
@@ -215,6 +253,8 @@ export function SimCityToolPalette({
   const isUtilityTool = activeTool === 'utility_tool';
   const isBulldozeTool = activeTool === 'bulldoze_tool';
   const isTerraformTool = activeTool === 'terraform_tool';
+  const isDomeTool = activeTool === 'dome_core';
+  const isCivicTool = activeTool === 'downtown_seed';
   const isZoneTool =
     !isRoadTool && !isUtilityTool && !isBulldozeTool && !isTerraformTool && isAreaMeasuredPinKind(activeTool);
   const openAirFarmLocked = requiresOxygenGrid || isIceTile;
@@ -330,6 +370,8 @@ export function SimCityToolPalette({
           roadKind={roadKind}
           roadCurveMode={roadCurveMode}
           roadElevationMode={roadElevationMode}
+          bridgeStyle={bridgeStyle}
+          terraformMode={terraformMode}
           utilityKind={utilityKind}
           utilityUnderground={utilityUnderground}
           openAirFarmLocked={openAirFarmLocked}
@@ -343,6 +385,8 @@ export function SimCityToolPalette({
           onSetRoadKind={onSetRoadKind}
           onSetRoadCurveMode={onSetRoadCurveMode}
           onSetRoadElevationMode={onSetRoadElevationMode}
+          onSetBridgeStyle={onSetBridgeStyle}
+          onSetTerraformMode={onSetTerraformMode}
           onSetUtilityKind={onSetUtilityKind}
           onSetUtilityUnderground={onSetUtilityUnderground}
           onClose={() => onSetCustomizeOpen(false)}
@@ -562,12 +606,12 @@ export function SimCityToolPalette({
             );
           })}
 
-        {(isZoneTool || isBulldozeTool || isTerraformTool) && (
+        {(isZoneTool || isBulldozeTool || isTerraformTool || isDomeTool || isCivicTool) && (
           <>
-            {isZoneTool && <div className="w-px h-5 bg-line mx-0.5" />}
+            {(isZoneTool || isDomeTool || isCivicTool) && <div className="w-px h-5 bg-line mx-0.5" />}
             <label
               className="inline-flex items-center gap-1.5 px-1.5 font-mono text-[9px] text-ink-2 shrink-0"
-              title="Brush size (Shift + Scroll)"
+              title="Brush / radius size (Shift + Scroll)"
             >
               <span className="text-ink-3 uppercase">Size</span>
               <input
@@ -585,15 +629,47 @@ export function SimCityToolPalette({
                   ? `${bulldozeRadiusM}m`
                   : isTerraformTool
                     ? `${terraformRadiusM}m`
-                    : `${activeAreaKm2.toFixed(1)}km²`}
+                    : isDomeTool
+                      ? `${domeRadiusM}m`
+                      : isCivicTool
+                        ? `${civicRadiusM}m`
+                        : `${activeAreaKm2.toFixed(1)}km²`}
               </span>
             </label>
           </>
         )}
 
         {isTerraformTool && (
-          <div className="inline-flex items-center gap-2 px-1.5 font-mono text-[9px] text-orange-300/95 whitespace-nowrap">
-            <span>Drag to level hills &amp; craters</span>
+          <div className="inline-flex items-center gap-1.5 px-1 font-mono text-[9px] whitespace-nowrap shrink-0">
+            <div className="inline-flex items-center gap-0.5 shrink-0">
+              {SIMCITY_TERRAFORM_MODES.map((tm) => (
+                <button
+                  key={tm.id}
+                  type="button"
+                  title={tm.title}
+                  onClick={() => onSetTerraformMode(tm.id)}
+                  className={cx(
+                    'h-7 px-2 rounded-xs border font-mono text-[9.5px] cursor-pointer',
+                    terraformMode === tm.id
+                      ? tm.id === 'raise'
+                        ? 'border-ok/70 bg-ok/20 text-ok'
+                        : tm.id === 'lower'
+                          ? 'border-cyan-400/70 bg-cyan-400/20 text-cyan-300'
+                          : 'border-orange-400/70 bg-orange-400/20 text-orange-300'
+                      : 'border-line text-ink-3 hover:text-ink'
+                  )}
+                >
+                  {tm.label}
+                </button>
+              ))}
+            </div>
+            {terraformMode === 'level' && (
+              <span className="px-1.5 py-0.5 rounded-xs border border-orange-400/35 bg-orange-400/10 text-orange-300 text-[8.5px]">
+                {terraformLevelM !== null
+                  ? `Target ${terraformLevelM >= 0 ? '+' : ''}${Math.round(terraformLevelM)} m`
+                  : 'R-click: pick level'}
+              </span>
+            )}
             <ResourceCostStrip cost={terraformCost} resources={playerResources} iconSize={9.5} />
           </div>
         )}
@@ -638,6 +714,29 @@ export function SimCityToolPalette({
                 </button>
               ))}
             </div>
+            {roadElevationMode === 'bridge' && (
+              <>
+                <div className="w-px h-5 bg-line mx-0.5" />
+                <div className="inline-flex items-center gap-0.5 shrink-0">
+                  {SIMCITY_BRIDGE_STYLES.map((bs) => (
+                    <button
+                      key={bs.id}
+                      type="button"
+                      title={bs.title}
+                      onClick={() => onSetBridgeStyle(bs.id)}
+                      className={cx(
+                        'h-7 px-1.5 rounded-xs border font-mono text-[9px] cursor-pointer',
+                        bridgeStyle === bs.id
+                          ? 'border-orange-400/70 bg-orange-400/20 text-orange-300'
+                          : 'border-line text-ink-3 hover:text-ink'
+                      )}
+                    >
+                      {bs.short}
+                    </button>
+                  ))}
+                </div>
+              </>
+            )}
             <div className="w-px h-5 bg-line mx-0.5" />
             <div className="inline-flex items-center gap-0.5 shrink-0">
               {(['straight', 'curved'] as const).map((cm) => (

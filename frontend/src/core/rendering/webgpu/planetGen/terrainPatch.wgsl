@@ -441,6 +441,7 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
       let a = seg.aAndWidth.xyz;
       let b = seg.bAndType.xyz;
       let rType = roadSegmentType(seg);
+      if (isBridgeRoadType(rType)) { continue; }
       let effW = max(seg.aAndWidth.w, minVisW);
       let mid = (a + b) * 0.5;
       if (length(dCity - mid) > length(b - a) * 0.5 + effW * 1.6) { continue; }
@@ -457,6 +458,18 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
         roadAlongM = dAndA.y * u.anchorDir.w;
       }
     }
+    let invRDome = 1.0 / max(u.anchorDir.w, 1000.0);
+    var insideAnyDomeShell = false;
+    for (var dsi: u32 = 0u; dsi < cityCount; dsi = dsi + 1u) {
+      let dscp = settlement.cities[dsi];
+      let dsFlags = cityPointFlags(dscp);
+      if ((dsFlags & CITY_FLAG_DOME_SHELL) == 0u || (dsFlags & CITY_FLAG_BLUEPRINT) != 0u) { continue; }
+      let dsR = clamp(dscp.dirAndCore.w, 180.0 * invRDome, 1350.0 * invRDome);
+      if (length(dCity - dscp.dirAndCore.xyz) < dsR * 0.98) {
+        insideAnyDomeShell = true;
+        break;
+      }
+    }
     for (var ci: u32 = 0u; ci < cityCount; ci = ci + 1u) {
       let cp = settlement.cities[ci];
       let cFlags = cityPointFlags(cp);
@@ -464,6 +477,21 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
       let isRuralPaint = (cFlags & (CITY_FLAG_PAINT_AGRI | CITY_FLAG_PAINT_SOLAR | CITY_FLAG_PAINT_MINE)) != 0u || isIndBrush;
       let cConstr = (cFlags & CITY_FLAG_UNDER_CONSTRUCTION) != 0u;
       let cBlue = (cFlags & CITY_FLAG_BLUEPRINT) != 0u;
+      if ((cFlags & CITY_FLAG_DOME_SHELL) != 0u) {
+        let domeR = max(cp.dirAndCore.w, 0.00028);
+        let dmDist = length(dCity - cp.dirAndCore.xyz);
+        if (dmDist < domeR * 1.06) {
+          let ringT = smoothstep(domeR * 0.93, domeR * 0.97, dmDist) * (1.0 - smoothstep(domeR * 0.99, domeR * 1.03, dmDist));
+          bestDomeRing = max(bestDomeRing, ringT);
+          bestDome = max(bestDome, ringT * 0.85);
+          if (cConstr) { constructingMask = max(constructingMask, ringT); }
+          if (cBlue) { blueprintMask = max(blueprintMask, ringT); }
+        }
+        continue;
+      }
+      if ((cFlags & CITY_FLAG_DOME_CLIPPED) != 0u && !insideAnyDomeShell) {
+        continue;
+      }
       if (cityPointLandmarkType(cp) > 0u) {
         if ((cFlags & CITY_FLAG_FLOATING) == 0u) {
           let padR = max(cp.radiiAndMeta.x, 0.00028);
@@ -536,6 +564,7 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
         for (var lri: u32 = rOff; lri < rEnd; lri = lri + 1u) {
           let seg = settlement.roads[lri];
           let rType = roadSegmentType(seg);
+          if (isBridgeRoadType(rType) && isOceanRoadT) { continue; }
           let effW = max(seg.aAndWidth.w, minVisW * 0.72);
           let a = seg.aAndWidth.xyz;
           let b = seg.bAndType.xyz;

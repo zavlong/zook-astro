@@ -660,7 +660,7 @@ export function buildLandmarkVariant(
       break;
     }
 
-    default: {
+    case 47: {
       // 47 — High-Voltage Transmission Pylon: concrete footing, tapered lattice tower, dual cross-arms, insulators & amber beacon
       pushBox(verts, inds, 0, 0, -0.78, 0.06, 0.18, 0.18, MAT_CONCRETE, MAT_CONCRETE);
       pushLatticeTower(verts, inds, 0, 0, 0.06, 0.96, 0.15, 0.048, simple ? 2 : 5, MAT_METAL, 0.016);
@@ -682,6 +682,111 @@ export function buildLandmarkVariant(
       }
       // Crown amber aviation warning beacon
       pushBox(verts, inds, 0, 0, 0.96, 1.00, 0.032, 0.032, MAT_BEACON, MAT_BEACON);
+      break;
+    }
+
+    case 48: {
+      // 48 — Steel Tied-Arch Bridge Span (parabolic overhead arch ribs, vertical hanger rods, wind bracing, asphalt deck Y=0)
+      pushBox(verts, inds, 0, 0, -0.10, 0.0, 0.22, 0.54, MAT_CONCRETE, MAT_CONCRETE);
+      pushBox(verts, inds, -0.21, 0, 0.0, 0.055, 0.024, 0.54, MAT_CONCRETE, MAT_CONCRETE);
+      pushBox(verts, inds, 0.21, 0, 0.0, 0.055, 0.024, 0.54, MAT_CONCRETE, MAT_CONCRETE);
+      // Twin deep piers at z = -0.46 anchoring into seafloor/valley
+      pushBox(verts, inds, -0.13, -0.46, -1.80, -0.10, 0.056, 0.072, MAT_CONCRETE, MAT_CONCRETE);
+      pushBox(verts, inds, 0.13, -0.46, -1.80, -0.10, 0.056, 0.072, MAT_CONCRETE, MAT_CONCRETE);
+      pushBox(verts, inds, 0, -0.46, -0.19, -0.09, 0.22, 0.092, MAT_CONCRETE, MAT_CONCRETE);
+
+      const archSegs = simple ? 4 : 6;
+      const archY = (z: number) => 0.04 + 0.54 * Math.max(0, 1 - (z / 0.50) * (z / 0.50));
+      for (const sx of [-0.22, 0.22]) {
+        for (let i = 0; i < archSegs; i++) {
+          const z0 = -0.50 + (i / archSegs) * 1.0;
+          const z1 = -0.50 + ((i + 1) / archSegs) * 1.0;
+          const y0 = archY(z0);
+          const y1 = archY(z1);
+          pushStrut(verts, inds, [sx, y0, z0], [sx, y1, z1], 0.028, MAT_METAL);
+          if (i > 0) {
+            // Vertical tension hanger rod down to deck edge
+            pushStrut(verts, inds, [sx, y0, z0], [sx * 0.96, 0.02, z0], simple ? 0.011 : 0.008, MAT_METAL);
+          }
+        }
+      }
+      // Lateral overhead wind-bracing struts near the crown
+      const braceZs = simple ? [0.0] : [-0.22, 0.0, 0.22];
+      for (const bz of braceZs) {
+        const by = archY(bz);
+        pushStrut(verts, inds, [-0.22, by, bz], [0.22, by, bz], 0.016, MAT_METAL);
+        if (!simple && bz < 0.2) {
+          const bz2 = bz + 0.22;
+          pushStrut(verts, inds, [-0.22, by, bz], [0.22, archY(bz2), bz2], 0.011, MAT_METAL);
+          pushStrut(verts, inds, [0.22, by, bz], [-0.22, archY(bz2), bz2], 0.011, MAT_METAL);
+        }
+      }
+      // Warm sodium deck beacons
+      pushBox(verts, inds, -0.22, 0, 0.56, 0.61, 0.024, 0.024, MAT_BEACON, MAT_BEACON);
+      pushBox(verts, inds, 0.22, 0, 0.56, 0.61, 0.024, 0.024, MAT_BEACON, MAT_BEACON);
+      break;
+    }
+
+    case 49: {
+      // 49 — Precast Concrete Highway Viaduct Span (sleek cantilevered deck, central box spine, hammerhead T-pier, median LEDs — no towers!)
+      pushBox(verts, inds, 0, 0, -0.07, 0.0, 0.23, 0.54, MAT_CONCRETE, MAT_CONCRETE);
+      pushBox(verts, inds, 0, 0, -0.18, -0.07, 0.13, 0.54, MAT_CONCRETE, MAT_CONCRETE);
+      // Solid concrete crash barriers
+      pushBox(verts, inds, -0.22, 0, 0.0, 0.065, 0.022, 0.54, MAT_CONCRETE, MAT_CONCRETE);
+      pushBox(verts, inds, 0.22, 0, 0.0, 0.065, 0.022, 0.54, MAT_CONCRETE, MAT_CONCRETE);
+      // Single central hammerhead concrete T-pier at z = -0.44
+      pushBox(verts, inds, 0, -0.44, -1.80, -0.18, 0.075, 0.088, MAT_CONCRETE, MAT_CONCRETE);
+      pushBox(verts, inds, 0, -0.44, -0.24, -0.15, 0.18, 0.095, MAT_CONCRETE, MAT_CONCRETE);
+      if (!simple) {
+        pushBox(verts, inds, 0, -0.44, -0.32, -0.24, 0.125, 0.082, MAT_CONCRETE, MAT_CONCRETE);
+        pushBox(verts, inds, 0, -0.44, -0.62, -0.54, 0.105, 0.098, MAT_CONCRETE, MAT_CONCRETE);
+      }
+      // Sleek median streetlamp posts with warm LED fixtures
+      for (const lz of [-0.22, 0.22]) {
+        pushBox(verts, inds, 0, lz, 0.0, 0.15, 0.011, 0.011, MAT_METAL, MAT_METAL);
+        pushBox(verts, inds, 0, lz, 0.15, 0.175, 0.045, 0.016, MAT_BEACON, MAT_BEACON);
+      }
+      break;
+    }
+
+    default: {
+      // 50 — Heavy Industrial Steel Through-Truss Bridge Span (tall steel truss cage, X-diagonals, overhead X-braced portals, amber beacons)
+      pushBox(verts, inds, 0, 0, -0.10, 0.0, 0.22, 0.54, MAT_CONCRETE, MAT_CONCRETE);
+      pushBox(verts, inds, -0.21, 0, 0.0, 0.055, 0.024, 0.54, MAT_CONCRETE, MAT_CONCRETE);
+      pushBox(verts, inds, 0.21, 0, 0.0, 0.055, 0.024, 0.54, MAT_CONCRETE, MAT_CONCRETE);
+      // Heavy twin masonry/concrete piers at z = -0.46 + pier cap & cross-beam
+      pushBox(verts, inds, -0.13, -0.46, -1.80, -0.10, 0.064, 0.084, MAT_CONCRETE, MAT_CONCRETE);
+      pushBox(verts, inds, 0.13, -0.46, -1.80, -0.10, 0.064, 0.084, MAT_CONCRETE, MAT_CONCRETE);
+      pushBox(verts, inds, 0, -0.46, -0.20, -0.09, 0.24, 0.105, MAT_CONCRETE, MAT_CONCRETE);
+      pushBox(verts, inds, 0, -0.46, -0.68, -0.58, 0.17, 0.072, MAT_CONCRETE, MAT_CONCRETE);
+
+      // Beefy top steel truss chords
+      pushBox(verts, inds, -0.225, 0, 0.43, 0.48, 0.026, 0.54, MAT_METAL, MAT_METAL);
+      pushBox(verts, inds, 0.225, 0, 0.43, 0.48, 0.026, 0.54, MAT_METAL, MAT_METAL);
+      const zs = [-0.50, -0.25, 0.0, 0.25, 0.50];
+      for (const sx of [-0.225, 0.225]) {
+        for (let i = 0; i < zs.length; i++) {
+          pushStrut(verts, inds, [sx, 0.04, zs[i]], [sx, 0.45, zs[i]], 0.020, MAT_METAL);
+          if (i < zs.length - 1) {
+            pushStrut(verts, inds, [sx, 0.04, zs[i]], [sx, 0.45, zs[i + 1]], 0.015, MAT_METAL);
+            if (!simple) {
+              pushStrut(verts, inds, [sx, 0.45, zs[i]], [sx, 0.04, zs[i + 1]], 0.015, MAT_METAL);
+            }
+          }
+        }
+      }
+      // Overhead X-braced portal frames at z = -0.50, 0.0, 0.50
+      const portalZs = simple ? [-0.50, 0.50] : [-0.50, 0.0, 0.50];
+      for (const pz of portalZs) {
+        pushBox(verts, inds, 0, pz, 0.44, 0.48, 0.24, 0.028, MAT_METAL, MAT_METAL);
+        if (!simple) {
+          pushStrut(verts, inds, [-0.225, 0.34, pz], [0.225, 0.46, pz], 0.013, MAT_METAL);
+          pushStrut(verts, inds, [0.225, 0.34, pz], [-0.225, 0.46, pz], 0.013, MAT_METAL);
+        }
+      }
+      // Amber clearance beacons on overhead crown
+      pushBox(verts, inds, -0.225, 0, 0.48, 0.53, 0.026, 0.026, MAT_BEACON, MAT_BEACON);
+      pushBox(verts, inds, 0.225, 0, 0.48, 0.53, 0.026, 0.026, MAT_BEACON, MAT_BEACON);
       break;
     }
   }

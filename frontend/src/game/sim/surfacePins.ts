@@ -12,6 +12,9 @@ import type { CityLandmarkType, CityPoint } from '../../core/rendering/webgpu/pl
 import {
   MAX_ROAD_SEGMENTS,
   ROAD_TYPE_ARTERIAL,
+  ROAD_TYPE_BRIDGE_ARCH,
+  ROAD_TYPE_BRIDGE_TRUSS,
+  ROAD_TYPE_BRIDGE_VIADUCT,
   ROAD_TYPE_CAUSEWAY,
   ROAD_TYPE_DOMED_CORRIDOR,
   ROAD_TYPE_HIGHWAY,
@@ -36,6 +39,7 @@ import { computeUtilityLineCost, doesTileRequireOxygenGrid } from './simCitySpat
 import type {
   DistrictType,
   GameState,
+  SurfaceBridgeStyle,
   SurfacePin,
   SurfacePinKind,
   SurfacePinSubVariant,
@@ -64,13 +68,13 @@ export interface SurfacePinSpec {
 export const SURFACE_PIN_CATALOG: Record<SurfacePinKind, SurfacePinSpec> = {
   dome_core: {
     id: 'dome_core',
-    label: 'Dome Core',
+    label: 'Pressurized Dome',
     shortLabel: 'Dome',
     category: 'hub',
-    defaultRadiusRad: 0.022,
-    defaultRadiusM: 440,
+    defaultRadiusRad: 0.025,
+    defaultRadiusM: 520,
     baseMW: -8,
-    basePopCap: 250_000,
+    basePopCap: 0,
     baseUpkeep: 2.0,
     accentHex: '#38bdf8',
   },
@@ -402,13 +406,27 @@ export function scorePinSuitability(
       (pad) => Math.acos(Math.max(-1, Math.min(1, dot3(nDir, pad.localDir)))) <= pad.radiusRad * 1.1
     )
   );
-  const effectiveFlatness = isFlattened ? Math.max(s.flatness, 0.88) : s.flatness;
+  const coveringDome =
+    kind !== 'dome_core'
+      ? cell.surfacePins?.find(
+          (p) =>
+            p.kind === 'dome_core' &&
+            !p.isDraft &&
+            Math.acos(Math.max(-1, Math.min(1, dot3(nDir, p.localDir)))) <= p.radiusRad * 0.94
+        )
+      : undefined;
+  const isInsideCraterDome = coveringDome?.subVariant === 'crater_dome';
+  const effectiveFlatness = isFlattened
+    ? Math.max(s.flatness, 0.88)
+    : isInsideCraterDome
+      ? Math.max(s.flatness, 0.55)
+      : s.flatness;
   const effectiveSlope = isFlattened ? Math.min(s.slope, 0.08) : s.slope;
 
   let suitable = true;
   let score = 0.5;
-  let reason = isFlattened ? 'Flattened pad' : 'Suitable terrain';
-  let upkeepMult = 1.0;
+  let reason = isFlattened ? 'Flattened pad' : coveringDome ? 'Pressurized dome interior' : 'Suitable terrain';
+  let upkeepMult = coveringDome && doesTileRequireOxygenGrid(cell, body) ? 0.70 : 1.0;
 
   if (isFloatingWaterPinKind(kind)) {
     if (s.isIce) {
@@ -493,22 +511,29 @@ export function scorePinSuitability(
         reason = isFlattened ? 'Flattened hydroponics' : 'Enclosed hydroponic greenhouses';
       }
     } else if (
-      s.isIce ||
-      doesTileRequireOxygenGrid(cell, body) ||
-      body.pressureBar < 0.35 ||
-      s.tempK < 268 ||
-      s.tempK > 325
+      !coveringDome &&
+      (s.isIce ||
+        doesTileRequireOxygenGrid(cell, body) ||
+        body.pressureBar < 0.35 ||
+        s.tempK < 268 ||
+        s.tempK > 325)
     ) {
       suitable = false;
       score = 0;
-      reason = 'Locked: hostile climate — use Hydroponic Greenhouses';
+      reason = 'Locked: hostile climate — use Hydroponic Greenhouses or a Dome';
     } else if (effectiveFlatness < 0.20) {
       suitable = false;
       score = 0.1;
       reason = 'Too steep for fields';
     } else {
-      score = Math.min(1, s.moisture * 0.5 + hab * 0.4 + effectiveFlatness * 0.2);
-      reason = isFlattened ? 'Flattened field' : s.moisture > 0.45 ? 'Irrigable fertile basin' : 'Arid — needs hydroponics';
+      score = Math.min(1, (coveringDome ? 0.72 : s.moisture * 0.5 + hab * 0.4) + effectiveFlatness * 0.2);
+      reason = coveringDome
+        ? 'Pressurized dome interior'
+        : isFlattened
+          ? 'Flattened field'
+          : s.moisture > 0.45
+            ? 'Irrigable fertile basin'
+            : 'Arid — needs hydroponics';
     }
   } else if (kind === 'solar_brush') {
     if (effectiveFlatness < 0.20) {
@@ -544,6 +569,10 @@ export function scorePinSuitability(
   let sitingBonusPct: number | undefined;
   let sitingBonusReason: string | undefined;
   if (suitable) {
+    if (coveringDome && doesTileRequireOxygenGrid(cell, body)) {
+      sitingBonusPct = 15;
+      sitingBonusReason = 'Pressurized dome shelter';
+    }
     if (kind === 'mining_rig' || kind === 'deep_mine') {
       const ore = cell.potentials?.ore ?? 0.4;
       if (effectiveSlope >= 0.10 || ore >= 0.60) {
@@ -1134,9 +1163,9 @@ export function surfacePinsToCityPoints(
       ? [...playerPins, ...buildPregeneratedCityPins(body, cell, opts?.worldSeed ?? 2000, R)]
       : playerPins;
     const isFloatingTile = Boolean(cell.isOcean);
-    const baseDomed = Boolean(
-      cell.isIce || (cell.habitability ?? 0.25) < 0.55 || body.pressureBar < 0.35
-    );
+    const cellDomes = pins.filter((d) => d.kind === 'dome_core' && !d.isDraft);
+    const findCoveringDome = (dir: readonly [number, number, number]) =>
+      cellDomes.find((d) => Math.acos(Math.max(-1, Math.min(1, dot3(dir, d.localDir)))) <= d.radiusRad * 0.98);
 
     for (let i = 0; i < pins.length; i++) {
       const p = pins[i];
@@ -1166,18 +1195,19 @@ export function surfacePinsToCityPoints(
           name,
         });
       } else if (p.kind === 'dome_core') {
-        const coreR = (440 * hubScale) / R;
-        const subR = (960 * hubScale) / R;
+        // Standalone pressurized geodesic dome shell — never auto-spawns city buildings inside!
+        const domeR = clampPinRad(p.radiusRad, 520, 180, 1350, R);
         out.push({
           dir: p.localDir,
           lat: p.lat,
           lon: p.lon,
-          coreRadius: coreR,
-          suburbRadius: subR,
-          radiusRad: subR,
+          coreRadius: domeR,
+          suburbRadius: domeR,
+          radiusRad: domeR,
           seed,
           isFloating: isFloatingTile,
           isDomed: true,
+          isDomeShell: true,
           buildState,
           name,
         });
@@ -1191,7 +1221,7 @@ export function surfacePinsToCityPoints(
           radiusRad: 720 / R,
           seed,
           isFloating: isFloatingTile,
-          isDomed: baseDomed,
+          isDomed: false,
           hasSpaceport: true,
           spaceportPos: p.localDir,
           spaceportRadius: 360 / R,
@@ -1199,22 +1229,29 @@ export function surfacePinsToCityPoints(
           name,
         });
       } else if (p.kind === 'downtown_seed') {
-        const coreR = clampPinRad(p.radiusRad, 580, 420, 900, R) * hubScale;
-        const subR = Math.min(2200 / R, coreR * 2.55);
+        const coveringDome = findCoveringDome(p.localDir);
+        const baseCoreR = clampPinRad(p.radiusRad, 580, 160, 1150, R);
+        const coreR = p.isManual ? baseCoreR : baseCoreR * hubScale;
+        let subR = Math.min(2200 / R, coreR * 2.55);
+        if (coveringDome) {
+          subR = Math.min(subR, coveringDome.radiusRad * 1.05);
+        }
         out.push({
           dir: p.localDir,
           lat: p.lat,
           lon: p.lon,
-          coreRadius: coreR,
+          coreRadius: coveringDome ? Math.min(coreR, coveringDome.radiusRad * 0.94) : coreR,
           suburbRadius: subR,
           radiusRad: subR,
           seed,
           isFloating: isFloatingTile,
-          isDomed: baseDomed,
+          isDomed: false,
+          isDomeClipped: Boolean(coveringDome),
           buildState,
           name,
         });
       } else if (p.kind === 'residential_brush') {
+        const coveringDome = findCoveringDome(p.localDir);
         const subR = clampPinRad(p.radiusRad, 1100, 250, 4500, R);
         out.push({
           dir: p.localDir,
@@ -1225,12 +1262,14 @@ export function surfacePinsToCityPoints(
           radiusRad: subR,
           seed,
           isFloating: isFloatingTile,
-          isDomed: baseDomed,
+          isDomed: false,
+          isDomeClipped: Boolean(coveringDome),
           paintZone: 'suburb',
           buildState,
           name,
         });
       } else if (p.kind === 'industrial_brush') {
+        const coveringDome = findCoveringDome(p.localDir);
         const rad = clampPinRad(p.radiusRad, 1200, 250, 5000, R);
         out.push({
           dir: p.localDir,
@@ -1241,12 +1280,14 @@ export function surfacePinsToCityPoints(
           radiusRad: rad,
           seed,
           isFloating: isFloatingTile,
-          isDomed: baseDomed,
+          isDomed: false,
+          isDomeClipped: Boolean(coveringDome),
           paintZone: 'industrial',
           buildState,
           name,
         });
       } else if (p.kind === 'agriculture_brush') {
+        const coveringDome = findCoveringDome(p.localDir);
         const rad = clampPinRad(p.radiusRad, 1350, 250, 5000, R);
         out.push({
           dir: p.localDir,
@@ -1257,6 +1298,7 @@ export function surfacePinsToCityPoints(
           radiusRad: rad,
           seed,
           isFloating: isFloatingTile,
+          isDomeClipped: Boolean(coveringDome),
           paintZone: 'agri',
           buildState,
           name,
@@ -1339,9 +1381,18 @@ function slerpCurvePoints(
   return pts;
 }
 
-function mapSurfaceRoadKind(kind: SurfaceRoadKind, elevationMode?: SurfaceRoadElevationMode) {
+function mapSurfaceRoadKind(
+  kind: SurfaceRoadKind,
+  elevationMode?: SurfaceRoadElevationMode,
+  bridgeStyle?: SurfaceBridgeStyle
+) {
   const mode: SurfaceRoadElevationMode = elevationMode ?? (kind === 'bridge' ? 'bridge' : 'ground');
-  if (mode === 'bridge') return ROAD_TYPE_CAUSEWAY;
+  if (mode === 'bridge') {
+    if (bridgeStyle === 'arch') return ROAD_TYPE_BRIDGE_ARCH;
+    if (bridgeStyle === 'viaduct') return ROAD_TYPE_BRIDGE_VIADUCT;
+    if (bridgeStyle === 'truss') return ROAD_TYPE_BRIDGE_TRUSS;
+    return ROAD_TYPE_CAUSEWAY;
+  }
   if (mode === 'tunnel') return ROAD_TYPE_TUNNEL;
   if (kind === 'arterial') return ROAD_TYPE_ARTERIAL;
   if (kind === 'corridor') return ROAD_TYPE_DOMED_CORRIDOR;
@@ -1490,6 +1541,7 @@ export function surfaceRoadStrokeToSegments(
     widthM: number;
     curveMode?: SurfaceRoadCurveMode;
     elevationMode?: SurfaceRoadElevationMode;
+    bridgeStyle?: SurfaceBridgeStyle;
   },
   resolvedRadiusM: number,
   maxSegments = MAX_ROAD_SEGMENTS - 1
@@ -1498,7 +1550,7 @@ export function surfaceRoadStrokeToSegments(
   const segs: RoadSegment[] = [];
   const mode: SurfaceRoadElevationMode =
     stroke.elevationMode ?? (stroke.roadType === 'bridge' ? 'bridge' : 'ground');
-  const roadType = mapSurfaceRoadKind(stroke.roadType, mode);
+  const roadType = mapSurfaceRoadKind(stroke.roadType, mode, stroke.bridgeStyle);
   const widthRad = stroke.widthM / R;
 
   if (stroke.curveMode === 'curved' && stroke.points.length >= 2) {
@@ -1554,6 +1606,7 @@ export function buildSurfacePinRoadNetwork(
     widthM: number;
     curveMode?: SurfaceRoadCurveMode;
     elevationMode?: SurfaceRoadElevationMode;
+    bridgeStyle?: SurfaceBridgeStyle;
   } | null,
   previewUtility?: {
     points: readonly [number, number, number][];
@@ -1625,7 +1678,7 @@ export function buildSurfacePinRoadNetwork(
   // 3. Single innermost perimeter polygon ring around city/dome/spaceport hubs (ZERO outer rings or spokes)
   for (let i = 0; i < sites.length; i++) {
     const site = sites[i];
-    if (site.paintZone || (site.landmarkType ?? 0) > 0) continue;
+    if (site.paintZone || site.isDomeShell || (site.landmarkType ?? 0) > 0) continue;
     const avail = maxUsable - roadSegments.length;
     if (avail <= 0) break;
 
@@ -1633,11 +1686,18 @@ export function buildSurfacePinRoadNetwork(
     const ref: [number, number, number] = Math.abs(c[1]) > 0.9 ? [1, 0, 0] : [0, 1, 0];
     const east = normalizeDir3(cross3(ref, c));
     const north = normalizeDir3(cross3(c, east));
-    const ringR = site.hasSpaceport
+    let ringR = site.hasSpaceport
       ? (site.spaceportRadius ?? 360 / R) * 1.06
       : site.isDomed
         ? Math.min(site.coreRadius * 0.96, 520 / R)
         : Math.max(site.coreRadius * 0.92, 220 / R);
+    if (site.isDomeClipped) {
+      const domeSite = sites.find((s) => s.isDomeShell && s.buildState !== 'blueprint' && Math.acos(Math.max(-1, Math.min(1, dot3(c, s.dir)))) <= s.coreRadius * 0.98);
+      if (domeSite) {
+        const distToDome = Math.acos(Math.max(-1, Math.min(1, dot3(c, domeSite.dir))));
+        ringR = Math.min(ringR, Math.max(90 / R, (domeSite.coreRadius - distToDome) * 0.84));
+      }
+    }
     const sides = 6;
     const widthRad = 9 / R;
     const roadType = site.isDomed || isDomedWorld ? ROAD_TYPE_DOMED_CORRIDOR : ROAD_TYPE_ARTERIAL;

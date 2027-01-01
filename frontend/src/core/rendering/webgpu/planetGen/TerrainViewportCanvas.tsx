@@ -124,6 +124,11 @@ export interface TerrainViewportCanvasHandle {
   capturePngDataUrl: () => string | null;
   resetCamera: () => void;
   pickScreenToDir: (clientX: number, clientY: number) => [number, number, number] | null;
+  projectWorldBrushEllipse: (
+    clientX: number,
+    clientY: number,
+    radiusM: number
+  ) => { widthPx: number; heightPx: number; heightM: number } | null;
   getCenterDir: () => [number, number, number];
   getResolvedRadiusM: () => number;
   focusOnDir: (dir: [number, number, number], targetOrbitDistM?: number) => void;
@@ -157,8 +162,13 @@ export interface TerrainViewportCanvasProps {
   citySites?: readonly CityPoint[];
   roadSegments?: readonly RoadSegment[];
   interCityRoadCount?: number;
-  /** Auto-leveling hub skirts & manual Terraform flatten pads (up to 32). */
-  flattenPads?: ReadonlyArray<{ dir: [number, number, number]; radiusRad: number }>;
+  /** Auto-leveling hub skirts & chronological manual Terraform pads (up to 64). */
+  flattenPads?: ReadonlyArray<{
+    dir: [number, number, number];
+    radiusRad: number;
+    mode?: 'flatten' | 'raise' | 'lower' | 'level';
+    targetHeightM?: number;
+  }>;
   /** Optional architectural theme style override (`1, 5, 6, 7, 8`). */
   archStyleOverride?: number | null;
   /** Optional density cap tech-level override (`0.25 = Low-Rise`, `0.65 = Mid-Rise`, `1.0 = High-Rise`). */
@@ -856,6 +866,85 @@ export const TerrainViewportCanvas = React.forwardRef<
         const dLen = Math.hypot(dx, dy, dz) || 1;
         return [dx / dLen, dy / dLen, dz / dLen];
       },
+      projectWorldBrushEllipse: (
+        clientX: number,
+        clientY: number,
+        radiusM: number
+      ): { widthPx: number; heightPx: number; heightM: number } | null => {
+        const canvas = canvasRef.current;
+        const g = gpuRef.current;
+        if (!canvas || !g) return null;
+        const rect = canvas.getBoundingClientRect();
+        if (rect.width <= 0 || rect.height <= 0) return null;
+        const nx = ((clientX - rect.left) / rect.width) * 2 - 1;
+        const ny = 1 - ((clientY - rect.top) / rect.height) * 2;
+        const im = g.invVpMat;
+        const unproject = (nz: number): [number, number, number] => {
+          const x = im[0] * nx + im[4] * ny + im[8] * nz + im[12];
+          const y = im[1] * nx + im[5] * ny + im[9] * nz + im[13];
+          const z = im[2] * nx + im[6] * ny + im[10] * nz + im[14];
+          const w = im[3] * nx + im[7] * ny + im[11] * nz + im[15] || 1;
+          return [x / w, y / w, z / w];
+        };
+        const pNear = unproject(1.0);
+        const pMid = unproject(0.5);
+        const rx = pMid[0] - pNear[0];
+        const ry = pMid[1] - pNear[1];
+        const rz = pMid[2] - pNear[2];
+        const rLen = Math.hypot(rx, ry, rz) || 1;
+        const rayX = rx / rLen;
+        const rayY = ry / rLen;
+        const rayZ = rz / rLen;
+        if (Math.abs(rayY) < 1e-4) return null;
+
+        const s = stateRef.current;
+        const planeY = g.terrainF32[105] + s.groundHeightM;
+        const t = planeY / rayY;
+        if (!(t > 0 && t < 180_000)) return null;
+
+        const hx = t * rayX;
+        const hy = t * rayY;
+        const hz = t * rayZ;
+        const hitE = hx - g.terrainF32[104];
+        const hitN = -(hz - g.terrainF32[106]);
+
+        const fwdLen = Math.hypot(rayX, rayZ) || 1;
+        const fx = rayX / fwdLen;
+        const fz = rayZ / fwdLen;
+        const sx = -fz;
+        const sz = fx;
+
+        const m = g.vpMat;
+        const projectPx = (wx: number, wy: number, wz: number): [number, number] | null => {
+          const cx = m[0] * wx + m[4] * wy + m[8] * wz + m[12];
+          const cy = m[1] * wx + m[5] * wy + m[9] * wz + m[13];
+          const cw = m[3] * wx + m[7] * wy + m[11] * wz + m[15];
+          if (!(cw > 1e-3)) return null;
+          return [((cx / cw) * 0.5 + 0.5) * rect.width, (0.5 - (cy / cw) * 0.5) * rect.height];
+        };
+
+        const rM = Math.max(5, radiusM);
+        const pR1 = projectPx(hx + sx * rM, hy, hz + sz * rM);
+        const pR2 = projectPx(hx - sx * rM, hy, hz - sz * rM);
+        const pF1 = projectPx(hx + fx * rM, hy, hz + fz * rM);
+        const pF2 = projectPx(hx - fx * rM, hy, hz - fz * rM);
+        const rawW = pR1 && pR2 ? Math.hypot(pR1[0] - pR2[0], pR1[1] - pR2[1]) : 48;
+        const rawH = pF1 && pF2 ? Math.hypot(pF1[0] - pF2[0], pF1[1] - pF2[1]) : rawW * 0.7;
+
+        let heightM = s.groundHeightM;
+        if (s.centerHeights) {
+          const relE = hitE - s.centerHeightsOriginE;
+          const relN = hitN - s.centerHeightsOriginN;
+          if (Math.abs(relE) <= 1800 && Math.abs(relN) <= 1800) {
+            heightM = sampleCenterHeightBilinear(s.centerHeights, g.res.centerGridCoords, relE, relN);
+          }
+        }
+        return {
+          widthPx: clamp(rawW, 10, 2400),
+          heightPx: clamp(rawH, 10, 2400),
+          heightM,
+        };
+      },
       getCenterDir: (): [number, number, number] => {
         const s = stateRef.current;
         return [s.frame.anchorDir[0], s.frame.anchorDir[1], s.frame.anchorDir[2]];
@@ -940,7 +1029,7 @@ export const TerrainViewportCanvas = React.forwardRef<
           usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
         });
         const bakeBuf = ctx.device.createBuffer({
-          size: 704,
+          size: 2240,
           usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
         });
         const ringMetaBuf = ctx.device.createBuffer({
@@ -1069,7 +1158,7 @@ export const TerrainViewportCanvas = React.forwardRef<
           ],
         });
         const skyStaging = new ArrayBuffer(352);
-        const bakeStaging = new ArrayBuffer(704);
+        const bakeStaging = new ArrayBuffer(2240);
         const ringMetaStaging = new ArrayBuffer(CLIPMAP_RING_META_BYTE_LENGTH);
         const terrainStaging = new ArrayBuffer(480);
 
@@ -1690,8 +1779,11 @@ export const TerrainViewportCanvas = React.forwardRef<
         let citySig = '';
         if (p.citySites && p.citySites.length > 0) {
           let sum = 0;
+          let solidCount = 0;
           for (let i = 0; i < p.citySites.length; i++) {
             const c = p.citySites[i];
+            if (c.isDomeShell && c.buildState === 'blueprint') continue;
+            solidCount++;
             sum +=
               c.lat * 1.3 +
               c.lon * 2.1 +
@@ -1701,18 +1793,25 @@ export const TerrainViewportCanvas = React.forwardRef<
               (c.hasSpaceport ? 13 : 0) +
               (c.paintZone === 'agri' ? 19 : c.paintZone === 'solar' ? 23 : c.paintZone === 'mine' ? 29 : c.paintZone === 'suburb' ? 31 : 0);
           }
-          citySig = `${p.citySites.length}:${sum.toFixed(4)}`;
+          citySig = `${solidCount}:${sum.toFixed(4)}`;
         }
         const customHeightmapTex = p.params.customHeightmapUrl
           ? getOrCreateGpuHeightmapTexture(g.ctx.device, p.params.customHeightmapUrl)
           : null;
         let flattenSig = '';
         if (p.flattenPads && p.flattenPads.length > 0) {
-          const nPad = Math.min(32, p.flattenPads.length);
+          const nPad = Math.min(64, p.flattenPads.length);
           let fsum = 0;
           for (let i = 0; i < nPad; i++) {
             const fp = p.flattenPads[i];
-            fsum += fp.dir[0] * 1.7 + fp.dir[1] * 2.3 + fp.dir[2] * 3.1 + fp.radiusRad * 97;
+            const mCode = fp.mode === 'raise' ? 1 : fp.mode === 'lower' ? 2 : fp.mode === 'level' ? 3 : 0;
+            fsum +=
+              fp.dir[0] * 1.7 +
+              fp.dir[1] * 2.3 +
+              fp.dir[2] * 3.1 +
+              fp.radiusRad * 97 +
+              mCode * 13.7 +
+              (fp.targetHeightM ?? 0) * 0.19;
           }
           flattenSig = `${nPad}:${fsum.toFixed(4)}`;
         }
@@ -1828,9 +1927,9 @@ export const TerrainViewportCanvas = React.forwardRef<
           bu[44] = clim.baseLayer >>> 0;
           bu[45] = clim.active ? 1 : 0;
           bu[46] = customHeightmapTex ? 1 : 0;
-          const padCount = p.flattenPads ? Math.min(32, p.flattenPads.length) : 0;
+          const padCount = p.flattenPads ? Math.min(64, p.flattenPads.length) : 0;
           bu[47] = padCount;
-          bf.fill(0, 48, 176);
+          bf.fill(0, 48, 560);
           for (let i = 0; i < padCount; i++) {
             const fp = p.flattenPads![i];
             const o = 48 + i * 4;
@@ -1838,6 +1937,12 @@ export const TerrainViewportCanvas = React.forwardRef<
             bf[o + 1] = fp.dir[1];
             bf[o + 2] = fp.dir[2];
             bf[o + 3] = fp.radiusRad;
+            const mo = 304 + i * 4;
+            const mCode = fp.mode === 'raise' ? 1 : fp.mode === 'lower' ? 2 : fp.mode === 'level' ? 3 : 0;
+            bf[mo + 0] = mCode;
+            bf[mo + 1] = fp.targetHeightM ?? (mCode === 1 || mCode === 2 ? 35 : 0);
+            bf[mo + 2] = 0;
+            bf[mo + 3] = 0;
           }
           g.ctx.device.queue.writeBuffer(g.bakeBuf, 0, g.bakeStaging);
         }

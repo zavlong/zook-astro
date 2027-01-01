@@ -61,7 +61,7 @@ struct ClipmapRingMeta {
   flags: vec4<u32>,
 };
 
-const CITY_VARIANT_COUNT: u32 = 48u;
+const CITY_VARIANT_COUNT: u32 = 51u;
 const CITY_MAX_PER_VAR: u32 = 65536u;
 const DOME_MAX_INSTANCES: u32 = 128u;
 const CITY_SCATTER_RADIUS_M: f32 = 3550.0;
@@ -347,12 +347,18 @@ fn cs_place_cities(@builtin(global_invocation_id) gid: vec3<u32>) {
       emitCityInst(27u + lmType, lPosE, lBaseY - lSinkM, lPosN, lmHeightM * lHScale, lmFootM, lYaw, lSeedMod);
     }
 
-    // Spawn 3D Modular Steel-Truss Bridge Spans (44u) & Cable-Stayed Pylons (45u) along ROAD_TYPE_CAUSEWAY segments
+    // Spawn 3D Bridge Spans (44u cable-stayed, 48u arch, 49u viaduct, 50u truss) & Pylons (45u) along bridge segments
     let hdrInterB = min(u32(max(0.0, settlement.roads[0].aAndWidth.x) + 0.5), MAX_ROAD_SEGMENTS - 1u);
     let hasOceanB = u.flags.y > 0.5 && u.planet.seaLevel > 0.001;
     for (var bri: u32 = 1u; bri <= hdrInterB; bri = bri + 1u) {
       let bSeg = settlement.roads[bri];
-      if (roadSegmentType(bSeg) != ROAD_TYPE_CAUSEWAY) { continue; }
+      let bType = roadSegmentType(bSeg);
+      if (!isBridgeRoadType(bType)) { continue; }
+      var spanVar: u32 = 44u;
+      var spanH: f32 = 44.0;
+      if (bType == ROAD_TYPE_BRIDGE_ARCH) { spanVar = 48u; spanH = 56.0; }
+      else if (bType == ROAD_TYPE_BRIDGE_VIADUCT) { spanVar = 49u; spanH = 44.0; }
+      else if (bType == ROAD_TYPE_BRIDGE_TRUSS) { spanVar = 50u; spanH = 52.0; }
       let aDiffB = bSeg.aAndWidth.xyz - u.anchorDir.xyz;
       let bDiffB = bSeg.bAndType.xyz - u.anchorDir.xyz;
       let aE = dot(aDiffB, u.east.xyz) * Rsp;
@@ -416,9 +422,9 @@ fn cs_place_cities(@builtin(global_invocation_id) gid: vec3<u32>) {
         let sE = mix(aE, bE, tMid);
         let sN = mix(aN, bN, tMid);
         if (findClipmapRing(sE, sN).x < 0.0) { continue; }
-        emitCityInst(44u, sE, yMid, sN, 44.0, footM, bYaw, slopeTan);
+        emitCityInst(spanVar, sE, yMid, sN, spanH, footM, bYaw, slopeTan);
         let isInterior = numSpans < 3u || (si > 0u && si + 1u < numSpans);
-        if (isInterior && (bri + si) % 5u == 2u) {
+        if (bType == ROAD_TYPE_CAUSEWAY && isInterior && (bri + si) % 5u == 2u) {
           emitCityInst(45u, sE, yMid, sN, 74.0, max(spanLenM * 1.15, 58.0), bYaw, 0.35);
         }
       }
@@ -617,9 +623,40 @@ fn cs_place_cities(@builtin(global_invocation_id) gid: vec3<u32>) {
   var paintedSolar: f32 = 0.0;
   var paintedMine: f32 = 0.0;
   var paintedIndustrial: f32 = 0.0;
+  // Pre-pass: check whether this cell lies inside any standalone Pressurized Dome shell (skip blueprint previews!)
+  var insideAnyDomeShell = false;
+  var shellDomeMaxH: f32 = 1e6;
+  let dRShell = 1.0 / invR;
+  for (var dsi: u32 = 0u; dsi < cityCount; dsi = dsi + 1u) {
+    let dscp = settlement.cities[dsi];
+    let dsFlags = cityPointFlags(dscp);
+    if ((dsFlags & CITY_FLAG_DOME_SHELL) == 0u || (dsFlags & CITY_FLAG_BLUEPRINT) != 0u) { continue; }
+    let dsR = clamp(dscp.dirAndCore.w * dRShell, 180.0, 1350.0);
+    let dsDiff = dscp.dirAndCore.xyz - u.anchorDir.xyz;
+    let dsE = dot(dsDiff, u.east.xyz) * dRShell;
+    let dsN = dot(dsDiff, u.north.xyz) * dRShell;
+    let dsDist = length(vec2<f32>(posE - dsE, posN - dsN));
+    if (dsDist < dsR * 0.94) {
+      let dsH = max(135.0, dsR * 0.44);
+      let dsU = clamp(dsDist / max(dsR, 1.0), 0.0, 1.0);
+      let curMax = dsH * sqrt(max(0.08, 1.0 - dsU * dsU)) * 0.80;
+      if (!insideAnyDomeShell) {
+        insideAnyDomeShell = true;
+        shellDomeMaxH = curMax;
+      } else {
+        shellDomeMaxH = max(shellDomeMaxH, curMax);
+      }
+    }
+  }
   for (var ci: u32 = 0u; ci < cityCount; ci = ci + 1u) {
     let cp = settlement.cities[ci];
     let cFlags = cityPointFlags(cp);
+    if ((cFlags & CITY_FLAG_DOME_SHELL) != 0u) {
+      continue;
+    }
+    if ((cFlags & CITY_FLAG_DOME_CLIPPED) != 0u && !insideAnyDomeShell) {
+      continue;
+    }
     if (cityPointLandmarkType(cp) > 0u) {
       let lmDist = length(dir3D - cp.dirAndCore.xyz);
       if (lmDist < max(cp.radiiAndMeta.x, 180.0 * invR) * 1.15) {
@@ -724,24 +761,35 @@ fn cs_place_cities(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (roadBlocked) { return; }
     if (lf.x >= 0.08) { return; }
 
-    // Keep domed cities strictly enclosed inside their ~1 km main dome or 2 satellite domes
+    // Keep domed cities strictly enclosed inside their ~1 km main dome or 2 satellite domes (with height ceiling)
+    var domeMaxH: f32 = 1e6;
     if (hitDomed && !hitFloat && floatingMode < 1.5) {
       let dcp = settlement.cities[hitCityIdx];
       let dR = 1.0 / invR;
       let dCoreM = dcp.dirAndCore.w * dR;
       let dMainR = clamp(dCoreM * 1.10, 220.0, 580.0);
+      let dMainH = clamp(dMainR * 0.46, 85.0, 235.0);
       let dSubR = clamp(dMainR * 0.36, 95.0, 190.0);
+      let dSubH = dMainH * 0.46;
       let cDiff = dcp.dirAndCore.xyz - u.anchorDir.xyz;
       let cE = dot(cDiff, u.east.xyz) * dR;
       let cN = dot(cDiff, u.north.xyz) * dR;
-      var inAnyDome = length(vec2<f32>(posE - cE, posN - cN)) < dMainR * 0.94;
+      let mainDist = length(vec2<f32>(posE - cE, posN - cN));
+      var inAnyDome = mainDist < dMainR * 0.94;
+      if (inAnyDome) {
+        let uMain = clamp(mainDist / max(dMainR, 1.0), 0.0, 1.0);
+        domeMaxH = dMainH * sqrt(max(0.08, 1.0 - uMain * uMain)) * 0.80;
+      }
       if (!inAnyDome) {
         for (var dk: u32 = 0u; dk < 2u; dk = dk + 1u) {
           let sAng = dcp.radiiAndMeta.y * 6.2831853 + f32(dk) * 2.399963 + 0.7;
           let sE = cE + cos(sAng) * dMainR * 1.48;
           let sN = cN + sin(sAng) * dMainR * 1.48;
-          if (length(vec2<f32>(posE - sE, posN - sN)) < dSubR * 0.90) {
+          let subDist = length(vec2<f32>(posE - sE, posN - sN));
+          if (subDist < dSubR * 0.90) {
             inAnyDome = true;
+            let uSub = clamp(subDist / max(dSubR, 1.0), 0.0, 1.0);
+            domeMaxH = dSubH * sqrt(max(0.08, 1.0 - uSub * uSub)) * 0.80;
           }
         }
       }
@@ -770,7 +818,7 @@ fn cs_place_cities(@builtin(global_invocation_id) gid: vec3<u32>) {
       emitCityInst(23u, posE, baseY - 0.8, posN, 8.0, 44.0, 0.0, h.z);
     }
 
-    let keepProb = select(0.42, 0.88, isDt);
+    let keepProb = select(0.42, mix(0.46, 0.88, smoothstep(0.18, 0.72, techLevel)), isDt);
     if (hExtra > keepProb) { return; }
 
     let isIndPick = h.x < indBias * select(0.45, 0.32, isDt);
@@ -782,6 +830,10 @@ fn cs_place_cities(@builtin(global_invocation_id) gid: vec3<u32>) {
       else if (hExtra < keepProb * 0.75) { varId = 5u + ((baseG + 2u) % 5u); }
       else if (hExtra < keepProb * 0.90) { varId = 5u + ((baseG + 3u) % 5u); }
       else { varId = 5u + ((baseG + 1u) % 5u); }
+      // Swap needle-spire skyscraper archetypes for low-profile modular/civic blocks in small settlements
+      if (techLevel < 0.42 && (varId == 6u || varId == 7u)) {
+        varId = select(8u, 5u, h.y > 0.5);
+      }
     }
     if (hitIndComplex) {
       if (h.x < 0.34) { varId = 16u; }
@@ -794,20 +846,30 @@ fn cs_place_cities(@builtin(global_invocation_id) gid: vec3<u32>) {
       varId = select(12u, 21u, h.y > 0.5);
     }
 
-    let techScale = mix(1.0, select(1.35, 2.20, isDt), techLevel);
+    let riseCurve = smoothstep(0.18, 0.92, techLevel);
+    let skyCurve = riseCurve * riseCurve;
     let footM = select(mix(13.0, 17.5, h.y), mix(15.5, 19.5, h.y), isDt) * 1.15;
     var bldgH: f32 = 14.0;
     if (hitIndComplex) {
       bldgH = select(mix(14.0, 26.0, h.z), mix(20.0, 38.0, h.z), isDt);
     } else if (isDt) {
-      // Taper skyline peak smoothly at city.pos into Suburbs
+      // Compact low-rise frontier outposts rising organically into skyscrapers as maturity grows
+      let dtMinH = mix(9.5, 42.0, riseCurve);
+      let dtMaxH = mix(22.0, 215.0, skyCurve);
       let taper = pow(clamp(bestCore, 0.35, 1.0), 1.5);
-      bldgH = mix(36.0, 118.0, h.z) * taper * techScale;
+      bldgH = mix(dtMinH, dtMaxH, h.z) * mix(0.55, 1.0, taper);
     } else {
-      bldgH = mix(9.5, 22.0, h.z) * techScale;
+      bldgH = mix(8.0, 18.0, h.z) * mix(0.85, 1.25, riseCurve);
     }
     if (varId == 21u || varId == 16u || varId == 18u) {
       bldgH = min(bldgH, select(26.0, 32.0, varId == 18u) * mix(1.0, 1.25, techLevel));
+    }
+    if (hitDomed && !hitFloat && floatingMode < 1.5) {
+      bldgH = min(bldgH, domeMaxH);
+    }
+    // Clamp any building enclosed inside a standalone Pressurized Dome shell so nothing pokes through its canopy
+    if (!hitFloat && floatingMode < 1.5 && insideAnyDomeShell) {
+      bldgH = min(bldgH, shellDomeMaxH);
     }
     if (!hitFloat && floatingMode < 1.5) {
       sinkM = max(1.0, sinkSlope * footM * 0.72);
@@ -962,10 +1024,16 @@ fn cs_place_domes(@builtin(global_invocation_id) gid: vec3<u32>) {
   }
 
   let coreRM = cp.dirAndCore.w * R;
-  let domeR = clamp(coreRM * 1.10, 220.0, 580.0);
-  let domeH = max(135.0, domeR * 0.42);
   let dFlags = cityPointFlags(cp);
   let dState = select(select(1.0, 2.0, (dFlags & CITY_FLAG_UNDER_CONSTRUCTION) != 0u), 3.0, (dFlags & CITY_FLAG_BLUEPRINT) != 0u);
+  if ((dFlags & CITY_FLAG_DOME_SHELL) != 0u) {
+    let shellR = clamp(coreRM, 180.0, 1350.0);
+    let shellH = max(135.0, shellR * 0.44);
+    emitDome(posE, baseY - 2.5, posN, shellH, shellR, dState, cp.radiiAndMeta.y);
+    return;
+  }
+  let domeR = clamp(coreRM * 1.10, 220.0, 580.0);
+  let domeH = max(135.0, domeR * 0.42);
   emitDome(posE, baseY - 2.5, posN, domeH, domeR, dState, cp.radiiAndMeta.y);
 
   // Two smaller suburban cluster domes, strictly avoiding any Spaceport launch pad!
@@ -1042,7 +1110,8 @@ fn evalCityVS(in: CityVSIn, iid: u32, isLod1: bool) -> CityVSOut {
   let cy = cos(yaw);
   let sy = sin(yaw);
 
-  let isBridgeSpan = abs((inst.scaleYawSeedVar.w - 1.0) - 44.0) < 0.5;
+  let vIdSpan = inst.scaleYawSeedVar.w - 1.0;
+  let isBridgeSpan = abs(vIdSpan - 44.0) < 0.5 || abs(vIdSpan - 48.0) < 0.5 || abs(vIdSpan - 49.0) < 0.5 || abs(vIdSpan - 50.0) < 0.5;
   let slopeTan = select(0.0, clamp(inst.scaleYawSeedVar.z, -0.65, 0.65), isBridgeSpan);
   let lp = vec3<f32>(in.pos.x * footM, in.pos.y * bldgH + (in.pos.z * footM) * slopeTan, in.pos.z * footM);
   let nSheared = select(in.normal, normalize(vec3<f32>(in.normal.x, in.normal.y, in.normal.z - in.normal.y * slopeTan)), isBridgeSpan);
@@ -1402,6 +1471,59 @@ fn fs_city(in: CityVSOut) -> @location(0) vec4<f32> {
       } else if (matTag >= 0.95) {
         albedo = vec3<f32>(1.0, 0.78, 0.20);
         emissive = vec3<f32>(1.0, 0.76, 0.18) * 1.55;
+      }
+    } else if (lmVarId == 48u) {
+      // Steel Tied-Arch Bridge Span: asphalt roadway + architectural silver-blue steel arches + warm sodium lights
+      if (isRoof && matTag < 0.06 && abs(in.localPosM.x) < 10.0 && in.localPosM.y >= -0.6) {
+        var deckCol = vec3<f32>(0.15, 0.16, 0.18);
+        let dash = step(0.45, fract(in.localPosM.z * 0.08));
+        if (abs(in.localPosM.x) < 0.48 && dash > 0.5) {
+          deckCol = vec3<f32>(0.92, 0.74, 0.22);
+        } else if (abs(abs(in.localPosM.x) - 8.2) < 0.36) {
+          deckCol = vec3<f32>(0.88, 0.90, 0.92);
+        }
+        albedo = deckCol;
+      } else if (matTag >= 0.68 && matTag < 0.81) {
+        albedo = mix(albedo, vec3<f32>(0.52, 0.64, 0.76), 0.60);
+      } else if (matTag >= 0.95) {
+        albedo = vec3<f32>(1.0, 0.84, 0.52);
+        emissive = vec3<f32>(1.0, 0.82, 0.48) * mix(0.28, 1.35, nightFactor);
+      }
+    } else if (lmVarId == 49u) {
+      // Precast Concrete Highway Viaduct Span: asphalt roadway + bright precast concrete + crisp warm-white median LEDs
+      if (isRoof && matTag < 0.06 && abs(in.localPosM.x) < 10.0 && in.localPosM.y >= -0.6) {
+        var deckCol = vec3<f32>(0.15, 0.16, 0.18);
+        let dash = step(0.45, fract(in.localPosM.z * 0.08));
+        if (abs(in.localPosM.x) < 0.48 && dash > 0.5) {
+          deckCol = vec3<f32>(0.92, 0.74, 0.22);
+        } else if (abs(abs(in.localPosM.x) - 8.2) < 0.36) {
+          deckCol = vec3<f32>(0.88, 0.90, 0.92);
+        }
+        albedo = deckCol;
+      } else if (matTag < 0.06) {
+        albedo = mix(albedo, vec3<f32>(0.78, 0.79, 0.77), 0.50);
+      } else if (matTag >= 0.95) {
+        albedo = vec3<f32>(1.0, 0.96, 0.86);
+        emissive = vec3<f32>(1.0, 0.95, 0.84) * mix(0.24, 1.35, nightFactor);
+      }
+    } else if (lmVarId == 50u) {
+      // Heavy Industrial Steel Through-Truss Bridge Span: asphalt roadway + weathered oxide-red steel + amber clearance beacons
+      if (isRoof && matTag < 0.06 && abs(in.localPosM.x) < 10.0 && in.localPosM.y >= -0.6) {
+        var deckCol = vec3<f32>(0.15, 0.16, 0.18);
+        let dash = step(0.45, fract(in.localPosM.z * 0.08));
+        if (abs(in.localPosM.x) < 0.48 && dash > 0.5) {
+          deckCol = vec3<f32>(0.92, 0.74, 0.22);
+        } else if (abs(abs(in.localPosM.x) - 8.2) < 0.36) {
+          deckCol = vec3<f32>(0.88, 0.90, 0.92);
+        }
+        albedo = deckCol;
+      } else if (matTag >= 0.68 && matTag < 0.81) {
+        albedo = mix(albedo, vec3<f32>(0.54, 0.24, 0.18), 0.62);
+      } else if (matTag < 0.06) {
+        albedo = mix(albedo, vec3<f32>(0.68, 0.66, 0.62), 0.42);
+      } else if (matTag >= 0.95) {
+        albedo = vec3<f32>(1.0, 0.72, 0.18);
+        emissive = vec3<f32>(1.0, 0.68, 0.16) * mix(0.32, 1.55, nightFactor);
       }
     }
   }

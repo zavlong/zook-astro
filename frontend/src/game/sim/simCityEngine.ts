@@ -35,6 +35,7 @@ import type {
   GameState,
   ResearchMap,
   ResourceMap,
+  SurfaceBridgeStyle,
   SurfacePin,
   SurfacePinDensityCap,
   SurfacePinKind,
@@ -46,6 +47,7 @@ import type {
   SurfaceRoadStroke,
   SurfaceUtilityKind,
   SurfaceUtilityLine,
+  TerraformMode,
   TechId,
   TerrainFlattenPad,
   VoronoiCell,
@@ -239,8 +241,14 @@ export function computeSurfacePinCost(kind: SurfacePinKind, areaKm2: number): Pa
   if (plantSpec) return scaleCost(plantSpec.cost, 1);
   const mapped = mapPinKindToDistrict(kind);
   if (mapped) return scaleCost(DISTRICTS[mapped].cost, 1);
-  if (kind === 'downtown_seed') return scaleCost(DOWNTOWN_BASE_COST, 1);
-  return scaleCost(DOME_BASE_COST, 1);
+  if (kind === 'downtown_seed') {
+    const baseArea = Math.PI * 0.58 * 0.58;
+    const scale = Math.max(0.45, Math.min(3.0, Math.pow(areaKm2 / baseArea, 0.65)));
+    return scaleCost(DOWNTOWN_BASE_COST, scale);
+  }
+  const baseDomeArea = Math.PI * 0.52 * 0.52;
+  const domeScale = Math.max(0.4, Math.min(4.0, Math.pow(areaKm2 / baseDomeArea, 0.75)));
+  return scaleCost(DOME_BASE_COST, domeScale);
 }
 
 export function computePinConstructionDays(kind: SurfacePinKind, areaKm2: number): number {
@@ -470,7 +478,8 @@ export function applySimCityTerraformWithEscrow(
   cellId: string,
   localDir: readonly [number, number, number],
   radiusRad: number,
-  resolvedRadiusM: number
+  resolvedRadiusM: number,
+  opts?: { mode?: TerraformMode; targetHeightM?: number }
 ): PlaceEscrowResult {
   const bIdx = state.bodies.findIndex((b) => b.id === bodyId);
   const fIdx = state.factions.findIndex((f) => f.id === factionId);
@@ -482,8 +491,19 @@ export function applySimCityTerraformWithEscrow(
   const cell = body.voronoiCells[cIdx];
 
   const dir = normalizeDir3(localDir);
-  if (cell.terrainFlattens?.some((p) => angularDistRad(dir, p.localDir) <= radiusRad * 0.45)) {
-    return { state, ok: false, reason: 'Already flattened here' };
+  const mode: TerraformMode = opts?.mode ?? 'level';
+  const targetHeightM =
+    opts?.targetHeightM ?? (mode === 'raise' || mode === 'lower' ? 35 : undefined);
+  if (
+    mode === 'level' &&
+    cell.terrainFlattens?.some(
+      (p) =>
+        (p.mode ?? 'level') === 'level' &&
+        angularDistRad(dir, p.localDir) <= radiusRad * 0.35 &&
+        Math.abs((p.targetHeightM ?? 0) - (targetHeightM ?? 0)) < 2
+    )
+  ) {
+    return { state, ok: false, reason: 'Already leveled here' };
   }
   const cost = computeTerraformCost(radiusRad, resolvedRadiusM);
   if (!canAfford(faction.resources, cost)) {
@@ -497,6 +517,8 @@ export function applySimCityTerraformWithEscrow(
     localDir: dir,
     radiusRad,
     kind: 'terraform_flatten',
+    mode,
+    targetHeightM,
     paidCost: cost,
   };
   const nextFactions = state.factions.map((f, i) => {
@@ -712,6 +734,7 @@ export function placeSimCityRoadWithEscrow(
     isDraft?: boolean;
     curveMode?: SurfaceRoadCurveMode;
     elevationMode?: SurfaceRoadElevationMode;
+    bridgeStyle?: SurfaceBridgeStyle;
   }
 ): PlaceEscrowResult {
   if (points.length < 2) return { state, ok: false, reason: 'Need at least 2 points' };
@@ -753,6 +776,7 @@ export function placeSimCityRoadWithEscrow(
     widthM: opts.widthM,
     curveMode: opts.curveMode ?? 'straight',
     elevationMode,
+    bridgeStyle: elevationMode === 'bridge' ? (opts.bridgeStyle ?? 'cable_stayed') : undefined,
     lengthKm,
     isDraft,
     constructionDaysTotal: days,
@@ -1338,7 +1362,6 @@ export function advanceDailySimCityConstruction(
 export function isResidentialPinKind(kind: SurfacePinKind): boolean {
   return (
     kind === 'residential_brush' ||
-    kind === 'dome_core' ||
     kind === 'downtown_seed' ||
     kind === 'floating_residence'
   );
@@ -1367,7 +1390,7 @@ const HUB_BASE_GDP_B: Partial<Record<SurfacePinKind, number>> = {
   deep_mine: 9.5,
   industrial_brush: 9.0,
   polymer_plant: 8.5,
-  dome_core: 6.5,
+  dome_core: 0.8,
   mining_rig: 5.2,
   solar_brush: 4.2,
   agriculture_brush: 3.8,
@@ -1468,7 +1491,7 @@ export interface BuildingTooltipStats {
 }
 
 const HUB_BASE_EMPLOYMENT: Partial<Record<SurfacePinKind, number>> = {
-  dome_core: 28_000,
+  dome_core: 2_500,
   downtown_seed: 65_000,
   spaceport: 18_000,
   seaport: 22_000,
@@ -1570,8 +1593,6 @@ export function computeBuildingTooltipStats(
   } else if (pin.kind === 'dome_core') {
     inputs.energy = 2;
     inputs.oxygen = 1;
-    outputs.population = 0.8;
-    outputs.money = 3.2;
   } else if (pin.kind === 'residential_brush') {
     outputs.population = Math.round(0.35 * areaScale * 10) / 10;
     outputs.money = Math.round(1.4 * areaScale * 10) / 10;

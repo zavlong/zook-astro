@@ -596,6 +596,17 @@ export function SimCitySidebar({
                   <div className="flex items-center gap-1 text-ink truncate">
                     <Route className="size-2.5 text-amber-400 shrink-0" />
                     <span className="truncate">{ROAD_LABELS[r.roadType]}</span>
+                    {r.elevationMode === 'bridge' && (
+                      <span className="text-[7px] px-1 rounded-xs border border-orange-400/45 bg-orange-400/15 text-orange-300 uppercase shrink-0">
+                        {r.bridgeStyle === 'arch'
+                          ? 'Arch'
+                          : r.bridgeStyle === 'viaduct'
+                            ? 'Viaduct'
+                            : r.bridgeStyle === 'truss'
+                              ? 'Truss'
+                              : 'Cable'}
+                      </span>
+                    )}
                     <span className={`text-[8px] uppercase ${statusClass}`}>{statusLabel}</span>
                   </div>
                   <div className="text-[8px] text-ink-3">

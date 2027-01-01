@@ -185,6 +185,8 @@ export type SurfacePinSpecialization =
   | 'food'
   | 'oxygen';
 
+export type TerraformMode = 'raise' | 'lower' | 'level';
+
 export interface TerrainFlattenPad {
   id: string;
   cellId: string;
@@ -192,6 +194,8 @@ export interface TerrainFlattenPad {
   localDir: [number, number, number];
   radiusRad: number;
   kind: 'terraform_flatten';
+  mode?: TerraformMode;
+  targetHeightM?: number;
   paidCost?: Partial<ResourceMap>;
 }
 
@@ -256,6 +260,7 @@ export interface SurfaceUtilityLine {
 export type SurfaceRoadKind = 'highway' | 'arterial' | 'bridge' | 'corridor';
 export type SurfaceRoadCurveMode = 'straight' | 'curved';
 export type SurfaceRoadElevationMode = 'ground' | 'bridge' | 'tunnel';
+export type SurfaceBridgeStyle = 'cable_stayed' | 'arch' | 'viaduct' | 'truss';
 
 export interface SurfaceRoadStroke {
   id: string;
@@ -268,6 +273,8 @@ export interface SurfaceRoadStroke {
   curveMode?: SurfaceRoadCurveMode;
   /** Structure/elevation mode combinable with any road type & curve mode. */
   elevationMode?: SurfaceRoadElevationMode;
+  /** Bridge structural model when `elevationMode === 'bridge'`. */
+  bridgeStyle?: SurfaceBridgeStyle;
   /** Polyline length in km (drives escrow cost & construction timer). */
   lengthKm?: number;
   /** True while queued as a draft blueprint (0 cost until committed). */

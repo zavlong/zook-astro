@@ -65,13 +65,14 @@ describe('physical colonization & unified SurfacePin model', () => {
     const d1 = advanceDailyColonization(dispatched.state, base.month + 1 / 30.4375, 1);
     expect(d1.state.bodies.find((b) => b.id === mars.id)!.voronoiCells.find((c) => c.id === targetCell.id)!.ownerFactionId).toBeNull();
 
-    // Day 2: lands, claims tile, deploys initial dome_core SurfacePin, consumes Colony Ship
+    // Day 2: lands, claims tile, deploys separate dome_core shell + starter downtown_seed city inside it, consumes Colony Ship
     const d2 = advanceDailyColonization(d1.state, base.month + 2 / 30.4375, 1);
     const landedCell = d2.state.bodies.find((b) => b.id === mars.id)!.voronoiCells.find((c) => c.id === targetCell.id)!;
     expect(landedCell.ownerFactionId).toBe(player.id);
     expect(landedCell.pendingClaim).toBeNull();
-    expect(landedCell.surfacePins?.length).toBeGreaterThanOrEqual(1);
+    expect(landedCell.surfacePins?.length).toBeGreaterThanOrEqual(2);
     expect(landedCell.surfacePins![0].kind).toBe('dome_core');
+    expect(landedCell.surfacePins![1].kind).toBe('downtown_seed');
     expect(d2.state.fleets.some((f) => f.id === lander.id)).toBe(false);
   });
 
@@ -165,6 +166,32 @@ describe('physical colonization & unified SurfacePin model', () => {
       .find((nc) => nc && !nc.isOcean && !nc.ownerFactionId)!;
     const marsPreview = previewColonizeDispatch(base, player.id, mars, adjacentMars);
     expect(marsPreview.mode).toBe('local_expand');
+
+    // Non-adjacent Mars tile can be colonized via a second Colony Ship (dispatch or build_ship)
+    const distantMars = mars.voronoiCells.find(
+      (c) => !c.isOcean && !c.ownerFactionId && c.id !== foothold.id && !foothold.neighbors.includes(c.siteIndex)
+    )!;
+    const distantPreview = previewColonizeDispatch(base, player.id, mars, distantMars);
+    expect(['dispatch', 'deorbit', 'build_ship']).toContain(distantPreview.mode);
+    const distantRes = dispatchColonizeTile(base, player.id, mars.id, distantMars.id);
+    expect(['dispatch', 'deorbit', 'build_ship']).toContain(distantRes.mode);
+    const updatedDistant = distantRes.state.bodies
+      .find((b) => b.id === mars.id)!
+      .voronoiCells.find((c) => c.id === distantMars.id)!;
+    expect(updatedDistant.pendingClaim).toBeTruthy();
+
+    // Non-adjacent inland Earth tile remains blocked by land adjacency rules
+    const inlandEarth = earth.voronoiCells.find(
+      (c) =>
+        !c.isOcean &&
+        !c.isCoastal &&
+        !c.ownerFactionId &&
+        c.neighbors.every((n) => earth.voronoiCells[n]?.ownerFactionId !== player.id) &&
+        c.neighbors.some((n) => !earth.voronoiCells[n]?.isOcean)
+    );
+    if (inlandEarth) {
+      expect(previewColonizeDispatch(base, player.id, earth, inlandEarth).mode).toBe('blocked');
+    }
   });
 
   it('preserves locked manual SurfacePins during auto-expansion and scores suitability accurately', () => {

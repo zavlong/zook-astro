@@ -887,6 +887,9 @@ export function SelectionCard({
                           {claimReachability.mode === 'sea_only' && (
                             <Badge tone="signal" variant="soft">By Sea</Badge>
                           )}
+                          {!claimReachability.allowed && dispatchInfo.mode !== 'blocked' && (
+                            <Badge tone="accent" variant="soft">Colony Ship</Badge>
+                          )}
                         </div>
                         <ResourceCostStrip cost={claimCost} resources={player.resources} iconSize={11} />
                         {dispatchInfo.fleetName && (
@@ -907,12 +910,12 @@ export function SelectionCard({
                         <Button
                           size="xs"
                           variant={
-                            canAffordClaim && claimReachability.allowed && !claimQueued && dispatchInfo.mode !== 'blocked'
+                            canAffordClaim && !claimQueued && dispatchInfo.mode !== 'blocked'
                               ? 'primary'
                               : 'secondary'
                           }
-                          disabled={!canAffordClaim || !claimReachability.allowed || claimQueued || dispatchInfo.mode === 'blocked'}
-                          title={claimReachability.reason ?? dispatchInfo.reason}
+                          disabled={!canAffordClaim || claimQueued || dispatchInfo.mode === 'blocked'}
+                          title={dispatchInfo.mode === 'blocked' ? (claimReachability.reason ?? dispatchInfo.reason) : (!claimReachability.allowed ? 'Send a Colony Ship to land directly on this non-adjacent off-world tile' : undefined)}
                           onClick={() => {
                             if (onColonizeTile) {
                               onColonizeTile(body.id, cell.id);
