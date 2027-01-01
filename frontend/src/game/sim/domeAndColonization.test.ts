@@ -3,6 +3,7 @@ import {
   CITY_FLAG_DOME_SHELL,
   CITY_FLAG_HOLOGRAM_BAD,
   CITY_FLAG_HOLOGRAM_OK,
+  CITY_FLAG_SPACEPORT,
   CITY_POINT_FLOATS,
   MAX_COLONY_CITIES,
   packCityPointsStorage,
@@ -23,7 +24,12 @@ import {
 import { computeShipDesignStats, computeShipPassengerCapacity } from './designerCatalog';
 import { advanceDailyColonization, dispatchColonizeTile } from './colonization';
 import { getOrBuildTileSurfaceGraph } from './simCitySpatial';
-import { computeBuildingTooltipStats, placeSimCityPinWithEscrow } from './simCityEngine';
+import {
+  applySpecializationModifiers,
+  computeBuildingTooltipStats,
+  placeSimCityPinWithEscrow,
+  POWER_PLANT_BUILDING_SPECS,
+} from './simCityEngine';
 import { scorePinSuitability, surfacePinsToCityPoints } from './surfacePins';
 import type { GameState } from './types';
 
@@ -256,5 +262,64 @@ describe('Pressurized Dome Mechanics, SurfaceGraph & Colony Seeding / Forced Mig
     const mCell = migDone.state.bodies.find((b) => b.id === mars.id)!.voronoiCells.find((c) => c.id === target.id)!;
     expect(mCell.population).toBe(152_000);
     expect(migDone.state.fleets.some((f) => f.id === shipMig.id)).toBe(true); // Ship SURVIVES!
+  });
+
+  it('places oxygen_plant outside Mars domes as an O2 source (landmark 17) and never flags dome_core as spaceport', () => {
+    const state = makeWealthyState();
+    const player = state.factions.find((f) => f.isPlayer)!;
+    const mars = state.bodies.find((b) => b.name === 'Mars')!;
+    const cell = mars.voronoiCells.find((c) => !c.isOcean)!;
+
+    expect(requiresPressurizedDomeOnHostileTile('oxygen_plant')).toBe(false);
+    expect(POWER_PLANT_BUILDING_SPECS.oxygen_plant?.outputs.oxygen).toBeGreaterThanOrEqual(8.5);
+    const outs: Record<string, number> = { oxygen: 8.5 };
+    applySpecializationModifiers('oxygen_plant', 'default', 'oxygen', {}, outs, {});
+    expect(outs.oxygen).toBeCloseTo(11.5, 1);
+
+    const o2Placed = placeSimCityPinWithEscrow(
+      state,
+      player.id,
+      mars.id,
+      cell.id,
+      'oxygen_plant',
+      cell.localDir!,
+      0.02,
+      340_000
+    );
+    expect(o2Placed.ok).toBe(true);
+
+    const domePlaced = placeSimCityPinWithEscrow(
+      o2Placed.state,
+      player.id,
+      mars.id,
+      cell.id,
+      'dome_core',
+      cell.localDir!,
+      0.002,
+      340_000,
+      { domeHeightM: 180 }
+    );
+    expect(domePlaced.ok).toBe(true);
+
+    const dMars = domePlaced.state.bodies.find((b) => b.id === mars.id)!;
+    const dCell = dMars.voronoiCells.find((c) => c.id === cell.id)!;
+    const o2Pin = dCell.surfacePins!.find((p) => p.kind === 'oxygen_plant')!;
+    const graph = getOrBuildTileSurfaceGraph(dCell, dMars, dCell.surfacePins!, 340_000);
+    expect(graph.connectivity.byPinId[o2Pin.id]?.oxygenConnected).toBe(true);
+
+    const pts = surfacePinsToCityPoints(dMars, [dCell], { resolvedRadiusM: 340_000 });
+    const o2Pt = pts.find((p) => p.landmarkType === 17);
+    const domePt = pts.find((p) => p.isDomeShell);
+    expect(o2Pt).toBeDefined();
+    expect(domePt).toBeDefined();
+    expect(domePt!.hasSpaceport).toBeFalsy();
+
+    const buf = new Float32Array(MAX_COLONY_CITIES * CITY_POINT_FLOATS);
+    packCityPointsStorage(pts, buf);
+    const domeIdx = pts.indexOf(domePt!);
+    const domeFlags = buf[domeIdx * CITY_POINT_FLOATS + 6];
+    expect((domeFlags & CITY_FLAG_DOME_SHELL) !== 0).toBe(true);
+    expect((domeFlags & CITY_FLAG_SPACEPORT) === 0).toBe(true);
+    expect(buf[domeIdx * CITY_POINT_FLOATS + 11]).toBe(180);
   });
 });

@@ -63,7 +63,7 @@ struct ClipmapRingMeta {
   flags: vec4<u32>,
 };
 
-const CITY_VARIANT_COUNT: u32 = 51u;
+const CITY_VARIANT_COUNT: u32 = 52u;
 const CITY_MAX_PER_VAR: u32 = 65536u;
 const DOME_MAX_INSTANCES: u32 = 128u;
 const CITY_SCATTER_RADIUS_M: f32 = 3550.0;
@@ -229,7 +229,8 @@ fn cs_place_cities(@builtin(global_invocation_id) gid: vec3<u32>) {
     let spTech = clamp(u.colonyStyle.y, 0.0, 1.0);
     for (var sci: u32 = 0u; sci < cityCount; sci = sci + 1u) {
       let scp = settlement.cities[sci];
-      if (scp.spaceport.w <= 0.00005) { continue; }
+      let sFlags = cityPointFlags(scp);
+      if ((sFlags & CITY_FLAG_SPACEPORT) == 0u || scp.spaceport.w <= 0.00005) { continue; }
       let sDiff = scp.spaceport.xyz - u.anchorDir.xyz;
       let sPosE = dot(sDiff, u.east.xyz) * Rsp;
       let sPosN = dot(sDiff, u.north.xyz) * Rsp;
@@ -240,7 +241,6 @@ fn cs_place_cities(@builtin(global_invocation_id) gid: vec3<u32>) {
       let six = clamp(u32(floor(sRing.y)), 0u, 65u);
       let siz = clamp(u32(floor(sRing.z)), 0u, 65u);
       let sCurDrop = (sPosE * sPosE + sPosN * sPosN) * (0.5 / Rsp);
-      let sFlags = cityPointFlags(scp);
       let sFloat = (sFlags & CITY_FLAG_FLOATING) != 0u;
       let sConstr = (sFlags & CITY_FLAG_UNDER_CONSTRUCTION) != 0u;
       let sBlue = (sFlags & CITY_FLAG_BLUEPRINT) != 0u;
@@ -352,7 +352,9 @@ fn cs_place_cities(@builtin(global_invocation_id) gid: vec3<u32>) {
       else if (lmType == 14u) { lmFootM = 220.0; lmHeightM = 96.0; }  // Floating Factory
       else if (lmType == 15u) { lmFootM = 175.0; lmHeightM = 138.0; } // Offshore Oil Rig
       else if (lmType == 16u) { lmFootM = 190.0; lmHeightM = 84.0; }  // Tidal Power Platform
-      emitCityInst(27u + lmType, lPosE, lBaseY - lSinkM, lPosN, lmHeightM * lHScale, lmFootM, lYaw, lSeedMod);
+      else if (lmType == 17u) { lmFootM = 205.0; lmHeightM = 104.0; } // Oxygen / MOXIE Plant
+      let lmVarIdEmit = select(27u + lmType, 51u, lmType == 17u);
+      emitCityInst(lmVarIdEmit, lPosE, lBaseY - lSinkM, lPosN, lmHeightM * lHScale, lmFootM, lYaw, lSeedMod);
     }
 
     // Spawn 3D Bridge Spans (44u cable-stayed, 48u arch, 49u viaduct, 50u truss) & Pylons (45u) along bridge segments
@@ -1078,7 +1080,7 @@ fn cs_place_domes(@builtin(global_invocation_id) gid: vec3<u32>) {
     let sE = posE + cos(ang) * domeR * 1.48;
     let sN = posN + sin(ang) * domeR * 1.48;
     let sDir = normalize(u.anchorDir.xyz + (u.east.xyz * sE + u.north.xyz * sN) / R);
-    if (spR > 0.0001 && length(sDir - spPos) < spR * 1.65) { continue; }
+    if ((dFlags & CITY_FLAG_SPACEPORT) != 0u && spR > 0.0001 && length(sDir - spPos) < spR * 1.65) { continue; }
     let sr = findClipmapRing(sE, sN);
     if (sr.x < 0.0) { continue; }
     var sY = baseY;
@@ -1195,7 +1197,7 @@ fn fs_city(in: CityVSOut) -> @location(0) vec4<f32> {
   let techGlowCol = mix(warmSodium, crispLed, techLevel);
   let isSpaceport = abs(varIdF - 19.0) < 0.5;
   let lmVarId = u32(varIdF + 0.5);
-  let isLandmark = lmVarId >= 28u && lmVarId <= 50u;
+  let isLandmark = lmVarId >= 28u && lmVarId <= 51u;
   let isRoof = abs(baseN.y) > 0.72;
   let sideAxis = select(in.localPosM.x, in.localPosM.z, abs(baseN.x) > abs(baseN.z));
   let sideT = select(vec3<f32>(1.0, 0.0, 0.0), vec3<f32>(0.0, 0.0, 1.0), abs(baseN.x) > abs(baseN.z));
@@ -1581,6 +1583,20 @@ fn fs_city(in: CityVSOut) -> @location(0) vec4<f32> {
       } else if (matTag >= 0.95) {
         albedo = vec3<f32>(1.0, 0.72, 0.18);
         emissive = vec3<f32>(1.0, 0.68, 0.16) * mix(0.32, 1.55, nightFactor);
+      }
+    } else if (lmVarId == 51u) {
+      // Oxygen / MOXIE Electrolysis Plant: aerospace white-silver alloy, icy-cyan cryo O₂ spheres, slate concrete pad, cyan beacons
+      if (matTag < 0.06) {
+        albedo = mix(albedo, vec3<f32>(0.48, 0.53, 0.58), 0.55);
+      } else if (matTag >= 0.43 && matTag < 0.56) {
+        albedo = mix(vec3<f32>(0.56, 0.88, 0.98), skyAmbient * 1.15, 0.25);
+        specPower = 96.0;
+        specGain = 0.85;
+      } else if (matTag >= 0.68 && matTag < 0.81) {
+        albedo = mix(albedo, vec3<f32>(0.84, 0.89, 0.94), 0.62);
+      } else if (matTag >= 0.95) {
+        albedo = vec3<f32>(0.16, 0.90, 1.0);
+        emissive = vec3<f32>(0.14, 0.88, 1.0) * 1.45;
       }
     }
   }

@@ -867,6 +867,7 @@ export function DirectTerrainEditView({
       planetary_capital: 9,
       fission_plant: 10,
       fusion_plant: 11,
+      oxygen_plant: 17,
       floating_farm: 12,
       floating_residence: 13,
       floating_factory: 14,

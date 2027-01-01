@@ -228,8 +228,9 @@ fn evalCityDistricts(dNorm: vec3<f32>, cp: CityPoint) -> vec4<f32> {
   var spMask: f32 = 0.0;
   var spClear: f32 = 0.0;
   var spRing: f32 = 0.0;
+  let dFlags = cityPointFlags(cp);
   let spR = cp.spaceport.w;
-  if (spR > 0.00005) {
+  if ((dFlags & CITY_FLAG_SPACEPORT) != 0u && spR > 0.00005) {
     let spDist = length(dNorm - cp.spaceport.xyz);
     if (spDist < spR * 1.60) {
       spMask = 1.0 - citySmooth01(spR * 0.72, spR * 1.04, spDist);
@@ -241,7 +242,7 @@ fn evalCityDistricts(dNorm: vec3<f32>, cp: CityPoint) -> vec4<f32> {
 
   var opMask: f32 = 0.0;
   let opR = cp.oceanPort.w;
-  if (opR > 0.00005) {
+  if ((dFlags & CITY_FLAG_OCEANPORT) != 0u && opR > 0.00005) {
     let opDist = length(dNorm - cp.oceanPort.xyz);
     if (opDist < opR * 1.20) {
       opMask = 1.0 - citySmooth01(opR * 0.72, opR * 1.04, opDist);

@@ -147,6 +147,7 @@ export function SimCityCustomizePopover({
   const isUni = activeTool === 'university';
   const isFoundry = activeTool === 'alloy_foundry' || activeTool === 'industrial_brush';
   const isSpaceport = activeTool === 'spaceport';
+  const isOxygenPlant = activeTool === 'oxygen_plant';
   const supportsArch =
     activeTool === 'downtown_seed' ||
     activeTool === 'dome_core' ||
@@ -610,7 +611,29 @@ export function SimCityCustomizePopover({
         </div>
       )}
 
-      {!isEnergy && !isAgri && !isDome && !isRoad && !supportsArch && !isZone && !isTerraform && !isBulldoze && !isUni && !isFoundry && !isSpaceport && (
+      {isOxygenPlant && (
+        <div className="flex flex-col gap-1">
+          <span className={sectionTitle}>Electrolysis Specialization</span>
+          <div className="flex flex-wrap gap-1">
+            {([
+              ['balanced', 'Balanced'],
+              ['oxygen', 'Oxygen (+35%)'],
+              ['fuel', 'Fuel (+Gas/H₂O)'],
+            ] as ReadonlyArray<[SurfacePinSpecialization, string]>).map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                onClick={() => onSetSpecialization(id)}
+                className={chip(specialization === id)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {!isEnergy && !isAgri && !isDome && !isRoad && !supportsArch && !isZone && !isTerraform && !isBulldoze && !isUni && !isFoundry && !isSpaceport && !isOxygenPlant && (
         <div className="font-mono text-[9px] text-ink-3">
           Standard placement configuration. Use <span className="text-ink">Shift+Click</span> to place as a draft blueprint.
         </div>

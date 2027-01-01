@@ -301,6 +301,18 @@ export const SURFACE_PIN_CATALOG: Record<SurfacePinKind, SurfacePinSpec> = {
     baseUpkeep: 3.2,
     accentHex: '#38bdf8',
   },
+  oxygen_plant: {
+    id: 'oxygen_plant',
+    label: 'Oxygen / MOXIE Plant',
+    shortLabel: 'O₂ Plant',
+    category: 'hub',
+    defaultRadiusRad: 0.020,
+    defaultRadiusM: 320,
+    baseMW: -12,
+    basePopCap: 0,
+    baseUpkeep: 1.8,
+    accentHex: '#22d3ee',
+  },
   floating_farm: {
     id: 'floating_farm',
     label: 'Floating Aqua-Farm',
@@ -517,12 +529,23 @@ export function scorePinSuitability(
     kind === 'electronics_fab' ||
     kind === 'polymer_plant' ||
     kind === 'fission_plant' ||
-    kind === 'fusion_plant'
+    kind === 'fusion_plant' ||
+    kind === 'oxygen_plant'
   ) {
     if (effectiveFlatness < 0.22) {
       suitable = false;
       score = effectiveFlatness * 0.5;
       reason = `Too steep (flat ${Math.round(effectiveFlatness * 100)}%) — flatten or use Crater Dome`;
+    } else if (kind === 'oxygen_plant') {
+      const hasFeedstock = (cell.potentials?.ice ?? 0) >= 0.35 || (body.gases?.co2 ?? 0) >= 0.20;
+      score = Math.min(1, effectiveFlatness * 0.65 + (hasFeedstock ? 0.38 : 0.22));
+      reason = hasFeedstock
+        ? 'Rich CO₂ / ice feedstock'
+        : isFlattened
+          ? 'Flattened pad'
+          : s.isIce
+            ? 'Ice electrolysis pad'
+            : 'Firm ground';
     } else {
       score = effectiveFlatness * 0.7 + (s.isIce ? 0.05 : 0.3);
       reason = coveringDome
@@ -1053,7 +1076,7 @@ export function autoPlaceSurfacePin(
     }
     if (doesTileRequireOxygenGrid(cell, body)) {
       const o2Anchor = nearest((p) =>
-        p.kind === 'agriculture_brush' || p.kind === 'floating_farm' || p.kind === 'dome_core' || p.kind === 'planetary_capital'
+        p.kind === 'oxygen_plant' || p.kind === 'agriculture_brush' || p.kind === 'floating_farm' || p.kind === 'dome_core' || p.kind === 'planetary_capital'
       );
       if (o2Anchor) {
         const distM = Math.acos(Math.max(-1, Math.min(1, dot3(bestDir, o2Anchor.localDir)))) * resolvedR;
@@ -1235,6 +1258,7 @@ export function surfacePinsToCityPoints(
       case 'planetary_capital': return 9;
       case 'fission_plant': return 10;
       case 'fusion_plant': return 11;
+      case 'oxygen_plant': return 17;
       case 'floating_farm': return 12;
       case 'floating_residence': return 13;
       case 'floating_factory': return 14;

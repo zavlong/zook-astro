@@ -304,6 +304,7 @@ const POWER_SOURCE_KINDS: ReadonlySet<SurfacePinKind> = new Set([
 ]);
 
 const OXYGEN_SOURCE_KINDS: ReadonlySet<SurfacePinKind> = new Set([
+  'oxygen_plant',
   'agriculture_brush',
   'floating_farm',
   'dome_core',

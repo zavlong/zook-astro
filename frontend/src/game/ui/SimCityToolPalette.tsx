@@ -127,6 +127,7 @@ const BUILDING_ORDER: readonly SurfacePinKind[] = [
   'spaceport',
   'fission_plant',
   'fusion_plant',
+  'oxygen_plant',
   'trade_exchange',
   'university',
   'data_center',
@@ -620,6 +621,8 @@ export function SimCityToolPalette({
                   <Radiation style={{ color: spec.accentHex }} className="size-2.5 shrink-0" />
                 ) : spec.id === 'fusion_plant' ? (
                   <Atom style={{ color: spec.accentHex }} className="size-2.5 shrink-0" />
+                ) : spec.id === 'oxygen_plant' ? (
+                  <Wind style={{ color: spec.accentHex }} className="size-2.5 shrink-0" />
                 ) : spec.id === 'floating_residence' ? (
                   <Home style={{ color: spec.accentHex }} className="size-2.5 shrink-0" />
                 ) : spec.id === 'floating_farm' ? (

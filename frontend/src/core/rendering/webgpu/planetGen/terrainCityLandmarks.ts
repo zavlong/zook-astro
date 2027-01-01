@@ -783,7 +783,7 @@ export function buildLandmarkVariant(
       break;
     }
 
-    default: {
+    case 50: {
       // 50 — Heavy Industrial Steel Through-Truss Bridge Span (tall steel truss cage, X-diagonals, overhead X-braced portals, amber beacons)
       pushBox(verts, inds, 0, 0, -0.10, 0.0, 0.22, 0.54, MAT_CONCRETE, MAT_CONCRETE);
       pushBox(verts, inds, -0.21, 0, 0.0, 0.055, 0.024, 0.54, MAT_CONCRETE, MAT_CONCRETE);
@@ -821,6 +821,59 @@ export function buildLandmarkVariant(
       // Amber clearance beacons on overhead crown
       pushBox(verts, inds, -0.225, 0, 0.48, 0.53, 0.026, 0.026, MAT_BEACON, MAT_BEACON);
       pushBox(verts, inds, 0.225, 0, 0.48, 0.53, 0.026, 0.026, MAT_BEACON, MAT_BEACON);
+      break;
+    }
+
+    default: {
+      // 51 — Oxygen / MOXIE Electrolysis Plant: octagonal containment pad, 4 cryo liquid-O₂ spheres,
+      //      3 ribbed MOXIE reactor towers, intake compressor hall, overhead manifold pipes & cyan mast
+      pushPrism(verts, inds, 0, 0, -0.82, 0.08, 0.88, 0.82, 8, Math.PI / 8, MAT_CONCRETE, MAT_CONCRETE);
+      // Recessed central equipment plinth
+      pushBox(verts, inds, -0.10, 0.0, 0.08, 0.14, 0.48, 0.50, MAT_CONCRETE, MAT_CONCRETE);
+      // Central atmospheric CO₂ intake compressor hall
+      pushPilasterBox(verts, inds, -0.02, -0.04, 0.14, 0.46, 0.22, 0.28, 2, 2, MAT_FACADE, MAT_METAL, MAT_METAL);
+      // 4 Cryogenic Liquid-O₂ Storage Spheres arranged on the front/port apron
+      const spheres: ReadonlyArray<readonly [number, number]> = [
+        [0.44, -0.34],
+        [0.44, 0.02],
+        [0.44, 0.38],
+        [0.10, 0.44],
+      ];
+      const segs = simple ? 8 : 12;
+      const rings = simple ? 2 : 4;
+      for (const [sx, sz] of spheres) {
+        // Support ring collar + legs
+        pushPrism(verts, inds, sx, sz, 0.08, 0.24, 0.135, 0.125, segs, 0, MAT_METAL, MAT_METAL, true);
+        // Upper cryo dome + lower hemisphere band
+        pushDome(verts, inds, sx, sz, 0.24, 0.145, 0.16, segs, rings, MAT_DOME);
+        pushPrism(verts, inds, sx, sz, 0.18, 0.25, 0.125, 0.145, segs, 0, MAT_DOME, MAT_METAL, true);
+        if (!simple) {
+          pushPrism(verts, inds, sx, sz, 0.23, 0.255, 0.155, 0.155, segs, 0, MAT_METAL, MAT_METAL, true);
+        }
+      }
+      // 3 vertical ribbed MOXIE solid-oxide electrolysis reactor towers
+      const towers: ReadonlyArray<readonly [number, number, number]> = [
+        [-0.44, -0.30, 0.78],
+        [-0.44, 0.04, 0.68],
+        [-0.44, 0.36, 0.60],
+      ];
+      for (const [tx, tz, topY] of towers) {
+        pushRibbedTank(verts, inds, tx, tz, 0.14, topY, 0.115, simple ? 8 : 12, MAT_METAL, MAT_CONCRETE, simple);
+        // Glowing cyan status collar cap on each electrolysis column
+        pushPrism(verts, inds, tx, tz, topY - 0.04, topY + 0.015, 0.095, 0.075, 8, 0, MAT_BEACON, MAT_BEACON, true);
+      }
+      // Overhead cryogenic manifold pipe rack linking reactor towers to intake hall and O₂ spheres
+      pushStrut(verts, inds, [-0.44, 0.42, -0.30], [-0.44, 0.42, 0.36], 0.028, MAT_METAL);
+      pushStrut(verts, inds, [-0.44, 0.38, -0.04], [-0.02, 0.38, -0.04], 0.032, MAT_METAL);
+      pushStrut(verts, inds, [0.14, 0.32, -0.04], [0.44, 0.28, -0.04], 0.028, MAT_METAL);
+      pushStrut(verts, inds, [0.44, 0.26, -0.34], [0.44, 0.26, 0.38], 0.024, MAT_METAL);
+      // Tall atmospheric intake mast & cyan beacon
+      pushSpireMast(verts, inds, -0.02, -0.04, 0.46, 0.96, 0.026, MAT_METAL, MAT_BEACON);
+      // Corner intake scrubber beacons
+      if (!simple) {
+        pushBox(verts, inds, -0.58, -0.46, 0.08, 0.22, 0.035, 0.035, MAT_METAL, MAT_BEACON);
+        pushBox(verts, inds, 0.62, 0.16, 0.08, 0.22, 0.035, 0.035, MAT_METAL, MAT_BEACON);
+      }
       break;
     }
   }

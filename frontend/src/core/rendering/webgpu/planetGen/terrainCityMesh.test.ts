@@ -36,7 +36,7 @@ function validateCityAtlas(label: string, atlas: CityAtlasMeshData, expectedVari
     }
     expect(minY, `${label} var ${range.variantId} minY`).toBeLessThanOrEqual(-0.15);
     const minFloor =
-      range.variantId === 44 || range.variantId === 45 || range.variantId >= 48
+      range.variantId === 44 || range.variantId === 45 || (range.variantId >= 48 && range.variantId <= 50)
         ? -1.90
         : range.variantId === 19 || range.variantId >= 28
           ? -0.86
@@ -47,13 +47,13 @@ function validateCityAtlas(label: string, atlas: CityAtlasMeshData, expectedVari
 }
 
 describe('createProceduralCityAtlasMeshes', () => {
-  it('builds 51 species/building/rural/port/floating/solar/landmark/bridge/tunnel/pylon archetypes across LOD0 and LOD1 with foundation plinths', () => {
+  it('builds 52 species/building/rural/port/floating/solar/landmark/bridge/tunnel/pylon/oxygen archetypes across LOD0 and LOD1 with foundation plinths', () => {
     const { lod0, lod1 } = createProceduralCityAtlasMeshes();
-    expect(CITY_VARIANT_COUNT).toBe(51);
+    expect(CITY_VARIANT_COUNT).toBe(52);
     expect(CITY_MAX_PER_VARIANT).toBeGreaterThanOrEqual(CITY_GRID_DIM * CITY_GRID_DIM);
     expect((CITY_MAX_PER_VARIANT * CITY_INSTANCE_STRIDE) % 256).toBe(0);
-    validateCityAtlas('LOD0', lod0, 51);
-    validateCityAtlas('LOD1', lod1, 51);
+    validateCityAtlas('LOD0', lod0, 52);
+    validateCityAtlas('LOD1', lod1, 52);
     expect(lod0.indexCount).toBeGreaterThan(lod1.indexCount);
   }, 15_000);
 

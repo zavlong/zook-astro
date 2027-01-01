@@ -157,6 +157,7 @@ export type SurfacePinKind =
   | 'deep_mine'
   | 'fission_plant'
   | 'fusion_plant'
+  | 'oxygen_plant'
   | 'floating_farm'
   | 'floating_residence'
   | 'floating_factory'

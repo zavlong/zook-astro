@@ -68,6 +68,12 @@ const AGRI_SPECS: ReadonlyArray<[SurfacePinSpecialization, string]> = [
   ['oxygen', 'Oxygen'],
 ];
 
+const OXYGEN_SPECS: ReadonlyArray<[SurfacePinSpecialization, string]> = [
+  ['balanced', 'Balanced'],
+  ['oxygen', 'Oxygen (+35%)'],
+  ['fuel', 'Fuel (+Gas/H₂O)'],
+];
+
 export function SimCityBuildingEditPanel({
   pin,
   resolvedRadiusM,
@@ -116,7 +122,9 @@ export function SimCityBuildingEditPanel({
           ? PORT_SPECS
           : pin.kind === 'agriculture_brush' || pin.kind === 'floating_farm'
             ? AGRI_SPECS
-            : null;
+            : pin.kind === 'oxygen_plant'
+              ? OXYGEN_SPECS
+              : null;
 
   const chip = (active: boolean, disabled = false) =>
     cx(

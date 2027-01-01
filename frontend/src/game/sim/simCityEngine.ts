@@ -89,6 +89,14 @@ export const POWER_PLANT_BUILDING_SPECS: Partial<Record<SurfacePinKind, PowerPla
     outputs: { energy: 65, money: 5.5 },
     research: { physics: 3.0, engineering: 1.5 },
   },
+  oxygen_plant: {
+    requiresTech: undefined,
+    cost: { alloys: 12, polymers: 8, electronics: 6, money: 14 },
+    buildDays: 24,
+    inputs: { energy: 4 },
+    outputs: { oxygen: 8.5, water: 1.0, money: 1.2 },
+    research: { engineering: 0.6 },
+  },
   floating_farm: {
     cost: { alloys: 8, polymers: 10, money: 14 },
     buildDays: 24,
@@ -200,6 +208,7 @@ export function mapPinKindToDistrict(kind: SurfacePinKind): DistrictType | null 
     case 'industrial_brush':
     case 'fission_plant':
     case 'fusion_plant':
+    case 'oxygen_plant':
     case 'floating_farm':
     case 'floating_residence':
     case 'floating_factory':
@@ -599,6 +608,13 @@ export function applySpecializationModifiers(
     } else if (specialization === 'throughput') {
       if (outputs.money) outputs.money = round1(outputs.money * 1.2);
       if (research.engineering) research.engineering = round1(research.engineering * 1.25);
+    }
+  } else if (kind === 'oxygen_plant') {
+    if (specialization === 'oxygen' && outputs.oxygen) {
+      outputs.oxygen = round1(outputs.oxygen * 1.35);
+    } else if (specialization === 'fuel') {
+      outputs.gas = round1((outputs.gas ?? 0) + 2.5);
+      outputs.water = round1((outputs.water ?? 0) + 1.5);
     }
   }
 }
@@ -1594,6 +1610,7 @@ const HUB_BASE_GDP_B: Partial<Record<SurfacePinKind, number>> = {
   residential_brush: 2.4,
   fission_plant: 9.5,
   fusion_plant: 22.0,
+  oxygen_plant: 7.2,
   floating_farm: 16.0,
   floating_residence: 54.0,
   floating_factory: 62.0,
@@ -1710,6 +1727,7 @@ const HUB_BASE_EMPLOYMENT: Partial<Record<SurfacePinKind, number>> = {
   industrial_brush: 8_200,
   fission_plant: 4_500,
   fusion_plant: 6_200,
+  oxygen_plant: 5_500,
   floating_farm: 12_000,
   floating_residence: 32_000,
   floating_factory: 28_000,
