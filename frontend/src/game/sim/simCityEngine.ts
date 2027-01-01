@@ -29,6 +29,14 @@ import {
   findPinsInsideDome,
   type DomeMetrics,
 } from './domeMechanics';
+import {
+  canAffordAtTile,
+  createZeroStockpile,
+  invalidatePlanetLogisticsCache,
+  refundResourcesToTile,
+  spendResourcesAtTile,
+  syncExternalFactionResourceDeltaToHomeworld,
+} from './localLogistics';
 import { canAfford, spendResources } from './economyTick';
 import { refundResources } from './orderEscrow';
 import { createFieldContext, dirToLatLonDeg, normalizeDir3 } from './planetFieldSampler';
@@ -208,6 +216,8 @@ export function mapPinKindToDistrict(kind: SurfacePinKind): DistrictType | null 
       return 'seaport';
     case 'planetary_capital':
       return 'planetary_capital';
+    case 'landing_pad':
+      return 'landing_pad';
     case 'spaceport':
       return 'spaceport';
     case 'dome_core':
@@ -741,8 +751,25 @@ export function placeSimCityPinWithEscrow(
   const areaKm2 = computePinAreaKm2(finalRadiusRad, resolvedRadiusM);
   const cost = computeSurfacePinCost(kind, areaKm2);
   const isDraft = Boolean(opts?.isDraft);
-  if (!isDraft && !canAfford(faction.resources, cost)) {
-    return { state, ok: false, reason: 'Insufficient resources' };
+  if (!isDraft) {
+    const chk = {
+      ...state,
+      bodies: state.bodies.map((b, i) =>
+        i !== bIdx
+          ? b
+          : {
+              ...b,
+              voronoiCells: b.voronoiCells.map((c) =>
+                c.localStockpile ? { ...c, localStockpile: { ...c.localStockpile } } : c
+              ),
+            }
+      ),
+      factions: state.factions.map((f) => ({ ...f, resources: { ...f.resources } })),
+    };
+    syncExternalFactionResourceDeltaToHomeworld(chk, factionId);
+    if (!canAffordAtTile(chk, chk.bodies[bIdx], chk.bodies[bIdx].voronoiCells[cIdx], factionId, cost)) {
+      return { state, ok: false, reason: 'Insufficient local resources' };
+    }
   }
 
   const days = computePinConstructionDays(kind, areaKm2);
@@ -782,40 +809,48 @@ export function placeSimCityPinWithEscrow(
     domeTier,
   };
 
-  const nextFactions = isDraft
-    ? state.factions
-    : state.factions.map((f, i) => {
-        if (i !== fIdx) return f;
-        const resources = { ...f.resources };
-        spendResources(resources, cost);
-        return { ...f, resources };
-      });
   const nextBodies = state.bodies.map((b, i) =>
     i !== bIdx
       ? b
       : {
           ...b,
+          logisticsGraphVersion:
+            kind === 'landing_pad' || kind === 'spaceport'
+              ? (b.logisticsGraphVersion ?? 0) + 1
+              : b.logisticsGraphVersion,
           voronoiCells: b.voronoiCells.map((c, j) =>
             j !== cIdx
               ? c
               : {
                   ...c,
+                  localStockpile: c.localStockpile ? { ...c.localStockpile } : createZeroStockpile(),
                   surfacePins: [...(c.surfacePins ?? []), pin],
                   surfaceGraphVersion: (c.surfaceGraphVersion ?? 0) + 1,
                 }
           ),
         }
   );
-
+  if (!isDraft) {
+    const out: GameState = {
+      ...state,
+      nextEntitySeq: state.nextEntitySeq + 1,
+      factions: state.factions.map((f) => ({ ...f, resources: { ...f.resources } })),
+      bodies: nextBodies,
+    };
+    syncExternalFactionResourceDeltaToHomeworld(out, factionId);
+    spendResourcesAtTile(out, out.bodies[bIdx], out.bodies[bIdx].voronoiCells[cIdx], factionId, cost);
+    if (kind === 'landing_pad' || kind === 'spaceport') invalidatePlanetLogisticsCache(bodyId);
+    return { state: out, ok: true, paidCost: cost };
+  }
   return {
     state: {
       ...state,
       nextEntitySeq: state.nextEntitySeq + 1,
-      factions: nextFactions,
+      factions: state.factions,
       bodies: nextBodies,
     },
     ok: true,
-    paidCost: isDraft ? undefined : cost,
+    paidCost: undefined,
   };
 }
 
@@ -882,34 +917,45 @@ export function placeSimCityRoadWithEscrow(
     paidCost: isDraft ? undefined : cost,
   };
 
-  const nextFactions = isDraft
-    ? state.factions
-    : state.factions.map((f, i) => {
-        if (i !== fIdx) return f;
-        const resources = { ...f.resources };
-        spendResources(resources, cost);
-        return { ...f, resources };
-      });
   const nextBodies = state.bodies.map((b, i) =>
     i !== bIdx
       ? b
       : {
           ...b,
+          logisticsGraphVersion: (b.logisticsGraphVersion ?? 0) + 1,
           voronoiCells: b.voronoiCells.map((c, j) =>
-            j !== cIdx ? c : { ...c, surfaceRoads: [...(c.surfaceRoads ?? []), stroke] }
+            j !== cIdx
+              ? c
+              : {
+                  ...c,
+                  localStockpile: c.localStockpile ? { ...c.localStockpile } : createZeroStockpile(),
+                  surfaceRoads: [...(c.surfaceRoads ?? []), stroke],
+                  surfaceGraphVersion: (c.surfaceGraphVersion ?? 0) + 1,
+                }
           ),
         }
   );
-
+  if (!isDraft) {
+    const out: GameState = {
+      ...state,
+      nextEntitySeq: state.nextEntitySeq + 1,
+      factions: state.factions.map((f) => ({ ...f, resources: { ...f.resources } })),
+      bodies: nextBodies,
+    };
+    syncExternalFactionResourceDeltaToHomeworld(out, factionId);
+    spendResourcesAtTile(out, out.bodies[bIdx], out.bodies[bIdx].voronoiCells[cIdx], factionId, cost);
+    invalidatePlanetLogisticsCache(bodyId);
+    return { state: out, ok: true, paidCost: cost };
+  }
   return {
     state: {
       ...state,
       nextEntitySeq: state.nextEntitySeq + 1,
-      factions: nextFactions,
+      factions: state.factions,
       bodies: nextBodies,
     },
     ok: true,
-    paidCost: isDraft ? undefined : cost,
+    paidCost: undefined,
   };
 }
 
@@ -1056,29 +1102,40 @@ export function commitSimCityBlueprints(
   const fIdx = state.factions.findIndex((f) => f.id === factionId);
   if (bIdx < 0 || fIdx < 0) return { state, ok: false, reason: 'Invalid body/faction' };
   const body = state.bodies[bIdx];
-  const faction = state.factions[fIdx];
+  void state.factions[fIdx];
   const cIdx = body.voronoiCells.findIndex((c) => c.id === cellId);
   if (cIdx < 0) return { state, ok: false, reason: 'Invalid tile' };
   const cell = body.voronoiCells[cIdx];
 
   const totalCost = computeDraftBlueprintTotalCost(cell, resolvedRadiusM);
   if (Object.keys(totalCost).length === 0) return { state, ok: true };
-  if (!canAfford(faction.resources, totalCost)) {
-    return { state, ok: false, reason: 'Insufficient resources to commit blueprints' };
+  const working: GameState = {
+    ...state,
+    factions: state.factions.map((f) => ({ ...f, resources: { ...f.resources } })),
+    bodies: state.bodies.map((b, i) =>
+      i !== bIdx
+        ? b
+        : {
+            ...b,
+            voronoiCells: b.voronoiCells.map((c) =>
+              c.localStockpile ? { ...c, localStockpile: { ...c.localStockpile } } : c
+            ),
+          }
+    ),
+  };
+  syncExternalFactionResourceDeltaToHomeworld(working, factionId);
+  if (!canAffordAtTile(working, working.bodies[bIdx], working.bodies[bIdx].voronoiCells[cIdx], factionId, totalCost)) {
+    return { state, ok: false, reason: 'Insufficient local resources to commit blueprints' };
   }
+  spendResourcesAtTile(working, working.bodies[bIdx], working.bodies[bIdx].voronoiCells[cIdx], factionId, totalCost);
+  const nextFactions = working.factions;
 
-  const nextFactions = state.factions.map((f, i) => {
-    if (i !== fIdx) return f;
-    const resources = { ...f.resources };
-    spendResources(resources, totalCost);
-    return { ...f, resources };
-  });
-
-  const nextBodies = state.bodies.map((b, i) =>
+  const nextBodies = working.bodies.map((b, i) =>
     i !== bIdx
       ? b
       : {
           ...b,
+          logisticsGraphVersion: (b.logisticsGraphVersion ?? 0) + 1,
           voronoiCells: b.voronoiCells.map((c, j) => {
             if (j !== cIdx) return c;
             const nextPins = (c.surfacePins ?? []).map((p) => {
@@ -1392,38 +1449,45 @@ export function bulldozeSimCityPin(
       refund = DISTRICTS[pin.districtType].cost;
     }
   }
-  const nextFactions = refund
-    ? state.factions.map((f) => {
-        if (f.id !== factionId) return f;
-        const resources = { ...f.resources };
-        refundResources(resources, refund);
-        return { ...f, resources };
-      })
-    : state.factions;
-
-  const nextBodies = state.bodies.map((b) =>
-    b.id !== bodyId
-      ? b
-      : {
-          ...b,
-          voronoiCells: b.voronoiCells.map((c) =>
-            c.id !== cellId
-              ? c
-              : {
-                  ...c,
-                  surfacePins: (c.surfacePins ?? []).filter((p) => p.id !== pinId),
-                  district: clearDistrict ? null : c.district,
-                  construction: clearConstruction ? null : c.construction,
-                }
-          ),
-        }
-  );
-  return { ...state, factions: nextFactions, bodies: nextBodies };
+  const out: GameState = {
+    ...state,
+    factions: state.factions.map((f) => ({ ...f, resources: { ...f.resources } })),
+    bodies: state.bodies.map((b) =>
+      b.id !== bodyId
+        ? b
+        : {
+            ...b,
+            logisticsGraphVersion:
+              pin.kind === 'landing_pad' || pin.kind === 'spaceport'
+                ? (b.logisticsGraphVersion ?? 0) + 1
+                : b.logisticsGraphVersion,
+            voronoiCells: b.voronoiCells.map((c) =>
+              c.id !== cellId
+                ? c
+                : {
+                    ...c,
+                    localStockpile: c.localStockpile ? { ...c.localStockpile } : createZeroStockpile(),
+                    surfacePins: (c.surfacePins ?? []).filter((p) => p.id !== pinId),
+                    district: clearDistrict ? null : c.district,
+                    construction: clearConstruction ? null : c.construction,
+                    surfaceGraphVersion: (c.surfaceGraphVersion ?? 0) + 1,
+                  }
+            ),
+          }
+    ),
+  };
+  if (refund) {
+    const rb = out.bodies.find((b) => b.id === bodyId);
+    const rc = rb?.voronoiCells.find((c) => c.id === cellId);
+    if (rb && rc) refundResourcesToTile(out, rb, rc, refund);
+  }
+  if (pin.kind === 'landing_pad' || pin.kind === 'spaceport') invalidatePlanetLogisticsCache(bodyId);
+  return out;
 }
 
 export function bulldozeSimCityRoad(
   state: GameState,
-  factionId: string,
+  _factionId: string,
   bodyId: string,
   cellId: string,
   roadId: string
@@ -1434,28 +1498,35 @@ export function bulldozeSimCityRoad(
   if (!body || !cell || !road) return state;
 
   const refund = !road.isDraft ? road.paidCost : undefined;
-  const nextFactions = refund
-    ? state.factions.map((f) => {
-        if (f.id !== factionId) return f;
-        const resources = { ...f.resources };
-        refundResources(resources, refund);
-        return { ...f, resources };
-      })
-    : state.factions;
-
-  const nextBodies = state.bodies.map((b) =>
-    b.id !== bodyId
-      ? b
-      : {
-          ...b,
-          voronoiCells: b.voronoiCells.map((c) =>
-            c.id !== cellId
-              ? c
-              : { ...c, surfaceRoads: (c.surfaceRoads ?? []).filter((r) => r.id !== roadId) }
-          ),
-        }
-  );
-  return { ...state, factions: nextFactions, bodies: nextBodies };
+  const out: GameState = {
+    ...state,
+    factions: state.factions.map((f) => ({ ...f, resources: { ...f.resources } })),
+    bodies: state.bodies.map((b) =>
+      b.id !== bodyId
+        ? b
+        : {
+            ...b,
+            logisticsGraphVersion: (b.logisticsGraphVersion ?? 0) + 1,
+            voronoiCells: b.voronoiCells.map((c) =>
+              c.id !== cellId
+                ? c
+                : {
+                    ...c,
+                    localStockpile: c.localStockpile ? { ...c.localStockpile } : createZeroStockpile(),
+                    surfaceRoads: (c.surfaceRoads ?? []).filter((r) => r.id !== roadId),
+                    surfaceGraphVersion: (c.surfaceGraphVersion ?? 0) + 1,
+                  }
+            ),
+          }
+    ),
+  };
+  if (refund) {
+    const rb = out.bodies.find((b) => b.id === bodyId);
+    const rc = rb?.voronoiCells.find((c) => c.id === cellId);
+    if (rb && rc) refundResourcesToTile(out, rb, rc, refund);
+  }
+  invalidatePlanetLogisticsCache(bodyId);
+  return out;
 }
 
 export function bulldozeSimCityAtDir(
@@ -1609,10 +1680,17 @@ export function advanceDailySimCityConstruction(
         surfaceGraphVersion: cellCompleted > 0 ? (c.surfaceGraphVersion ?? 0) + 1 : c.surfaceGraphVersion,
       };
     });
-    return bodyChanged ? { ...b, voronoiCells: nextCells } : b;
+    return bodyChanged
+      ? {
+          ...b,
+          logisticsGraphVersion: completedCount > 0 ? (b.logisticsGraphVersion ?? 0) + 1 : b.logisticsGraphVersion,
+          voronoiCells: nextCells,
+        }
+      : b;
   });
 
   if (!changed) return { state, completedCount: 0 };
+  if (completedCount > 0) invalidatePlanetLogisticsCache();
   return { state: { ...state, bodies: nextBodies }, completedCount };
 }
 

@@ -29,6 +29,7 @@ import {
   computeResearchFlowBreakdown,
   computeResourceFlowBreakdown,
 } from '../sim/economyTick';
+import { computeResourceStockpileByDepot } from '../sim/localLogistics';
 import { formatSimDateWithDay } from '../sim/tickEngine';
 import type { GameResourceKey, GameState, TickMode } from '../sim/types';
 import {
@@ -102,6 +103,13 @@ export function GameTopBar({
   const researchBreakdowns = useMemo(
     () => (activeStat?.kind === 'research' ? computeResearchFlowBreakdown(state, player.id) : null),
     [state, player.id, activeStat?.kind]
+  );
+  const depotBreakdown = useMemo(
+    () =>
+      activeStat?.kind === 'resource'
+        ? computeResourceStockpileByDepot(state, player.id, activeStat.key)
+        : undefined,
+    [state, player.id, activeStat?.kind, activeStat?.key]
   );
 
   useEffect(() => {
@@ -184,7 +192,7 @@ export function GameTopBar({
         </div>
 
         {/* Center: STRICTLY System / Surface and 3D / 2D */}
-        <div className="absolute left-1/2 -translate-x-1/2 flex items-center gap-1.5">
+        <div className="flex items-center gap-1.5 shrink-0">
           <div className="inline-flex items-center p-0.5 rounded-sm bg-fill-1 border border-rim">
             <button
               type="button"
@@ -470,6 +478,7 @@ export function GameTopBar({
             reservePct={
               activeStat.kind === 'resource' ? reservePctFor(activeStat.key) : undefined
             }
+            depots={depotBreakdown}
             popoverRef={popoverRef}
             onClose={() => setPinnedStat(null)}
           />

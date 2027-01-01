@@ -89,6 +89,28 @@ export const ANTIMATTER_JUMP_COST = {
   energy: 4.0,
 } as const;
 
+const HAB_MODULE_IDS: ReadonlySet<string> = new Set([
+  'colonist_berths',
+  'crew_hab',
+  'arcology_cryopod',
+]);
+
+/**
+ * Classifies a hull as crewed (subject to the species-relative 2.0 × g_homeworld cap)
+ * vs unmanned (automated probes, bulk freighters & tankers ignore the biological cap).
+ */
+export function isShipHullCrewed(
+  hullId: ShipClassId,
+  modules?: Partial<Record<string, string>>
+): boolean {
+  if (hullId === 'probe') return false;
+  if (hullId === 'freighter') {
+    const cargo = modules?.cargo;
+    return Boolean(cargo && HAB_MODULE_IDS.has(cargo));
+  }
+  return true;
+}
+
 function addPartialMap(target: Partial<ResourceMap>, src?: Partial<ResourceMap>): void {
   if (!src) return;
   for (const [k, v] of Object.entries(src)) {
@@ -156,7 +178,12 @@ export function aggregateMultiThrusterPropulsion(
   otherModules: readonly ShipModuleDef[],
   ftlModule: ShipModuleDef | null | undefined,
   allModules: readonly ShipModuleDef[],
-  fuelMassOverrideT?: number
+  fuelMassOverrideT?: number,
+  crewOpts?: {
+    isCrewed?: boolean;
+    crewHomeworldGravityG?: number;
+    crewHomeworldGravitiesG?: readonly number[];
+  }
 ): MultiThrusterAggregation {
   const maxSlots = HULL_MAX_THRUSTERS[hullId] ?? 2;
   const resolvedThrusterDefs: ShipModuleDef[] = [];
@@ -244,6 +271,9 @@ export function aggregateMultiThrusterPropulsion(
     thrustN: finalThrustN,
     exhaustVelocityMs: effectiveExhaustVelocityMs,
     powerDrawKw: totalEnergyDrawKw,
+    isCrewed: crewOpts?.isCrewed,
+    crewHomeworldGravityG: crewOpts?.crewHomeworldGravityG,
+    crewHomeworldGravitiesG: crewOpts?.crewHomeworldGravitiesG,
   };
 
   return {

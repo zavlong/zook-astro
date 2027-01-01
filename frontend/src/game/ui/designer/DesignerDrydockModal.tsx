@@ -147,9 +147,10 @@ export function DesignerDrydockModal({
       shipName,
       `custom-${hullId}-${shipName.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 16) || 'v1'}`,
       fuelMassT,
-      shipThrusters
+      shipThrusters,
+      { crewHomeworldGravityG: player.homeworldGravityG ?? 1.0 }
     );
-  }, [hullId, shipModules, shipThrusters, shipName, fuelMassT]);
+  }, [hullId, shipModules, shipThrusters, shipName, fuelMassT, player.homeworldGravityG]);
 
   const stationDesign = useMemo(() => {
     const activeBays = stationBays.filter((b): b is StationBayId => b !== null);

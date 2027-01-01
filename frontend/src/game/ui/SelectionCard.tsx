@@ -46,6 +46,14 @@ import { formatPopDeltaTooltip } from '../sim/colonyDemographics';
 import { getHullBadge } from '../sim/designerCatalog';
 import { canAfford } from '../sim/economyTick';
 import {
+  canAffordAtTile,
+  getAvailableResourcesForTile,
+  getOrBuildPlanetLogisticsNetwork,
+  hasOrbitalStation,
+  MACRO_ROAD_LINK_COST,
+  SPACEPORT_TIER_SPECS,
+} from '../sim/localLogistics';
+import {
   computeDynamicShipSpeed,
   computeLiveRemainingEta,
   computePreviewEta,
@@ -93,6 +101,7 @@ export interface SelectionCardProps {
   onDestroyDistrict?: (bodyId: string, cellId: string) => void;
   onReplaceDistrict?: (bodyId: string, cellId: string, nextDistrict: DistrictType) => void;
   onRenameTile?: (bodyId: string, cellId: string, newName: string) => void;
+  onBuildMacroRoadLink?: (bodyId: string, cellIdA: string, cellIdB: string) => void;
   onBuildDome?: (bodyId: string, cellId: string) => void;
   onColonizeTile?: (bodyId: string, cellId: string) => void;
   onCancelPendingClaim?: (bodyId: string, cellId: string) => void;
@@ -115,6 +124,7 @@ export function SelectionCard({
   onDestroyDistrict,
   onReplaceDistrict,
   onRenameTile,
+  onBuildMacroRoadLink,
   onBuildDome,
   onColonizeTile,
   onCancelPendingClaim,
@@ -869,6 +879,68 @@ export function SelectionCard({
                 </div>
               )}
 
+              {/* Local Stockpile, Road Distribution Network & Quick Link Road */}
+              {isPlayerOwned && (() => {
+                const net = getOrBuildPlanetLogisticsNetwork(body, player.id, state);
+                const comp = net.cellToComp.get(cell.id);
+                const tierInfo = SPACEPORT_TIER_SPECS[comp?.spaceportTier ?? 0];
+                const availLocal = getAvailableResourcesForTile(state, body, cell, player.id);
+                const unlinkedNeighbors = onBuildMacroRoadLink
+                  ? cell.neighbors
+                      .map((si) => body.voronoiCells.find((c) => c.siteIndex === si))
+                      .filter(
+                        (n): n is NonNullable<typeof n> =>
+                          Boolean(n && n.ownerFactionId === player.id && !comp?.cellIds.includes(n.id))
+                      )
+                  : [];
+                const canLinkRoad = canAffordAtTile(state, body, cell, player.id, MACRO_ROAD_LINK_COST);
+
+                return (
+                  <div className="rounded-sm border border-line/80 bg-[#060b16]/70 px-2 py-1.5 flex flex-col gap-1">
+                    <div className="flex flex-wrap items-center justify-between gap-1 font-mono text-[8.5px] uppercase">
+                      <span className="text-ink-3 shrink-0">Local Depot</span>
+                      <div className="flex flex-wrap items-center justify-end gap-1">
+                        {comp && comp.cellIds.length > 1 ? (
+                          <Badge tone="signal" variant="soft">Road Net ({comp.cellIds.length})</Badge>
+                        ) : (
+                          <Badge tone="warn" variant="soft">Isolated</Badge>
+                        )}
+                        <Badge tone={tierInfo.tier > 0 ? 'ok' : 'neutral'} variant="soft">
+                          {tierInfo.shortLabel}
+                        </Badge>
+                        {tierInfo.tier >= 1 && hasOrbitalStation(body, player.id) && (
+                          <Badge tone="signal" variant="soft">Orbital Shuttle</Badge>
+                        )}
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono text-[9px] text-ink-2">
+                      {(['alloys', 'polymers', 'electronics', 'water', 'gas', 'oxygen', 'energy'] as const).map((rk) => (
+                        <span key={rk} className="inline-flex items-center gap-0.5" title={RESOURCE_META[rk].label}>
+                          <ResourceIcon resource={rk} size={10} />
+                          <span className="zk-num text-ink">{Math.floor(availLocal[rk] ?? 0)}</span>
+                        </span>
+                      ))}
+                    </div>
+                    {unlinkedNeighbors.length > 0 && onBuildMacroRoadLink && (
+                      <div className="flex flex-wrap items-center gap-1 pt-0.5 border-t border-line/50">
+                        {unlinkedNeighbors.slice(0, 3).map((nbr) => (
+                          <Button
+                            key={nbr.id}
+                            size="xs"
+                            variant={canLinkRoad ? 'secondary' : 'ghost'}
+                            disabled={!canLinkRoad}
+                            title={`Link macro road to ${nbr.name} (merges local stockpiles)`}
+                            onClick={() => onBuildMacroRoadLink(body.id, cell.id, nbr.id)}
+                          >
+                            Link Road → {nbr.name}
+                          </Button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
+
               {/* Marine & Polar Habitats lock banner for owned ocean/ice tiles */}
               {isPlayerOwned && !extremeOk && (
                 <div className="rounded-sm border border-warn/35 bg-warn/10 px-2.5 py-1.5 text-[10px] font-mono text-warn flex items-center gap-1.5">
@@ -1007,7 +1079,8 @@ export function SelectionCard({
                     const needsDome = hostileOpenAir && isDistrictNonIndustrial(def.id) && !availDome;
                     const blockReason = isDistrictBlocked(def) ?? (needsDome ? 'Build a Pressurized Dome first' : null);
                     const techOk = !blockReason;
-                    const afford = canAfford(player.resources, def.cost);
+                    const localAvail = getAvailableResourcesForTile(state, body, cell, player.id);
+                    const afford = canAffordAtTile(state, body, cell, player.id, def.cost);
                     return (
                       <div
                         key={def.id}
@@ -1021,7 +1094,7 @@ export function SelectionCard({
                               <span className="text-[7.5px] font-mono text-warn uppercase">Dome</span>
                             )}
                           </div>
-                          <ResourceCostStrip cost={def.cost} resources={player.resources} iconSize={10} />
+                          <ResourceCostStrip cost={def.cost} resources={localAvail} iconSize={10} />
                           <ResourceFlowStrip inputs={def.inputs} outputs={def.outputs} research={def.research} iconSize={10} />
                         </div>
                         <Button

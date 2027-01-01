@@ -105,6 +105,7 @@ const REFERENCE_ZONE_KM2 = 4.0;
 const BASE_PIN_JOBS: Partial<Record<SurfacePinKind, number>> = {
   dome_core: 0,
   downtown_seed: 1_500,
+  landing_pad: 2_200,
   spaceport: 14_000,
   seaport: 16_000,
   planetary_capital: 38_000,

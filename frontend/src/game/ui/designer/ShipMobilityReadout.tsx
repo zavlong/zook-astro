@@ -44,10 +44,42 @@ export function ShipMobilityReadout({
         <span className="font-mono text-[8.5px] uppercase tracking-[0.06em] text-ink-3">
           Mobility & Propulsion
         </span>
-        <span className="px-1.5 py-px rounded-[3px] border border-signal/40 bg-signal/12 font-mono text-[8.5px] text-signal">
-          EVA {kinematics.evasionScore}
-        </span>
+        <div className="flex items-center gap-1 shrink-0">
+          <span
+            className={cx(
+              'px-1.5 py-px rounded-[3px] border font-mono text-[7.5px] uppercase tracking-[0.04em]',
+              kinematics.isCrewed
+                ? 'border-accent/45 bg-accent/12 text-accent'
+                : 'border-ok/45 bg-ok/12 text-ok'
+            )}
+            title={
+              kinematics.isCrewed
+                ? `Crewed hull — sustained burn capped at 2.0× ${(kinematics.crewMinHomeworldGravityG ?? 1).toFixed(2)} g homeworld gravity`
+                : 'Unmanned hull — no biological acceleration limit'
+            }
+          >
+            {kinematics.isCrewed ? 'CREWED' : 'UNMANNED'}
+          </span>
+          <span className="px-1.5 py-px rounded-[3px] border border-signal/40 bg-signal/12 font-mono text-[8.5px] text-signal">
+            EVA {kinematics.evasionScore}
+          </span>
+        </div>
       </div>
+
+      {kinematics.burnCapped && kinematics.accelCapG !== null && (
+        <div
+          data-burn-capped-badge
+          title={`Uncapped thrust-to-mass: ${kinematics.rawInitialAccelG.toFixed(2)} G wet / ${kinematics.rawFinalAccelG.toFixed(2)} G dry · Species limit: 2.0× ${(kinematics.crewMinHomeworldGravityG ?? 1).toFixed(2)} g homeworld gravity. Extra thrust helps heavier payloads or unmanned variants.`}
+          className="rounded-[3px] border border-amber-400/50 bg-amber-500/14 px-2 py-1 flex items-center justify-between gap-1 font-mono text-[8.5px] text-amber-300"
+        >
+          <span className="font-semibold">
+            Burn Capped: {kinematics.accelCapG.toFixed(1)} G (Crew Safety)
+          </span>
+          <span className="text-[7.5px] text-amber-200/80 zk-num shrink-0">
+            raw {kinematics.rawInitialAccelG.toFixed(1)}g
+          </span>
+        </div>
+      )}
 
       {/* Fundamental Rocket Kinematics */}
       <div className="grid grid-cols-3 gap-1 font-mono text-[9.5px]">
@@ -75,14 +107,14 @@ export function ShipMobilityReadout({
         </div>
       </div>
 
-      <div className="flex items-center justify-between text-[9px] font-mono text-ink-3 px-0.5">
-        <span>
+      <div className="flex items-center justify-between gap-2 text-[9px] font-mono text-ink-3 px-0.5">
+        <span className="truncate">
           Max Cruise ({oneWayNoBrake ? '1-Way' : 'Stop'}):{' '}
           <span className="text-ink-2 zk-num">
             {(oneWayNoBrake ? kinematics.deltaVKms : kinematics.maxCruiseSpeedKms).toFixed(1)} km/s
           </span>
         </span>
-        <span className="zk-num">
+        <span className="zk-num shrink-0">
           {Math.round(kinematics.wetMassT)}/{Math.round(kinematics.dryMassT)} t
         </span>
       </div>

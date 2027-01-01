@@ -297,11 +297,13 @@ describe('SimCity Phase 1 — area-measured districts, escrow, blueprints, const
       sBaseEco.factions.find((f) => f.isPlayer)!.netFlow.polymers + 1
     );
 
-    // 2. Every DistrictType in DISTRICTS maps 1:1 to a placeable SimCity pin kind
+    // 2. Every grounded DistrictType (excluding macro fuel/antimatter refinery districts) maps 1:1 to a placeable SimCity pin kind
     const mappedDistricts = new Set(
       SURFACE_PIN_LIST.map((s) => mapPinKindToDistrict(s.id)).filter(Boolean)
     );
+    const refineryDistricts = new Set(['electrolysis_refinery', 'organics_cracker', 'particle_accelerator']);
     for (const def of DISTRICT_LIST) {
+      if (refineryDistricts.has(def.id)) continue;
       expect(mappedDistricts.has(def.id), `Missing SimCity counterpart for ${def.id}`).toBe(true);
     }
     expect(DISTRICTS.trade_exchange.label).toBe('Trade Exchange');
@@ -889,7 +891,25 @@ describe('SimCity Phase 1 — area-measured districts, escrow, blueprints, const
     const marsClaimed = {
       ...mars,
       voronoiCells: mars.voronoiCells.map((c) =>
-        c.id === marsLand.id ? { ...c, ownerFactionId: player.id, surfacePins: [], surfaceRoads: [], surfaceUtilities: [] } : c
+        c.id === marsLand.id
+          ? {
+              ...c,
+              ownerFactionId: player.id,
+              localStockpile: {
+                ...player.resources,
+                alloys: 500,
+                polymers: 500,
+                electronics: 500,
+                energy: 500,
+                silicates: 500,
+                metals: 500,
+                money: 500,
+              },
+              surfacePins: [],
+              surfaceRoads: [],
+              surfaceUtilities: [],
+            }
+          : c
       ),
     };
     let sMars: GameState = {

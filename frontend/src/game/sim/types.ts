@@ -57,6 +57,7 @@ export type DistrictType =
   | 'trade_exchange'
   | 'seaport'
   | 'planetary_capital'
+  | 'landing_pad'
   | 'spaceport'
   | 'deep_mining'
   | 'electrolysis_refinery'
@@ -145,6 +146,7 @@ export interface ColonyMission {
 
 export type SurfacePinKind =
   | 'dome_core'
+  | 'landing_pad'
   | 'spaceport'
   | 'mining_rig'
   | 'downtown_seed'
@@ -382,6 +384,10 @@ export interface VoronoiCell {
   population?: number;
   /** Temporary bootstrap grace period (months) so newly founded outposts do not decay before power/O₂ hookup. */
   bootstrapMonthsRemaining?: number;
+  /** Physical local resource stockpile residing directly on this colony tile (zero warehouse micro). */
+  localStockpile?: ResourceMap;
+  /** Adjacent owned tile IDs linked via macro roads (merged into the planet ground distribution network). */
+  roadLinkedNeighborIds?: string[];
   /** Last monthly 3-term population delta breakdown (Natural + Migration - Attrition). */
   popDeltaLastMonth?: TilePopDeltaBreakdown;
   /** Monotonically incremented dirty counter for event-driven `SurfaceGraph` cache invalidation. */
@@ -461,6 +467,10 @@ export interface WorldBody {
   voronoiCells: VoronoiCell[];
   aerostatSlots: AerostatSlot[];
   orbitalZone: OrbitalZoneState;
+  /** Physical orbital resource depot per faction for orbital-only outposts (gas giants / dead stars). */
+  orbitalStockpiles?: Record<string, ResourceMap>;
+  /** Event-driven dirty counter bumped only when roads, pins, pads/spaceports, or ownership change. */
+  logisticsGraphVersion?: number;
 }
 
 export interface SpaceCoord {
@@ -509,6 +519,62 @@ export interface FleetUnit {
   passengerCapacity?: number;
   /** Prefab surface modules carried in the ship's hold for auto-deployment upon founding a colony. */
   prefabModules?: SurfacePinKind[];
+  /** Multi-species crew homeworld gravities (Earth g); lowest sets the 2.0 × g sustained burn cap. */
+  crewHomeworldGravitiesG?: number[];
+  /** Active automated freighter trade-route assignment. */
+  tradeAssignment?: FleetTradeAssignment | null;
+}
+
+export interface TradeDepotRef {
+  bodyId: string;
+  cellId: string | null;
+  kind: 'tile' | 'orbital';
+}
+
+export interface TradeRouteEvaluation {
+  distanceAU: number;
+  oneWayDays: number;
+  roundTripDays: number;
+  cargoCapacityUnits: number;
+  roundTripFuelBurnUnits: number;
+  roundTripFuelManifest: Partial<ResourceMap>;
+  originLaunchGravityG: number;
+  originSpaceportTier: number;
+  destinationSpaceportTier: number;
+  isIntraplanetary: boolean;
+  originHasOrbitalStation?: boolean;
+  destinationHasOrbitalStation?: boolean;
+  usesOrbitalShuttleHub?: boolean;
+  heavyFreighterEligible?: boolean;
+  netNegativeFuelWarning: boolean;
+  warningReason?: string;
+  blockedReason?: string;
+}
+
+export interface TradeRoute {
+  id: string;
+  factionId: string;
+  name: string;
+  origin: TradeDepotRef;
+  destination: TradeDepotRef;
+  resources: GameResourceKey[];
+  originReserve: number;
+  destinationTarget: number;
+  enabled: boolean;
+  preferredDesignId?: string;
+  assignedFleetIds: string[];
+  evaluation?: TradeRouteEvaluation;
+  totalDelivered?: number;
+  lastDeliveryMonth?: number;
+}
+
+export interface FleetTradeAssignment {
+  routeId: string;
+  phase: 'to_origin' | 'loading' | 'to_destination' | 'unloading';
+  cargo: Partial<ResourceMap>;
+  cargoUnits: number;
+  suborbitalDaysRemaining?: number;
+  waitingReason?: string;
 }
 
 export interface ShipConstructionOrder {
@@ -524,6 +590,8 @@ export interface ShipConstructionOrder {
   totalDays?: number;
   /** Auto-dispatch target when a newly built Colony Ship commissions. */
   autoColonizeTarget?: { bodyId: string; cellId: string } | null;
+  /** Auto-assign target when an auto-built trade freighter commissions. */
+  autoTradeRouteId?: string | null;
 }
 
 export interface HomeworldDepletionState {
@@ -609,6 +677,10 @@ export interface ShipDesign {
   fuelManifest?: GameResourceKey[];
   /** True when a separate FTL Drive module is installed (interstellar only). */
   hasFtlDrive?: boolean;
+  /** True for crewed hulls subject to the 2.0 G sustained acceleration safety cap. */
+  isCrewed?: boolean;
+  /** Optional multi-species crew homeworld gravities in Earth g (lowest sets the 2.0 × g cap). */
+  crewHomeworldGravitiesG?: number[];
   cost: Partial<ResourceMap>;
   upkeep: Partial<ResourceMap>;
   maxHull: number;
@@ -670,6 +742,7 @@ export interface EmpirePresetDef {
   startingCities: Array<{ name: string; district: DistrictType }>;
   preferredTempK?: number;
   preferredPressureBar?: number;
+  homeworldGravityG?: number;
 }
 
 export interface EmpireTraitDef {
@@ -696,6 +769,8 @@ export interface FactionState {
   diplomacy: Record<string, DiplomacyRelation>;
   buyoutPressure: Record<string, number>;
   ftlProject: FtlProjectState | null;
+  /** Species homeworld surface gravity in Earth g (sets 2.0 × g_homeworld crewed acceleration cap). */
+  homeworldGravityG?: number;
 }
 
 export type DiplomacyActionType = 'propose_treaty' | 'commercial_buyout' | 'orbital_blockade' | 'lift_blockade';
@@ -858,6 +933,10 @@ export interface GameState {
   lastTickEvents: TickEvent[];
   victory: VictoryState;
   nextEntitySeq: number;
+  /** Automated interplanetary & suborbital trade routes run by assigned freighters. */
+  tradeRoutes?: TradeRoute[];
+  /** When enabled, unassigned trade routes automatically queue freighters/shuttles at the nearest valid yard/pad. */
+  autoBuildTradeFreighters?: boolean;
 }
 
 export interface ResourceMeta {

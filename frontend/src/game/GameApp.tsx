@@ -47,6 +47,14 @@ import {
   rerouteHoldingColonyShip,
 } from './sim/colonization';
 import { autoPlaceSurfacePin } from './sim/surfacePins';
+import { buildMacroRoadLink } from './sim/localLogistics';
+import {
+  createTradeRoute,
+  deleteTradeRoute,
+  setAutoBuildTradeFreighters,
+  toggleTradeRoute,
+  type CreateTradeRouteDraft,
+} from './sim/tradeRoutes';
 import {
   applySimCityTerraformWithEscrow,
   bulldozeSimCityAtDir,
@@ -514,6 +522,83 @@ export function GameApp() {
   const handleRenameTile = useCallback((bodyId: string, cellId: string, newName: string) => {
     setState((prev) => {
       const next = renameTile(prev, bodyId, cellId, newName);
+      const runner = simRunnerRef.current;
+      if (runner && !wegoSweepRef.current && next !== prev) {
+        syncRunnerState(runner, next, {
+          simTimeMonths: runner.frame.simTimeMonths,
+          preserveContinuous: true,
+        });
+      }
+      return next;
+    });
+  }, []);
+
+  const handleBuildMacroRoadLink = useCallback(
+    (bodyId: string, cellIdA: string, cellIdB: string) => {
+      setState((prev) => {
+        const player = prev.factions.find((f) => f.isPlayer);
+        if (!player) return prev;
+        const next = buildMacroRoadLink(prev, player.id, bodyId, cellIdA, cellIdB);
+        const runner = simRunnerRef.current;
+        if (runner && !wegoSweepRef.current && next !== prev) {
+          syncRunnerState(runner, next, {
+            simTimeMonths: runner.frame.simTimeMonths,
+            preserveContinuous: true,
+          });
+        }
+        return next;
+      });
+    },
+    []
+  );
+
+  const handleCreateTradeRoute = useCallback((draft: CreateTradeRouteDraft) => {
+    setState((prev) => {
+      const player = prev.factions.find((f) => f.isPlayer);
+      if (!player) return prev;
+      const next = createTradeRoute(prev, player.id, draft);
+      const runner = simRunnerRef.current;
+      if (runner && !wegoSweepRef.current && next !== prev) {
+        syncRunnerState(runner, next, {
+          simTimeMonths: runner.frame.simTimeMonths,
+          preserveContinuous: true,
+        });
+      }
+      return next;
+    });
+  }, []);
+
+  const handleToggleTradeRoute = useCallback((routeId: string) => {
+    setState((prev) => {
+      const next = toggleTradeRoute(prev, routeId);
+      const runner = simRunnerRef.current;
+      if (runner && !wegoSweepRef.current && next !== prev) {
+        syncRunnerState(runner, next, {
+          simTimeMonths: runner.frame.simTimeMonths,
+          preserveContinuous: true,
+        });
+      }
+      return next;
+    });
+  }, []);
+
+  const handleDeleteTradeRoute = useCallback((routeId: string) => {
+    setState((prev) => {
+      const next = deleteTradeRoute(prev, routeId);
+      const runner = simRunnerRef.current;
+      if (runner && !wegoSweepRef.current && next !== prev) {
+        syncRunnerState(runner, next, {
+          simTimeMonths: runner.frame.simTimeMonths,
+          preserveContinuous: true,
+        });
+      }
+      return next;
+    });
+  }, []);
+
+  const handleToggleAutoBuildFreighters = useCallback((enabled: boolean) => {
+    setState((prev) => {
+      const next = setAutoBuildTradeFreighters(prev, enabled);
       const runner = simRunnerRef.current;
       if (runner && !wegoSweepRef.current && next !== prev) {
         syncRunnerState(runner, next, {
@@ -1455,6 +1540,7 @@ export function GameApp() {
             activeTool={activeTool}
             fleetCount={playerFleetCount}
             pendingCount={state.pendingOrders.length}
+            routeCount={(state.tradeRoutes ?? []).filter((r) => r.factionId === (state.factions.find((f) => f.isPlayer)?.id ?? '')).length}
             shipyardBadgeCount={shipyardBadgeCount}
             onSelectTool={setActiveTool}
           />
@@ -1481,6 +1567,10 @@ export function GameApp() {
             onSaveStationDesign={handleSaveStationDesign}
             onApplyEmpire={handleApplyEmpire}
             onStartNationCampaign={handleStartNationCampaign}
+            onCreateTradeRoute={handleCreateTradeRoute}
+            onToggleTradeRoute={handleToggleTradeRoute}
+            onDeleteTradeRoute={handleDeleteTradeRoute}
+            onToggleAutoBuildFreighters={handleToggleAutoBuildFreighters}
           />
 
           <SelectionCard
@@ -1493,6 +1583,7 @@ export function GameApp() {
             onDestroyDistrict={handleDestroyDistrict}
             onReplaceDistrict={handleReplaceDistrict}
             onRenameTile={handleRenameTile}
+            onBuildMacroRoadLink={handleBuildMacroRoadLink}
             onBuildDome={handleBuildDomeFromMacro}
             onColonizeTile={(bId, cId) => handleColonizeTile(bId, cId)}
             onCancelPendingClaim={handleCancelPendingClaim}

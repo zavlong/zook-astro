@@ -7,7 +7,7 @@
 
 import type { ShipPropulsionSpec } from '../../sim/propulsion';
 import { RESEARCH_FIELDS, SHIP_CLASSES } from './catalog';
-import { aggregateMultiThrusterPropulsion } from './propulsionFuel';
+import { aggregateMultiThrusterPropulsion, isShipHullCrewed } from './propulsionFuel';
 import type {
   AerostatModuleType,
   EmpirePresetDef,
@@ -460,7 +460,8 @@ export function computeShipDesignStats(
   name: string,
   id = `ship-${hullId}`,
   fuelMassOverrideT?: number,
-  thrustersOverride?: readonly string[]
+  thrustersOverride?: readonly string[],
+  crewOpts?: { crewHomeworldGravityG?: number; crewHomeworldGravitiesG?: readonly number[] }
 ): ShipDesign {
   const hull = SHIP_CLASSES[hullId];
   const hullProp = HULL_PROPULSION_DEFAULTS[hullId];
@@ -484,6 +485,7 @@ export function computeShipDesignStats(
     ? SHIP_MODULES.find((m) => m.id === modules.ftl && m.category === 'ftl') ?? null
     : null;
 
+  const isCrewed = isShipHullCrewed(hullId, modules);
   const agg = aggregateMultiThrusterPropulsion(
     hullId,
     hullProp.baseDryMassT,
@@ -493,7 +495,12 @@ export function computeShipDesignStats(
     otherModules,
     ftlMod,
     SHIP_MODULES,
-    fuelMassOverrideT
+    fuelMassOverrideT,
+    {
+      isCrewed,
+      crewHomeworldGravityG: crewOpts?.crewHomeworldGravityG,
+      crewHomeworldGravitiesG: crewOpts?.crewHomeworldGravitiesG,
+    }
   );
   addCostMap(cost, agg.addedCost);
   addCostMap(upkeep, agg.addedUpkeep);
@@ -524,6 +531,10 @@ export function computeShipDesignStats(
     totalEnergyDrawKw: agg.totalEnergyDrawKw,
     fuelManifest: agg.fuelManifest,
     hasFtlDrive: agg.hasFtlDrive,
+    isCrewed,
+    crewHomeworldGravitiesG: crewOpts?.crewHomeworldGravitiesG
+      ? [...crewOpts.crewHomeworldGravitiesG]
+      : undefined,
     cost,
     upkeep,
     maxHull: Math.max(10, Math.round(maxHull)),

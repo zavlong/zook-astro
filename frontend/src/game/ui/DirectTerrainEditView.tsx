@@ -968,22 +968,24 @@ export function DirectTerrainEditView({
         },
       ];
     }
-    if (selectedPinKind === 'spaceport') {
+    if (selectedPinKind === 'spaceport' || selectedPinKind === 'landing_pad') {
+      const isPad = selectedPinKind === 'landing_pad';
+      const padRadM = isPad ? 180 : 360;
       return [
         ...roadNet.citySites,
         {
           dir,
           lat: 0,
           lon: 0,
-          coreRadius: 220 / liveResolvedR,
-          suburbRadius: 720 / liveResolvedR,
-          radiusRad: 720 / liveResolvedR,
+          coreRadius: (isPad ? 120 : 220) / liveResolvedR,
+          suburbRadius: (isPad ? 340 : 720) / liveResolvedR,
+          radiusRad: (isPad ? 340 : 720) / liveResolvedR,
           seed: 0.33,
           hasSpaceport: true,
           spaceportPos: dir,
-          spaceportRadius: 360 / liveResolvedR,
+          spaceportRadius: padRadM / liveResolvedR,
           buildState,
-          name: 'Spaceport Preview',
+          name: isPad ? 'Landing Pad Preview' : 'Spaceport Preview',
         },
       ];
     }

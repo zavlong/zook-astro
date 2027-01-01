@@ -27,8 +27,10 @@ import type {
   ShipDesign,
   StationDesign,
 } from '../sim/types';
+import type { CreateTradeRouteDraft } from '../sim/tradeRoutes';
 import { EmpireDesignerDrawer } from './EmpireDesignerDrawer';
 import type { RailToolId } from './IconRail';
+import { LogisticsDrawerPanel } from './LogisticsDrawerPanel';
 import { EmpireEmblem, RESEARCH_FIELD_COLOR, ResearchIcon, ResourceCostStrip } from './ResourceIcons';
 import { ShipyardPanel, type FleetsDrawerTab } from './ShipyardPanel';
 
@@ -36,6 +38,7 @@ const TOOL_TITLE: Record<RailToolId, string> = {
   tech: 'Research & Tech',
   victory: 'Victory & Diplomacy',
   fleets: 'Fleets & Shipyard',
+  logistics: 'Trade Routes & Logistics',
   log: 'Orders & Log',
   ship_designer: 'Ship Designer',
   station_designer: 'Station / Aerostat Designer',
@@ -60,6 +63,10 @@ export interface FloatingToolDrawerProps {
   onSaveStationDesign: (design: StationDesign) => void;
   onApplyEmpire: (setup: Required<Omit<CustomEmpireSetup, 'presetId'>> & { presetId?: string }) => void;
   onStartNationCampaign: (setup: CustomEmpireSetup) => void;
+  onCreateTradeRoute?: (draft: CreateTradeRouteDraft) => void;
+  onToggleTradeRoute?: (routeId: string) => void;
+  onDeleteTradeRoute?: (routeId: string) => void;
+  onToggleAutoBuildFreighters?: (enabled: boolean) => void;
 }
 
 export function FloatingToolDrawer({
@@ -80,6 +87,10 @@ export function FloatingToolDrawer({
   onSaveStationDesign: _onSaveStationDesign,
   onApplyEmpire,
   onStartNationCampaign,
+  onCreateTradeRoute,
+  onToggleTradeRoute,
+  onDeleteTradeRoute,
+  onToggleAutoBuildFreighters,
 }: FloatingToolDrawerProps) {
   const [techFilter, setTechFilter] = useState<'all' | ResearchField>('all');
   const [localTab, setLocalTab] = useState<FleetsDrawerTab>('active');
@@ -351,6 +362,16 @@ export function FloatingToolDrawer({
             onQueueOrder={onQueueOrder}
             onCancelOrder={onCancelOrder}
             onOpenShipDesigner={() => onOpenShipDesigner?.()}
+          />
+        )}
+
+        {activeTool === 'logistics' && (
+          <LogisticsDrawerPanel
+            state={state}
+            onCreateRoute={(d) => onCreateTradeRoute?.(d)}
+            onToggleRoute={(id) => onToggleTradeRoute?.(id)}
+            onDeleteRoute={(id) => onDeleteTradeRoute?.(id)}
+            onToggleAutoBuild={(en) => onToggleAutoBuildFreighters?.(en)}
           />
         )}
 

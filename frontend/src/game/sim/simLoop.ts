@@ -51,6 +51,7 @@ import { canFleetMoveToBody } from './habitabilityRules';
 import { advanceDailyColonization, dispatchColonizeTile, isColonyShip } from './colonization';
 import { advanceDailySimCityConstruction } from './simCityEngine';
 import { advanceDailyShipLaunches, advanceMonth, applyMoveFleetOrder, formatSimDateWithDay } from './tickEngine';
+import { advanceTradeRoutesTick } from './tradeRoutes';
 import type { FleetUnit, FleetWaypoint, GameOrder, GameState, SpaceCoord, WorldBody } from './types';
 
 const DEFAULT_SHIP_RADIUS_AU = 0.008;
@@ -1008,6 +1009,30 @@ export function updateContinuous(
       }
     } else {
       runner.state = colRes.state;
+    }
+
+    if ((runner.state.tradeRoutes?.length ?? 0) > 0) {
+      const tradeRes = advanceTradeRoutesTick(runner.state, elapsedDays);
+      runner.state = tradeRes.state;
+      if (tradeRes.deliveredCount > 0) colonizationEventsCount += tradeRes.deliveredCount;
+      const trById = new Map(runner.shipTracks.map((t) => [t.id, t]));
+      for (const fl of runner.state.fleets) {
+        if (!fl.tradeAssignment) continue;
+        const ex = trById.get(fl.id);
+        if (ex && fl.targetBodyId !== ex.targetBodyId) {
+          const rebuilt = buildShipTrack(
+            fl,
+            runner.state,
+            runner.bodyTrackMap,
+            runner.starMassSolar,
+            simTimeMonths,
+            ex,
+            false
+          );
+          const idx = runner.shipTracks.findIndex((t) => t.id === fl.id);
+          if (idx >= 0) runner.shipTracks[idx] = rebuilt;
+        }
+      }
     }
   }
 

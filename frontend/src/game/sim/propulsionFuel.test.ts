@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   AU_METERS,
+  computeInterstellarBrachistochrone,
   computeTransitProfile,
   SECONDS_PER_DAY,
 } from '../../sim/propulsion';
@@ -68,13 +69,62 @@ describe('Starship Fuel Economy, 6 Propulsion Tiers, Multi-Thruster Stacking, An
     expect(fusion.fuelManifest).toEqual(['gas', 'energy']);
     expect(fusion.totalFuelConsumption!.energy!).toBeGreaterThan(ntr.totalFuelConsumption!.energy!);
 
-    // Antimatter: ~0.1c cruise, ~55h Sol->Pluto scale (40 AU)
+    // Unmanned Antimatter freighter: NO biological cap -> ~0.1c cruise, ~55h Sol->Pluto scale (40 AU)
     expect(am.fuelManifest).toEqual(['gas', 'antimatter', 'energy']);
-    const pluto = computeTransitProfile(40 * AU_METERS, am.kinematics!.initialAccelMs2, am.kinematics!.deltaVMs);
-    const plutoHours = pluto.etaSeconds / 3600;
-    expect(plutoHours).toBeGreaterThan(30);
-    expect(plutoHours).toBeLessThan(120);
-    expect(pluto.etaSeconds / SECONDS_PER_DAY).toBeLessThan(5);
+    const amUnmanned = computeShipDesignStats(
+      'freighter',
+      { propulsion: 'antimatter_torch', power: 'fission_bus', cargo: 'cargo_bay', sensors: 'optical_mast', weapons: 'whipple_plate' },
+      'AM-Auto',
+      'am-unmanned',
+      600
+    );
+    expect(amUnmanned.isCrewed).toBe(false);
+    expect(amUnmanned.kinematics!.burnCapped).toBe(false);
+    const plutoUnmanned = computeTransitProfile(40 * AU_METERS, amUnmanned.kinematics!.initialAccelMs2, amUnmanned.kinematics!.deltaVMs);
+    expect(plutoUnmanned.etaSeconds / 3600).toBeGreaterThan(20);
+    expect(plutoUnmanned.etaSeconds / 3600).toBeLessThan(120);
+
+    // Crewed Antimatter shuttle (human 1.0g homeworld): clamped at 2.0 G sustained burn!
+    expect(am.isCrewed).toBe(true);
+    expect(am.kinematics!.burnCapped).toBe(true);
+    expect(am.kinematics!.accelCapG).toBeCloseTo(2.0, 2);
+    expect(am.kinematics!.initialAccelG).toBeCloseTo(2.0, 2);
+    expect(am.kinematics!.rawInitialAccelG).toBeGreaterThan(2.0);
+    const plutoCrewed = computeTransitProfile(40 * AU_METERS, am.kinematics!.initialAccelMs2, am.kinematics!.deltaVMs);
+    expect(plutoCrewed.etaSeconds / SECONDS_PER_DAY).toBeGreaterThan(10);
+    expect(plutoCrewed.etaSeconds / SECONDS_PER_DAY).toBeLessThan(16);
+
+    // Stacking extra thrusters past 2.0 G raises raw thrust/fuel without raising sustained crewed accel!
+    const amStacked = computeShipDesignStats(
+      'shuttle',
+      { power: 'fission_bus', cargo: 'payload_pod', sensors: 'optical_mast', weapons: 'whipple_plate' },
+      'AM-3x',
+      'am-3x',
+      600,
+      ['antimatter_torch', 'antimatter_torch', 'antimatter_torch']
+    );
+    expect(amStacked.totalThrustN!).toBeGreaterThan(am.totalThrustN! * 2.5);
+    expect(amStacked.kinematics!.rawInitialAccelG).toBeGreaterThan(am.kinematics!.rawInitialAccelG * 2);
+    expect(amStacked.kinematics!.initialAccelG).toBeCloseTo(2.0, 2);
+
+    // Species-relative 2.0 × g_homeworld cap (low-g, high-g, and multi-species lowest aboard)
+    const amLowG = computeShipDesignStats('shuttle', { ...baseMods, propulsion: 'antimatter_torch' }, 'LowG', 'lg', 600, undefined, { crewHomeworldGravityG: 0.38 });
+    expect(amLowG.kinematics!.accelCapG).toBeCloseTo(0.76, 2);
+    expect(amLowG.kinematics!.initialAccelG).toBeCloseTo(0.76, 2);
+
+    const amHighG = computeShipDesignStats('shuttle', { ...baseMods, propulsion: 'antimatter_torch' }, 'HighG', 'hg', 600, undefined, { crewHomeworldGravityG: 1.8 });
+    expect(amHighG.kinematics!.accelCapG).toBeCloseTo(3.6, 2);
+    expect(amHighG.kinematics!.initialAccelG).toBeCloseTo(3.6, 2);
+
+    const amMulti = computeShipDesignStats('shuttle', { ...baseMods, propulsion: 'antimatter_torch' }, 'Multi', 'ms', 600, undefined, { crewHomeworldGravitiesG: [1.8, 0.5, 1.0] });
+    expect(amMulti.kinematics!.crewMinHomeworldGravityG).toBeCloseTo(0.5, 2);
+    expect(amMulti.kinematics!.accelCapG).toBeCloseTo(1.0, 2);
+    expect(amMulti.kinematics!.initialAccelG).toBeCloseTo(1.0, 2);
+
+    // Interstellar 4.24 ly brachistochrone at 2.0 G accelerates cleanly into relativistic territory (> 0.9c)
+    const iso = computeInterstellarBrachistochrone(4.24, am.kinematics!.initialAccelMs2);
+    expect(iso.peakVelocityFracC).toBeGreaterThan(0.9);
+    expect(iso.coordinateYears).toBeGreaterThan(4.24);
   });
 
   it('stacks multiple mixed thrusters additively and builds deduplicated Fuel Manifest', () => {

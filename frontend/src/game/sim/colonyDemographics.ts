@@ -67,6 +67,7 @@ const POPULATED_PIN_KINDS: ReadonlySet<SurfacePinKind> = new Set([
 ]);
 
 const SPACEPORT_BASE_THROUGHPUT = 12_000;
+const LANDING_PAD_BASE_THROUGHPUT = 3_000;
 const LOCAL_MAX_PUSH_RATE_YR = 0.045;
 const LOCAL_MAX_MONTHLY_EMIG_FRAC = 0.004;
 const HOMEWORLD_PORT_MAX_MONTHLY_EXPORT_FRAC = 0.0005;
@@ -207,10 +208,20 @@ export function evaluateSpaceportAndUtilityHealth(
 
   if (cell.district === 'spaceport') {
     connectedSpaceportCount += 1;
-    spaceportThroughputCap += Math.round(SPACEPORT_BASE_THROUGHPUT * techMult);
+    const isT3 =
+      Boolean(owner?.unlockedTechs.includes('modular_spaceports')) ||
+      body.orbitalZone.slots.some(
+        (s) =>
+          s.ownerFactionId === owner?.id &&
+          (s.module === 'trade_hub' || s.module === 'orbital_shipyard')
+      );
+    spaceportThroughputCap += Math.round((isT3 ? 30_000 : SPACEPORT_BASE_THROUGHPUT) * techMult);
+  } else if (cell.district === 'landing_pad') {
+    connectedSpaceportCount += 1;
+    spaceportThroughputCap += Math.round(LANDING_PAD_BASE_THROUGHPUT * techMult);
   }
   for (const p of allPins) {
-    if (p.kind !== 'spaceport' || p.isDraft) continue;
+    if ((p.kind !== 'spaceport' && p.kind !== 'landing_pad') || p.isDraft) continue;
     if (!p.id.startsWith('pregen-') && (p.constructionDaysRemaining ?? 0) > 0) continue;
     const idx = idxById.get(p.id);
     const connected =
@@ -219,7 +230,8 @@ export function evaluateSpaceportAndUtilityHealth(
     if (connected) {
       connectedSpaceportCount += 1;
       const specMult = p.specialization === 'throughput' ? 1.5 : 1.0;
-      spaceportThroughputCap += Math.round(SPACEPORT_BASE_THROUGHPUT * techMult * specMult);
+      const baseCap = p.kind === 'landing_pad' ? LANDING_PAD_BASE_THROUGHPUT : SPACEPORT_BASE_THROUGHPUT;
+      spaceportThroughputCap += Math.round(baseCap * techMult * specMult);
     }
   }
 
@@ -303,6 +315,7 @@ const DISTRICT_EST_GDP_B: Partial<Record<DistrictType, number>> = {
   planetary_capital: 210,
   data_center: 120,
   electronics: 110,
+  landing_pad: 1.6,
   spaceport: 95,
   alloys: 82,
   polymers: 64,

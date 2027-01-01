@@ -126,6 +126,7 @@ const BUILDING_ORDER: readonly SurfacePinKind[] = [
   'planetary_capital',
   'dome_core',
   'downtown_seed',
+  'landing_pad',
   'spaceport',
   'fission_plant',
   'fusion_plant',

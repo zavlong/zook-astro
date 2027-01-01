@@ -21,6 +21,17 @@ import {
 } from './catalog';
 import { canAfford, spendResources } from './economyTick';
 import {
+  canAffordAtTile,
+  createZeroStockpile,
+  getAvailableResourcesForBodyOrbital,
+  invalidatePlanetLogisticsCache,
+  recomputeEmpireResourcesFromLocalStockpiles,
+  refundResourcesToTile,
+  spendResourcesAtBodyOrbital,
+  spendResourcesAtTile,
+  syncExternalFactionResourceDeltaToHomeworld,
+} from './localLogistics';
+import {
   findAvailableDomeForAutoQueue,
   isDistrictNonIndustrial,
   isTileUninhabitableForOpenAir,
@@ -214,17 +225,69 @@ export function queueOrderWithUpfrontCost(
     }
   }
 
-  const upfrontCost = computeOrderUpfrontCost(state, factionId, order);
-  if (upfrontCost && !canAfford(nextResources, upfrontCost)) {
-    return state;
-  }
-  if (upfrontCost) {
-    spendResources(nextResources, upfrontCost);
+  // Clone state lightly so local stockpile escrow never mutates caller state
+  const working: GameState = {
+    ...state,
+    bodies: state.bodies.map((b) => ({
+      ...b,
+      orbitalStockpiles: b.orbitalStockpiles
+        ? Object.fromEntries(Object.entries(b.orbitalStockpiles).map(([k, v]) => [k, { ...v }]))
+        : undefined,
+      voronoiCells: b.voronoiCells.map((c) =>
+        c.localStockpile ? { ...c, localStockpile: { ...c.localStockpile } } : c
+      ),
+    })),
+    factions: state.factions.map((f, i) =>
+      i === factionIdx ? { ...f, resources: nextResources } : { ...f, resources: { ...f.resources } }
+    ),
+  };
+  syncExternalFactionResourceDeltaToHomeworld(working, factionId);
+  for (const old of replaced) {
+    if ('paidCost' in old && old.paidCost) {
+      if ((old.kind === 'build_district' || old.kind === 'claim_tile') && old.bodyId) {
+        const rb = working.bodies.find((b) => b.id === old.bodyId);
+        const rc = rb?.voronoiCells.find((c) => c.id === old.cellId);
+        if (rb && rc) refundResourcesToTile(working, rb, rc, old.paidCost);
+      }
+    }
   }
 
-  const nextFactions = state.factions.map((f, i) =>
-    i === factionIdx ? { ...f, resources: nextResources } : f
-  );
+  const upfrontCost = computeOrderUpfrontCost(working, factionId, order);
+  if (upfrontCost) {
+    if (order.kind === 'build_district') {
+      const tb = working.bodies.find((b) => b.id === order.bodyId);
+      const tc = tb?.voronoiCells.find((c) => c.id === order.cellId);
+      if (tb && tc) {
+        if (!canAffordAtTile(working, tb, tc, factionId, upfrontCost)) return state;
+        spendResourcesAtTile(working, tb, tc, factionId, upfrontCost);
+      } else {
+        if (!canAfford(working.factions[factionIdx].resources, upfrontCost)) return state;
+        spendResources(working.factions[factionIdx].resources, upfrontCost);
+      }
+    } else if (
+      order.kind === 'build_aerostat' ||
+      order.kind === 'build_orbital' ||
+      order.kind === 'build_ship' ||
+      order.kind === 'start_ftl_vessel'
+    ) {
+      const tb = working.bodies.find((b) => b.id === order.bodyId);
+      if (tb) {
+        const orbAvail = getAvailableResourcesForBodyOrbital(working, tb, factionId);
+        if (!canAfford(orbAvail, upfrontCost)) return state;
+        spendResourcesAtBodyOrbital(working, tb, factionId, upfrontCost);
+      } else {
+        if (!canAfford(working.factions[factionIdx].resources, upfrontCost)) return state;
+        spendResources(working.factions[factionIdx].resources, upfrontCost);
+      }
+    } else {
+      if (!canAfford(working.factions[factionIdx].resources, upfrontCost)) return state;
+      spendResources(working.factions[factionIdx].resources, upfrontCost);
+      syncExternalFactionResourceDeltaToHomeworld(working, factionId);
+      recomputeEmpireResourcesFromLocalStockpiles(working);
+    }
+  }
+
+  const nextFactions = working.factions;
 
   // Daily-tick fast-track (BOTH WEGO and RTwP): start ship construction immediately
   // on shipQueue so ships commission and launch on exact calendar days instead of
@@ -242,14 +305,14 @@ export function queueOrderWithUpfrontCost(
       const totalDays = Math.max(1, Math.round(def.buildMonths * DAYS_PER_MONTH));
       const nextSeq = state.nextEntitySeq + 1;
       return {
-        ...state,
+        ...working,
         factions: nextFactions,
         nextEntitySeq: nextSeq,
         pendingOrders: keptOrders,
         shipQueue: [
-          ...state.shipQueue,
+          ...working.shipQueue,
           {
-            id: `sq-${state.nextEntitySeq}`,
+            id: `sq-${working.nextEntitySeq}`,
             factionId,
             bodyId: body.id,
             shipClass: hullId,
@@ -273,7 +336,7 @@ export function queueOrderWithUpfrontCost(
   ) as GameOrder;
 
   return {
-    ...state,
+    ...working,
     factions: nextFactions,
     pendingOrders: [...keptOrders, newOrder],
   };
@@ -289,14 +352,35 @@ export function cancelOrderWithRefund(state: GameState, orderId: string): GameSt
     return { ...state, pendingOrders: nextPending };
   }
 
-  const nextFactions = state.factions.map((f) => {
-    if (f.id !== target.factionId) return f;
-    const res: ResourceMap = { ...f.resources };
-    refundResources(res, paidCost);
-    return { ...f, resources: res };
-  });
-
-  return { ...state, factions: nextFactions, pendingOrders: nextPending };
+  const out: GameState = {
+    ...state,
+    pendingOrders: nextPending,
+    bodies: state.bodies.map((b) => ({
+      ...b,
+      orbitalStockpiles: b.orbitalStockpiles
+        ? Object.fromEntries(Object.entries(b.orbitalStockpiles).map(([k, v]) => [k, { ...v }]))
+        : undefined,
+      voronoiCells: b.voronoiCells.map((c) =>
+        c.localStockpile ? { ...c, localStockpile: { ...c.localStockpile } } : c
+      ),
+    })),
+    factions: state.factions.map((f) => ({ ...f, resources: { ...f.resources } })),
+  };
+  if ((target.kind === 'build_district' || target.kind === 'claim_tile') && target.bodyId) {
+    const rb = out.bodies.find((b) => b.id === target.bodyId);
+    const rc = rb?.voronoiCells.find((c) => c.id === target.cellId);
+    if (rb && rc && rc.ownerFactionId === target.factionId) {
+      refundResourcesToTile(out, rb, rc, paidCost);
+      return out;
+    }
+  }
+  const f = out.factions.find((fc) => fc.id === target.factionId);
+  if (f) {
+    refundResources(f.resources, paidCost);
+    syncExternalFactionResourceDeltaToHomeworld(out, target.factionId);
+    recomputeEmpireResourcesFromLocalStockpiles(out);
+  }
+  return out;
 }
 
 export function destroyDistrictWithRefund(
@@ -325,41 +409,54 @@ export function destroyDistrictWithRefund(
   );
   if (!item && queuedBuilds.length === 0) return state;
 
-  const nextResources: ResourceMap = { ...state.factions[factionIdx].resources };
-  if (item) {
-    refundResources(nextResources, DISTRICTS[item].cost);
-  }
-  for (const qb of queuedBuilds) {
-    if (qb.kind === 'build_district' && qb.paidCost) {
-      refundResources(nextResources, qb.paidCost);
-    }
-  }
-
-  const nextCells = body.voronoiCells.map((c, i) =>
-    i === cellIdx ? { ...c, district: null, construction: null } : c
-  );
-  const nextBodies = state.bodies.map((b, i) =>
-    i === bodyIdx ? { ...b, voronoiCells: nextCells } : b
-  );
-  const nextFactions = state.factions.map((f, i) =>
-    i === factionIdx ? { ...f, resources: nextResources } : f
-  );
-  const nextPending = state.pendingOrders.filter(
-    (o) =>
-      !(
-        o.kind === 'build_district' &&
-        o.factionId === factionId &&
-        o.bodyId === bodyId &&
-        o.cellId === cellId
-      )
-  );
-
-  return {
+  const outState: GameState = {
     ...state,
-    bodies: nextBodies,
-    factions: nextFactions,
-    pendingOrders: nextPending,
+    bodies: state.bodies.map((b, i) =>
+      i !== bodyIdx
+        ? {
+            ...b,
+            voronoiCells: b.voronoiCells.map((c) =>
+              c.localStockpile ? { ...c, localStockpile: { ...c.localStockpile } } : c
+            ),
+          }
+        : {
+            ...b,
+            logisticsGraphVersion: (b.logisticsGraphVersion ?? 0) + 1,
+            voronoiCells: b.voronoiCells.map((c, ci) =>
+              ci !== cellIdx
+                ? c.localStockpile
+                  ? { ...c, localStockpile: { ...c.localStockpile } }
+                  : c
+                : {
+                    ...c,
+                    district: null,
+                    construction: null,
+                    localStockpile: c.localStockpile ? { ...c.localStockpile } : createZeroStockpile(),
+                  }
+            ),
+          }
+    ),
+    factions: state.factions.map((f) => ({ ...f, resources: { ...f.resources } })),
+    pendingOrders: state.pendingOrders.filter(
+      (o) =>
+        !(
+          o.kind === 'build_district' &&
+          o.factionId === factionId &&
+          o.bodyId === bodyId &&
+          o.cellId === cellId
+        )
+    ),
   };
+  syncExternalFactionResourceDeltaToHomeworld(outState, factionId);
+  const rc = outState.bodies[bodyIdx].voronoiCells[cellIdx];
+  if (!rc.localStockpile) rc.localStockpile = createZeroStockpile();
+  if (item) refundResources(rc.localStockpile, DISTRICTS[item].cost);
+  for (const qb of queuedBuilds) {
+    if (qb.kind === 'build_district' && qb.paidCost) refundResources(rc.localStockpile, qb.paidCost);
+  }
+  invalidatePlanetLogisticsCache(bodyId);
+  recomputeEmpireResourcesFromLocalStockpiles(outState);
+  return outState;
 }
 
 export function replaceDistrictWithRefund(

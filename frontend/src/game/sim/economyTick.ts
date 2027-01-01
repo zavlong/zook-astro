@@ -22,6 +22,18 @@ import {
 } from './colonyDemographics';
 import { computeDomeMetrics } from './domeMechanics';
 import { isFleetInTransit } from './fleetTransit';
+import { DAYS_PER_MONTH } from '../../sim/propulsion';
+import {
+  balanceGroundNetworkStockpiles,
+  createZeroStockpile,
+  ensureLocalStockpilesInitialized,
+  getHomeworldPrimaryDepotCell,
+  getOrBuildPlanetLogisticsNetwork,
+  hasOrbitalStation,
+  recomputeEmpireResourcesFromLocalStockpiles,
+  syncExternalFactionResourceDeltaToHomeworld,
+  syncVirtualOrbitalShuttleTransfers,
+} from './localLogistics';
 import { computeTileAreaDistrictRollup, POWER_PLANT_BUILDING_SPECS } from './simCityEngine';
 import { buildPregeneratedCityPins } from './surfacePins';
 import type {
@@ -270,14 +282,26 @@ function applySecondaryConversion(
 }
 
 export function runMonthlyEconomy(state: GameState): void {
+  ensureLocalStockpilesInitialized(state);
   const homeBody = state.bodies.find((b) => b.id === state.homeworldId);
   const homeTier = homeBody?.orbitalTier ?? 'home';
 
   for (const faction of state.factions) {
+    // Route any direct test mutation on `faction.resources` onto the homeworld primary depot only.
+    syncExternalFactionResourceDeltaToHomeworld(state, faction.id);
     const flow = emptyResourceMap();
     const researchFlow = emptyResearchMap();
     let totalTaxWater = 0;
     let totalTaxEnergy = 0;
+
+    const depositToPool = (target: ResourceMap, delta: ResourceMap) => {
+      for (const key of RESOURCE_KEYS) {
+        if (delta[key] !== 0) {
+          target[key] = round2(Math.max(0, (target[key] ?? 0) + delta[key]));
+          flow[key] += delta[key];
+        }
+      }
+    };
 
     const traits = faction.traits ?? [];
     const alloyMult = faction.unlockedTechs.includes('advanced_alloys') ? 1.2 : 1.0;
@@ -309,6 +333,18 @@ export function runMonthlyEconomy(state: GameState): void {
     const moneyTraitMult = traits.includes('orbital_finance') ? 1.18 : 1.0;
 
     // Baseline national civic trickle so empires never permanently soft-lock at 0
+    const homePrimary = getHomeworldPrimaryDepotCell(state, faction.id);
+    if (homePrimary) {
+      if (!homePrimary.cell.localStockpile) homePrimary.cell.localStockpile = createZeroStockpile();
+      homePrimary.cell.localStockpile.population = round2(homePrimary.cell.localStockpile.population + 1.5);
+      homePrimary.cell.localStockpile.money = round2(homePrimary.cell.localStockpile.money + 6.0);
+    } else if (homeBody) {
+      homeBody.orbitalStockpiles = homeBody.orbitalStockpiles ?? {};
+      const orb = homeBody.orbitalStockpiles[faction.id] ?? createZeroStockpile();
+      orb.population = round2(orb.population + 1.5);
+      orb.money = round2(orb.money + 6.0);
+      homeBody.orbitalStockpiles[faction.id] = orb;
+    }
     flow.population += 1.5;
     flow.money += 6.0;
 
@@ -329,15 +365,24 @@ export function runMonthlyEconomy(state: GameState): void {
 
     for (const body of state.bodies) {
       let factionFootprintOnBody = false;
+      const bodyNet = getOrBuildPlanetLogisticsNetwork(body, faction.id, state);
+      const cellFlowTotals = new Map<string, ResourceMap>();
 
-      // 1. Grounded Voronoi cells (local tier, negligible shipping tax)
+      // 1. Grounded Voronoi cells — strictly draw/deposit within their connected local road network!
       for (const cell of body.voronoiCells) {
         if (cell.ownerFactionId !== faction.id) continue;
+        if (!cell.localStockpile) cell.localStockpile = createZeroStockpile();
+        const comp = bodyNet.cellToComp.get(cell.id);
+        const localPool = comp ? comp.totalStockpile : cell.localStockpile;
+        const cFlow = emptyResourceMap();
+        cellFlowTotals.set(cell.id, cFlow);
+
         const hasPins = Boolean(cell.surfacePins && cell.surfacePins.length > 0);
         if (!cell.district && !hasPins) {
           // Claimed but undeveloped territory provides modest settler/tax trickle
-          flow.population += body.isHomeworld ? 0.3 : 0.15;
-          flow.money += (body.isHomeworld ? 1.2 : 0.6) * moneyTraitMult;
+          cFlow.population += body.isHomeworld ? 0.3 : 0.15;
+          cFlow.money += (body.isHomeworld ? 1.2 : 0.6) * moneyTraitMult;
+          depositToPool(cell.localStockpile, cFlow);
           continue;
         }
         if (cell.district || hasPins) factionFootprintOnBody = true;
@@ -372,12 +417,12 @@ export function runMonthlyEconomy(state: GameState): void {
             if (typeof v === 'number') scaledOutputs[k] = v * bonusMult(k);
           }
 
-          applySecondaryConversion(faction.resources, flow, def.inputs, scaledOutputs, 1.0, body, state);
+          applySecondaryConversion(localPool, cFlow, def.inputs, scaledOutputs, 1.0, body, state);
           addResearch(def.research, (body.isHomeworld ? researchMult : 1.0) * offResBonus);
         } else {
           // Claimed tile with SimCity zones/buildings still grants baseline territory trickle
-          flow.population += body.isHomeworld ? 0.3 : 0.15;
-          flow.money += (body.isHomeworld ? 1.2 : 0.6) * moneyTraitMult;
+          cFlow.population += body.isHomeworld ? 0.3 : 0.15;
+          cFlow.money += (body.isHomeworld ? 1.2 : 0.6) * moneyTraitMult;
         }
 
         // Off-world elevated per-population colony life-support upkeep
@@ -385,13 +430,13 @@ export function runMonthlyEconomy(state: GameState): void {
           const popUpkeep = computeColonyPopUpkeep(cell, body, cell.population);
           for (const [kRaw, v] of Object.entries(popUpkeep)) {
             const k = kRaw as GameResourceKey;
-            if (typeof v === 'number' && v > 0) flow[k] -= v;
+            if (typeof v === 'number' && v > 0) cFlow[k] -= v;
           }
         }
 
         // Off-world low-gravity Spaceport Export Dividend
         if (!body.isHomeworld && cell.district === 'spaceport') {
-          flow.money += computeOffworldSpaceportExportDividend(body, 1);
+          cFlow.money += computeOffworldSpaceportExportDividend(body, 1);
         }
 
         // Apply SimCity area-measured zones & discrete buildings (1:1 economy sync)
@@ -403,8 +448,8 @@ export function runMonthlyEconomy(state: GameState): void {
           );
           if (rollup.residentialAreaKm2 > 0) {
             const resScale = rollup.residentialAreaKm2 / 4.0;
-            flow.population += 0.35 * resScale;
-            flow.money += 1.4 * resScale * moneyTraitMult;
+            cFlow.population += 0.35 * resScale;
+            cFlow.money += 1.4 * resScale * moneyTraitMult;
           }
           if (rollup.industrialAreaKm2 > 0 || rollup.industrialUpkeepAreaKm2 > 0) {
             const indOutScale = rollup.industrialAreaKm2 / 4.0;
@@ -422,7 +467,7 @@ export function runMonthlyEconomy(state: GameState): void {
               organics: 1.0 * indInScale,
               energy: 1.5 * indInScale,
             };
-            applySecondaryConversion(faction.resources, flow, indIn, indOut, 1.0, body, state);
+            applySecondaryConversion(localPool, cFlow, indIn, indOut, 1.0, body, state);
             if (indOutScale > 0) {
               addResearch(
                 { materials: 0.8, engineering: 0.8 },
@@ -446,7 +491,7 @@ export function runMonthlyEconomy(state: GameState): void {
               const k = kRaw as GameResourceKey;
               if (typeof v === 'number') dIn[k] = v * inMult;
             }
-            applySecondaryConversion(faction.resources, flow, dIn, dOut, 1.0, body, state);
+            applySecondaryConversion(localPool, cFlow, dIn, dOut, 1.0, body, state);
             if (entry.areaFactor > 0) {
               addResearch(dDef.research, (body.isHomeworld ? researchMult : 1.0) * offResBonus * entry.areaFactor);
             }
@@ -475,11 +520,11 @@ export function runMonthlyEconomy(state: GameState): void {
               const k = kRaw as GameResourceKey;
               if (typeof v === 'number') dIn[k] = v * inCnt;
             }
-            applySecondaryConversion(faction.resources, flow, dIn, dOut, 1.0, body, state);
+            applySecondaryConversion(localPool, cFlow, dIn, dOut, 1.0, body, state);
             if (outCnt > 0) {
               addResearch(dDef.research, (body.isHomeworld ? researchMult : 1.0) * offResBonus * outCnt);
               if (!body.isHomeworld && dKey === 'spaceport' && cell.district !== 'spaceport') {
-                flow.money += computeOffworldSpaceportExportDividend(body, outCnt);
+                cFlow.money += computeOffworldSpaceportExportDividend(body, outCnt);
               }
             }
           }
@@ -508,7 +553,7 @@ export function runMonthlyEconomy(state: GameState): void {
               const k = ik as GameResourceKey;
               if (typeof v === 'number') pIn[k] = v * inCnt;
             }
-            applySecondaryConversion(faction.resources, flow, pIn, pOut, 1.0, body, state);
+            applySecondaryConversion(localPool, cFlow, pIn, pOut, 1.0, body, state);
             if (outCnt > 0) {
               addResearch(spec.research, (body.isHomeworld ? researchMult : 1.0) * outCnt);
             }
@@ -520,12 +565,32 @@ export function runMonthlyEconomy(state: GameState): void {
             for (const dp of cell.surfacePins) {
               if (dp.kind !== 'dome_core' || dp.isDraft || (dp.constructionDaysRemaining ?? 0) > 0) continue;
               const dm = computeDomeMetrics(dp, cell, body, state, estR);
-              flow.energy -= dm.energyUpkeepPerMo;
-              flow.oxygen -= dm.oxygenUpkeepPerMo;
+              cFlow.energy -= dm.energyUpkeepPerMo;
+              cFlow.oxygen -= dm.oxygenUpkeepPerMo;
             }
           }
         }
+        depositToPool(cell.localStockpile, cFlow);
       }
+
+      // Resolve orbital/aerostat stockpile target: active Orbital Station maintains its own
+      // physical orbital depot; virtual shuttles bridge it with pad/spaceport surface tiles.
+      const portComp = bodyNet.components
+        .filter((cp) => cp.spaceportTier > 0)
+        .sort((a, b) => b.spaceportTier - a.spaceportTier)[0];
+      const portCell = portComp ? body.voronoiCells.find((c) => c.id === portComp.primaryCellId) : undefined;
+      const useOrbitalPool = hasOrbitalStation(body, faction.id) || !portCell;
+      let orbTargetPool: ResourceMap;
+      if (useOrbitalPool) {
+        body.orbitalStockpiles = body.orbitalStockpiles ?? {};
+        if (!body.orbitalStockpiles[faction.id]) body.orbitalStockpiles[faction.id] = createZeroStockpile();
+        orbTargetPool = body.orbitalStockpiles[faction.id];
+      } else {
+        if (!portCell.localStockpile) portCell.localStockpile = createZeroStockpile();
+        orbTargetPool = portCell.localStockpile;
+      }
+      const orbFlow = emptyResourceMap();
+      const orbAvailPool = useOrbitalPool ? orbTargetPool : (portComp ? portComp.totalStockpile : orbTargetPool);
 
       // 2. Aerostat floating habitats (~1 bar sweet spot)
       for (const slot of body.aerostatSlots) {
@@ -539,7 +604,7 @@ export function runMonthlyEconomy(state: GameState): void {
             scaledOutputs[k] = v * (k === 'nobleGases' ? nobleMult : 1.0);
           }
         }
-        applySecondaryConversion(faction.resources, flow, def.inputs, scaledOutputs, 1.0, body, state);
+        applySecondaryConversion(orbAvailPool, orbFlow, def.inputs, scaledOutputs, 1.0, body, state);
         addResearch(def.research, 1.0);
       }
 
@@ -558,7 +623,7 @@ export function runMonthlyEconomy(state: GameState): void {
             scaledOutputs[k] = v * shareMult * (k === 'nobleGases' ? nobleMult : 1.0);
           }
         }
-        applySecondaryConversion(faction.resources, flow, def.inputs, scaledOutputs, 1.0, body, state);
+        applySecondaryConversion(orbAvailPool, orbFlow, def.inputs, scaledOutputs, 1.0, body, state);
         addResearch(def.research, shareMult);
       }
 
@@ -568,14 +633,19 @@ export function runMonthlyEconomy(state: GameState): void {
         const depotMult = bodyHasPropellantDepot.has(body.id) ? 0.65 : 1.0;
         const waterTax = round2(tax.water * depotMult * isruTaxRelief);
         const energyTax = round2(tax.energy * depotMult);
-        flow.water -= waterTax;
-        flow.energy -= energyTax;
+        orbFlow.water -= waterTax;
+        orbFlow.energy -= energyTax;
         totalTaxWater += waterTax;
         totalTaxEnergy += energyTax;
       }
+
+      depositToPool(orbTargetPool, orbFlow);
+      // Automatically balance surpluses & deficits across road-connected tiles on this planet
+      balanceGroundNetworkStockpiles(body, faction.id, state);
+      void cellFlowTotals;
     }
 
-    // 5. Active Fleet Fuel & Propellant Upkeep (100% in transit, 35% standby docked)
+    // 5. Active Fleet Fuel & Propellant Upkeep (deducted from docked depot or homeworld primary depot)
     for (const fl of state.fleets) {
       if (fl.factionId !== faction.id || fl.hull <= 0) continue;
       const design = fl.designId
@@ -583,18 +653,32 @@ export function runMonthlyEconomy(state: GameState): void {
         : undefined;
       if (!design?.totalFuelConsumption) continue;
       const burnMult = isFleetInTransit(fl) ? 1.0 : 0.35;
+      const fleetFlow = emptyResourceMap();
       for (const [kRaw, v] of Object.entries(design.totalFuelConsumption)) {
         const k = kRaw as GameResourceKey;
         if (typeof v === 'number' && v > 0) {
-          flow[k] -= v * burnMult;
+          fleetFlow[k] -= v * burnMult;
         }
       }
+      let targetPool: ResourceMap | null = null;
+      if (fl.bodyId) {
+        const dBody = state.bodies.find((b) => b.id === fl.bodyId);
+        if (dBody) {
+          const dNet = getOrBuildPlanetLogisticsNetwork(dBody, faction.id, state);
+          const pComp = dNet.components.find((c) => c.spaceportTier > 0);
+          const pCell = pComp ? dBody.voronoiCells.find((c) => c.id === pComp.primaryCellId) : undefined;
+          targetPool = pCell?.localStockpile ?? dBody.orbitalStockpiles?.[faction.id] ?? null;
+        }
+      }
+      if (!targetPool && homePrimary?.cell.localStockpile) {
+        targetPool = homePrimary.cell.localStockpile;
+      }
+      if (targetPool) depositToPool(targetPool, fleetFlow);
     }
 
-    // Apply net flow and clamp stockpiles at 0 (no negative stockpiles).
+    // Round netFlow summary; actual stockpiles are strictly rolled up from local depots.
     for (const key of RESOURCE_KEYS) {
       flow[key] = round2(flow[key]);
-      faction.resources[key] = round2(Math.max(0, faction.resources[key] + flow[key]));
     }
 
     faction.netFlow = flow;
@@ -611,6 +695,11 @@ export function runMonthlyEconomy(state: GameState): void {
     };
     void RESEARCH_FIELDS;
   }
+
+  // Automatic virtual surface-to-orbit shuttle transfers (Orbital Station <-> T1+ Pads)
+  syncVirtualOrbitalShuttleTransfers(state, DAYS_PER_MONTH);
+  // Enforce strict invariant: faction.resources === exact read-only sum of all local stockpiles
+  recomputeEmpireResourcesFromLocalStockpiles(state);
 
   // Commercial buyout pressure ticks up slightly for factions holding large off-world strategic stockpiles
   const player = state.factions.find((f) => f.isPlayer);

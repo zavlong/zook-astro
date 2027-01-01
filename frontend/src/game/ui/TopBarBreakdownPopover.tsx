@@ -9,6 +9,7 @@ import { X } from 'lucide-react';
 import { cx } from '../../core/utils/cx';
 import { RESEARCH_FIELD_META, RESOURCE_META } from '../sim/catalog';
 import type { ResourceFlowBreakdown } from '../sim/economyTick';
+import type { DepotStockpileRow } from '../sim/localLogistics';
 import type { GameResourceKey, ResearchField } from '../sim/types';
 import { ResearchIcon, ResourceIcon, TIER_LABEL } from './ResourceIcons';
 
@@ -22,6 +23,7 @@ export interface TopBarBreakdownPopoverProps {
   breakdown: ResourceFlowBreakdown;
   stockpile?: number;
   reservePct?: number;
+  depots?: DepotStockpileRow[];
   popoverRef: React.RefObject<HTMLDivElement | null>;
   onClose: () => void;
 }
@@ -36,6 +38,7 @@ export function TopBarBreakdownPopover({
   breakdown,
   stockpile,
   reservePct,
+  depots,
   popoverRef,
   onClose,
 }: TopBarBreakdownPopoverProps) {
@@ -129,6 +132,28 @@ export function TopBarBreakdownPopover({
             ) : (
               <div className="text-[9.5px] text-ink-3 py-0.5">None</div>
             )}
+          </div>
+        )}
+
+        {isResource && depots && depots.length > 0 && (
+          <div className="flex flex-col gap-0.5">
+            <div className="flex items-center justify-between text-[9px] uppercase tracking-[0.05em] text-signal border-b border-line/60 pb-0.5">
+              <span>Stockpiles by Depot</span>
+              <span className="zk-num">{depots.length}</span>
+            </div>
+            {depots.slice(0, 8).map((d) => (
+              <div key={d.depotKey} className="flex items-center justify-between gap-2 py-0.5 text-[9.5px]">
+                <span className="text-ink-2 truncate">
+                  {d.label}
+                  {d.isIsolated ? (
+                    <span className="text-warn ml-1 text-[8px]">(Isolated)</span>
+                  ) : d.isOrbital ? (
+                    <span className="text-signal ml-1 text-[8px]">(Orbit)</span>
+                  ) : null}
+                </span>
+                <span className="text-ink zk-num shrink-0">{fmt(d.amount)}</span>
+              </div>
+            ))}
           </div>
         )}
       </div>

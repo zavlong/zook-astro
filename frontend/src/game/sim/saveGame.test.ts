@@ -68,7 +68,22 @@ describe('Save & Load Game Engine', () => {
           : {
               ...b,
               voronoiCells: b.voronoiCells.map((c, ci) =>
-                ci !== cellIdx ? c : { ...c, ownerFactionId: player.id }
+                ci !== cellIdx
+                  ? c
+                  : {
+                      ...c,
+                      ownerFactionId: player.id,
+                      localStockpile: {
+                        ...player.resources,
+                        alloys: 500,
+                        polymers: 500,
+                        electronics: 500,
+                        energy: 500,
+                        silicates: 500,
+                        metals: 500,
+                        money: 500,
+                      },
+                    }
               ),
             }
       ),

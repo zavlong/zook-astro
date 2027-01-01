@@ -797,6 +797,8 @@ export function DistrictIcon({
 }) {
   const s = { width: size, height: size };
   switch (district) {
+    case 'landing_pad':
+      return <Rocket style={s} className={cx('shrink-0 text-signal', className)} aria-hidden />;
     case 'spaceport':
       return <Rocket style={s} className={cx('shrink-0', className)} aria-hidden />;
     case 'extraction':

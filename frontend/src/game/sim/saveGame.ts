@@ -9,6 +9,7 @@
  * or unit tests using `skipIndexedDb: true`).
  */
 
+import { ensureLocalStockpilesInitialized, recomputeEmpireResourcesFromLocalStockpiles } from './localLogistics';
 import { formatSimDateWithDay } from './tickEngine';
 import type { EmpireEmblemId, GameAct, GameState } from './types';
 
@@ -250,6 +251,8 @@ export function validateSaveGameObject(
   }
 
   const gameState = st as unknown as GameState;
+  ensureLocalStockpilesInitialized(gameState);
+  recomputeEmpireResourcesFromLocalStockpiles(gameState);
   const rawSimTime = parsed.simTimeMonths;
   const simTimeMonths =
     typeof rawSimTime === 'number' && Number.isFinite(rawSimTime) ? rawSimTime : gameState.month;

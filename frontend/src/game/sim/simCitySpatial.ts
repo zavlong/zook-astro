@@ -282,6 +282,7 @@ export function computeUtilityLineCost(
 const ANCHOR_KINDS: ReadonlySet<SurfacePinKind> = new Set([
   'downtown_seed',
   'dome_core',
+  'landing_pad',
   'spaceport',
   'seaport',
   'planetary_capital',

@@ -13,6 +13,7 @@ import {
   EMPIRE_PRESETS,
 } from './designerCatalog';
 import { emptyResourceMap, recalculateOrbitalControlShares, runMonthlyEconomy } from './economyTick';
+import { seedInitialLocalStockpiles } from './localLogistics';
 import { getBaseShipSpeedAU } from './fleetTransit';
 import type {
   EmpireEmblemId,
@@ -121,6 +122,7 @@ export function createInitialGameState(options: CreateGameOptions = {}): GameSta
       diplomacy,
       buyoutPressure,
       ftlProject: null,
+      homeworldGravityG: Math.round((world.bodies.find((b) => b.id === world.homeworldId)?.gravityG ?? 1.0) * 100) / 100,
     };
   });
 
@@ -284,8 +286,11 @@ export function createInitialGameState(options: CreateGameOptions = {}): GameSta
       unificationProgress: { allyPct: 60, buyPct: 0, conquerPct: 32, ftlPct: 16 },
     },
     nextEntitySeq: 100,
+    tradeRoutes: [],
+    autoBuildTradeFreighters: false,
   };
 
+  seedInitialLocalStockpiles(state);
   recalculateOrbitalControlShares(state);
   const preview = JSON.parse(JSON.stringify(state)) as GameState;
   runMonthlyEconomy(preview);

@@ -113,13 +113,24 @@ export function canBuildShipAtBody(
   const def = SHIP_CLASSES[shipClass];
 
   if (def.buildLocation === 'grounded_spaceport') {
-    const hasSpaceport = body.voronoiCells.some(
-      (c) => c.ownerFactionId === factionId && c.district === 'spaceport'
+    const hasSpaceportOrPad = body.voronoiCells.some(
+      (c) =>
+        c.ownerFactionId === factionId &&
+        (c.district === 'spaceport' ||
+          c.district === 'landing_pad' ||
+          Boolean(
+            c.surfacePins?.some(
+              (p) =>
+                (p.kind === 'spaceport' || p.kind === 'landing_pad') &&
+                !p.isDraft &&
+                (p.constructionDaysRemaining ?? 0) <= 0
+            )
+          ))
     );
-    if (!hasSpaceport) {
+    if (!hasSpaceportOrPad) {
       return {
         allowed: false,
-        reason: `Requires a Grounded Spaceport on ${body.name}.`,
+        reason: `Requires a Landing Pad (T1) or Grounded Spaceport on ${body.name}.`,
       };
     }
     return { allowed: true, reason: null };

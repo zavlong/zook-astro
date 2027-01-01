@@ -34,6 +34,7 @@ import { Button } from '../../components/ui/Button';
 import { formatPopDeltaTooltip } from '../sim/colonyDemographics';
 import { DISTRICTS } from '../sim/catalog';
 import { canAfford } from '../sim/economyTick';
+import { getOrBuildPlanetLogisticsNetwork, SPACEPORT_TIER_SPECS } from '../sim/localLogistics';
 import { dirToLatLonDeg } from '../sim/planetFieldSampler';
 import {
   computeDraftBlueprintTotalCost,
@@ -105,6 +106,17 @@ export function SimCityTopBar({
   const player = state.factions.find((f) => f.isPlayer)!;
   const rollup = computeTileAreaDistrictRollup(cell, body);
   const dateLabel = formatSimDateWithDay(state.startYear, simTimeMonths).label;
+  const logisticsComp = isOwner
+    ? getOrBuildPlanetLogisticsNetwork(body, player.id, state).cellToComp.get(cell.id)
+    : undefined;
+  const localStock = logisticsComp?.totalStockpile ?? cell.localStockpile ?? player.resources;
+  const padBadge = logisticsComp
+    ? logisticsComp.spaceportTier > 0
+      ? SPACEPORT_TIER_SPECS[logisticsComp.spaceportTier].shortLabel
+      : logisticsComp.cellIds.length > 1
+        ? `Road Net (${logisticsComp.cellIds.length})`
+        : 'Isolated'
+    : null;
 
   return (
     <div
@@ -141,16 +153,34 @@ export function SimCityTopBar({
         </div>
       </div>
 
-      {/* Compact Stockpiles & SimClock Strip */}
-      <div className="pointer-events-auto zk-glass hidden lg:flex items-center gap-2 px-2.5 py-1 rounded-md border border-rim bg-[rgb(6_10_18/0.88)] backdrop-blur-md font-mono text-[9.5px]">
+      {/* Compact Local Stockpiles & SimClock Strip */}
+      <div className="pointer-events-auto zk-glass hidden md:flex items-center gap-1.5 px-2 py-1 rounded-md border border-rim bg-[rgb(6_10_18/0.88)] backdrop-blur-md font-mono text-[9.5px] shrink min-w-0">
+        {padBadge && (
+          <span
+            className="px-1.5 py-0.5 rounded-xs border border-signal/45 bg-signal/12 text-signal text-[8px] uppercase whitespace-nowrap shrink-0"
+            title="Local ground distribution & launch pad tier"
+          >
+            {padBadge}
+          </span>
+        )}
         {(['money', 'alloys', 'polymers', 'electronics', 'energy'] as const).map((res) => (
-          <span key={res} className="inline-flex items-center gap-1 text-ink-2">
+          <span
+            key={res}
+            className={
+              res === 'polymers' || res === 'electronics'
+                ? 'hidden xl:inline-flex items-center gap-1 text-ink-2 whitespace-nowrap shrink-0'
+                : 'inline-flex items-center gap-1 text-ink-2 whitespace-nowrap shrink-0'
+            }
+            title={res === 'money' ? 'Empire treasury' : 'Local connected depot stockpile'}
+          >
             <ResourceIcon resource={res} size={11} />
-            <span className="zk-num text-ink">{Math.floor(player.resources[res])}</span>
+            <span className="zk-num text-ink">
+              {Math.floor(res === 'money' ? player.resources.money : localStock[res])}
+            </span>
           </span>
         ))}
-        <div className="w-px h-4 bg-line mx-0.5" />
-        <span className="text-ink-2 text-[9px]">{dateLabel}</span>
+        <div className="w-px h-4 bg-line mx-0.5 shrink-0" />
+        <span className="text-ink-2 text-[9px] whitespace-nowrap shrink-0">{dateLabel}</span>
         {state.tickMode === 'rtwp' && (
           <Button
             size="xs"

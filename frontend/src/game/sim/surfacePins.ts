@@ -88,6 +88,18 @@ export const SURFACE_PIN_CATALOG: Record<SurfacePinKind, SurfacePinSpec> = {
     baseUpkeep: 2.0,
     accentHex: '#38bdf8',
   },
+  landing_pad: {
+    id: 'landing_pad',
+    label: 'Landing Pad (T1)',
+    shortLabel: 'Pad',
+    category: 'hub',
+    defaultRadiusRad: 0.015,
+    defaultRadiusM: 180,
+    baseMW: -2,
+    basePopCap: 15_000,
+    baseUpkeep: 0.6,
+    accentHex: '#38bdf8',
+  },
   spaceport: {
     id: 'spaceport',
     label: 'Spaceport',
@@ -756,6 +768,8 @@ export function districtToSurfacePinKind(district: DistrictType): SurfacePinKind
       return 'polymer_plant';
     case 'deep_mining':
       return 'deep_mine';
+    case 'landing_pad':
+      return 'landing_pad';
     case 'spaceport':
       return 'spaceport';
     case 'electrolysis_refinery':
@@ -1360,6 +1374,23 @@ export function surfacePinsToCityPoints(
           isFlatTopDome,
           buildState,
           name,
+        });
+      } else if (p.kind === 'landing_pad') {
+        out.push({
+          dir: p.localDir,
+          lat: p.lat,
+          lon: p.lon,
+          coreRadius: 120 / R,
+          suburbRadius: 340 / R,
+          radiusRad: 340 / R,
+          seed,
+          isFloating: isFloatingTile,
+          isDomed: false,
+          hasSpaceport: true,
+          spaceportPos: p.localDir,
+          spaceportRadius: 180 / R,
+          buildState,
+          name: name ?? 'Landing Pad',
         });
       } else if (p.kind === 'spaceport') {
         out.push({

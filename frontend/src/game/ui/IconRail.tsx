@@ -7,6 +7,7 @@
 
 import React from 'react';
 import {
+  ArrowLeftRight,
   Flag,
   FlaskConical,
   ListChecks,
@@ -21,6 +22,7 @@ export type RailToolId =
   | 'tech'
   | 'victory'
   | 'fleets'
+  | 'logistics'
   | 'log'
   | 'ship_designer'
   | 'station_designer'
@@ -35,6 +37,7 @@ const RAIL_ITEMS: ReadonlyArray<{
   { id: 'tech', label: 'Research & Tech', icon: FlaskConical },
   { id: 'victory', label: 'Victory & Diplomacy', icon: Trophy },
   { id: 'fleets', label: 'Fleets & Shipyard (Build / Upgrade)', icon: Navigation },
+  { id: 'logistics', label: 'Trade Routes & Logistics', icon: ArrowLeftRight },
   { id: 'log', label: 'Orders & Event Log', icon: ListChecks },
   { id: 'ship_designer', label: '3D Ship Designer', icon: Rocket, groupBreak: true },
   { id: 'station_designer', label: 'Station / Aerostat Designer', icon: Orbit },
@@ -45,6 +48,7 @@ export interface IconRailProps {
   activeTool: RailToolId | null;
   fleetCount: number;
   pendingCount: number;
+  routeCount?: number;
   shipyardBadgeCount?: number;
   onSelectTool: (tool: RailToolId | null) => void;
 }
@@ -53,6 +57,7 @@ export function IconRail({
   activeTool,
   fleetCount,
   pendingCount,
+  routeCount = 0,
   shipyardBadgeCount = 0,
   onSelectTool,
 }: IconRailProps) {
@@ -68,9 +73,11 @@ export function IconRail({
             ? shipyardBadgeCount > 0
               ? shipyardBadgeCount
               : fleetCount
-            : id === 'log' && pendingCount > 0
-              ? pendingCount
-              : null;
+            : id === 'logistics' && routeCount > 0
+              ? routeCount
+              : id === 'log' && pendingCount > 0
+                ? pendingCount
+                : null;
 
         return (
           <React.Fragment key={id}>

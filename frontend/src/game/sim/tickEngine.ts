@@ -18,7 +18,9 @@ import { advanceBlendedOrbitalCoord, DAYS_PER_MONTH } from '../../sim/propulsion
 import { generateAiOrders } from './aiPlanner';
 import { advanceMonthlyDemographics } from './colonyDemographics';
 import { canBuildDeadStarHarvester } from './propulsionFuel';
+import { createZeroStockpile, invalidatePlanetLogisticsCache, recomputeEmpireResourcesFromLocalStockpiles } from './localLogistics';
 import { advanceDailySimCityConstruction } from './simCityEngine';
+import { advanceTradeRoutesTick } from './tradeRoutes';
 import { computeShipPassengerCapacity } from './designerCatalog';
 import { autoPlaceSurfacePin, districtToSurfacePinKind } from './surfacePins';
 import {
@@ -82,9 +84,14 @@ function cloneState(state: GameState): GameState {
     },
     bodies: state.bodies.map((b) => ({
       ...b,
+      orbitalStockpiles: b.orbitalStockpiles
+        ? Object.fromEntries(Object.entries(b.orbitalStockpiles).map(([k, v]) => [k, { ...v }]))
+        : undefined,
       voronoiCells: b.voronoiCells.map((c) => ({
         ...c,
         localDir: c.localDir ? [...c.localDir] : undefined,
+        localStockpile: c.localStockpile ? { ...c.localStockpile } : undefined,
+        roadLinkedNeighborIds: c.roadLinkedNeighborIds ? [...c.roadLinkedNeighborIds] : undefined,
         potentials: c.potentials ? { ...c.potentials } : undefined,
         resourceDeposits: c.resourceDeposits ? { ...c.resourceDeposits } : undefined,
         pendingClaim: c.pendingClaim ? { ...c.pendingClaim } : null,
@@ -146,11 +153,27 @@ function cloneState(state: GameState): GameState {
       colonizeMission: fl.colonizeMission
         ? { ...fl.colonizeMission, targetLocalDir: [...fl.colonizeMission.targetLocalDir] }
         : null,
+      tradeAssignment: fl.tradeAssignment
+        ? { ...fl.tradeAssignment, cargo: { ...fl.tradeAssignment.cargo } }
+        : null,
     })),
     shipQueue: state.shipQueue.map((sq) => ({
       ...sq,
       autoColonizeTarget: sq.autoColonizeTarget ? { ...sq.autoColonizeTarget } : null,
+      autoTradeRouteId: sq.autoTradeRouteId ?? null,
     })),
+    tradeRoutes: state.tradeRoutes
+      ? state.tradeRoutes.map((tr) => ({
+          ...tr,
+          origin: { ...tr.origin },
+          destination: { ...tr.destination },
+          resources: [...tr.resources],
+          assignedFleetIds: [...tr.assignedFleetIds],
+          evaluation: tr.evaluation
+            ? { ...tr.evaluation, roundTripFuelManifest: { ...tr.evaluation.roundTripFuelManifest } }
+            : undefined,
+        }))
+      : [],
     shipDesigns: (state.shipDesigns ?? []).map((d) => ({
       ...d,
       modules: { ...d.modules },
@@ -303,6 +326,9 @@ function resolveTileClaimOrders(
         spendResources(faction.resources, claimCost);
       }
       targetCell.ownerFactionId = faction.id;
+      if (!targetCell.localStockpile) targetCell.localStockpile = createZeroStockpile();
+      body.logisticsGraphVersion = (body.logisticsGraphVersion ?? 0) + 1;
+      invalidatePlanetLogisticsCache(body.id);
       claimedThisTick.add(`${body.id}::${targetCell.id}`);
 
       if (overflowedFromName) {
@@ -741,8 +767,9 @@ function stepShipQueueByDays(
       const design = sq.designId ? state.shipDesigns.find((d) => d.id === sq.designId) : undefined;
       const faction = getFactionById(state, sq.factionId);
       const stockPax = computeShipPassengerCapacity(sq.shipClass, design?.modules);
+      const newFleetId = `fl-${state.nextEntitySeq++}`;
       state.fleets.push({
-        id: `fl-${state.nextEntitySeq++}`,
+        id: newFleetId,
         name: `${faction?.shortName ?? 'UNS'} ${design?.name ?? def.label} ${state.nextEntitySeq}`,
         factionId: sq.factionId,
         shipClass: sq.shipClass,
@@ -762,6 +789,19 @@ function stepShipQueueByDays(
         passengerCapacity: design?.passengerCapacity ?? stockPax.passengerCapacity,
         prefabModules: design?.prefabModules ?? stockPax.prefabModules,
       });
+      if (sq.autoTradeRouteId && state.tradeRoutes) {
+        const route = state.tradeRoutes.find((r) => r.id === sq.autoTradeRouteId);
+        if (route && !route.assignedFleetIds.includes(newFleetId)) {
+          route.assignedFleetIds.push(newFleetId);
+          const nf = state.fleets[state.fleets.length - 1];
+          nf.tradeAssignment = {
+            routeId: route.id,
+            phase: sq.bodyId === route.origin.bodyId ? 'loading' : 'to_origin',
+            cargo: {},
+            cargoUnits: 0,
+          };
+        }
+      }
       launchedCount++;
       if (faction?.isPlayer) {
         const bName = getBody(state, sq.bodyId)?.name ?? sq.bodyId;
@@ -1373,13 +1413,16 @@ export function advanceMonth(
   updateHomeworldDepletion(state, events);
   advanceMonthlyColonyPopAndMigration(state);
   runMonthlyEconomy(state);
+  recomputeEmpireResourcesFromLocalStockpiles(state);
   resolveDiplomacyOrders(state, mergedOrders, events);
   advanceResearchAndAct(state, events);
   evaluateVictory(state, events);
 
   state.month += 1;
   const simCityRes = advanceDailySimCityConstruction(state, 30);
-  const finalState = simCityRes.state;
+  const tradeRes = advanceTradeRoutesTick(simCityRes.state, DAYS_PER_MONTH);
+  const finalState = tradeRes.state;
+  recomputeEmpireResourcesFromLocalStockpiles(finalState);
   finalState.lastTickEvents = events;
   finalState.eventLog = [...events, ...finalState.eventLog].slice(0, 60);
 

@@ -359,6 +359,12 @@ export function predictDummyPlanetArrival(
   };
 }
 
+export const CREW_HOMEWORLD_GRAVITY_CAP_MULT = 2.0;
+export const CREW_MAX_SUSTAINED_ACCEL_G = 2.0;
+export const CREW_MAX_SUSTAINED_ACCEL_MS2 = CREW_MAX_SUSTAINED_ACCEL_G * STANDARD_GRAVITY;
+export const SPEED_OF_LIGHT_MS = 299_792_458;
+export const LIGHT_YEAR_METERS = 9.4607304725808e15;
+
 export interface ShipPropulsionSpec {
   /** Base hull + fitted component dry mass in metric tonnes. */
   dryMassT: number;
@@ -370,6 +376,47 @@ export interface ShipPropulsionSpec {
   exhaustVelocityMs: number;
   /** Optional propulsion electrical power draw in kW. */
   powerDrawKw?: number;
+  /** True for crewed hulls subject to biological sustained burn limits (`2.0 × g_homeworld`). */
+  isCrewed?: boolean;
+  /** Optional custom sustained acceleration limit in g (overrides species-relative formula). */
+  maxSustainedAccelG?: number;
+  /** Crew species' homeworld surface gravity in Earth g (defaults to 1.0 g = 9.80665 m/s²). */
+  crewHomeworldGravityG?: number;
+  /** Multi-species crew homeworld gravities in Earth g; lowest value aboard sets the safety cap. */
+  crewHomeworldGravitiesG?: readonly number[];
+}
+
+export function resolveCrewAccelCapG(
+  spec: Pick<
+    ShipPropulsionSpec,
+    'isCrewed' | 'maxSustainedAccelG' | 'crewHomeworldGravityG' | 'crewHomeworldGravitiesG'
+  >
+): { accelCapG: number | null; crewMinHomeworldGravityG: number | null } {
+  if (!spec.isCrewed) {
+    return { accelCapG: null, crewMinHomeworldGravityG: null };
+  }
+  if (spec.maxSustainedAccelG !== undefined && Number.isFinite(spec.maxSustainedAccelG)) {
+    return {
+      accelCapG: Math.round(Math.max(0.05, spec.maxSustainedAccelG) * 100) / 100,
+      crewMinHomeworldGravityG:
+        spec.crewHomeworldGravityG && spec.crewHomeworldGravityG > 0
+          ? Math.round(spec.crewHomeworldGravityG * 100) / 100
+          : 1.0,
+    };
+  }
+  const validList = (spec.crewHomeworldGravitiesG ?? []).filter(
+    (g) => typeof g === 'number' && Number.isFinite(g) && g > 0
+  );
+  const minG =
+    validList.length > 0
+      ? Math.min(...validList)
+      : spec.crewHomeworldGravityG && Number.isFinite(spec.crewHomeworldGravityG) && spec.crewHomeworldGravityG > 0
+        ? spec.crewHomeworldGravityG
+        : 1.0;
+  return {
+    accelCapG: Math.round(CREW_HOMEWORLD_GRAVITY_CAP_MULT * minG * 100) / 100,
+    crewMinHomeworldGravityG: Math.round(minG * 100) / 100,
+  };
 }
 
 export interface DerivedKinematics {
@@ -377,10 +424,21 @@ export interface DerivedKinematics {
   fuelMassT: number;
   wetMassT: number;
   massRatio: number;
+  /** Effective sustained initial acceleration (clamped at 2.0 G for crewed hulls). */
   initialAccelMs2: number;
   initialAccelG: number;
+  /** Effective sustained final acceleration (clamped at 2.0 G for crewed hulls). */
   finalAccelMs2: number;
   finalAccelG: number;
+  /** Uncapped theoretical thrust-to-mass acceleration (useful for cargo mass & UI tooltip). */
+  rawInitialAccelMs2: number;
+  rawInitialAccelG: number;
+  rawFinalAccelMs2: number;
+  rawFinalAccelG: number;
+  isCrewed: boolean;
+  burnCapped: boolean;
+  accelCapG: number | null;
+  crewMinHomeworldGravityG: number | null;
   deltaVMs: number;
   deltaVKms: number;
   maxCruiseSpeedMs: number;
@@ -438,10 +496,19 @@ export function deriveShipKinematics(spec: ShipPropulsionSpec): DerivedKinematic
   const thrustN = Math.max(1, spec.thrustN);
   const exhaustVelocityMs = Math.max(100, spec.exhaustVelocityMs);
 
-  const initialAccelMs2 = thrustN / (wetMassT * 1000);
-  const finalAccelMs2 = thrustN / (dryMassT * 1000);
+  const rawInitialAccelMs2 = thrustN / (wetMassT * 1000);
+  const rawFinalAccelMs2 = thrustN / (dryMassT * 1000);
+  const rawInitialAccelG = rawInitialAccelMs2 / STANDARD_GRAVITY;
+  const rawFinalAccelG = rawFinalAccelMs2 / STANDARD_GRAVITY;
+
+  const isCrewed = Boolean(spec.isCrewed);
+  const { accelCapG, crewMinHomeworldGravityG } = resolveCrewAccelCapG(spec);
+  const capMs2 = accelCapG !== null ? accelCapG * STANDARD_GRAVITY : Infinity;
+  const initialAccelMs2 = Math.min(rawInitialAccelMs2, capMs2);
+  const finalAccelMs2 = Math.min(rawFinalAccelMs2, capMs2);
   const initialAccelG = initialAccelMs2 / STANDARD_GRAVITY;
   const finalAccelG = finalAccelMs2 / STANDARD_GRAVITY;
+  const burnCapped = isCrewed && accelCapG !== null && rawInitialAccelG > accelCapG + 1e-4;
 
   const deltaVMs = exhaustVelocityMs * Math.log(massRatio);
   const maxCruiseSpeedMs = 0.5 * deltaVMs;
@@ -461,11 +528,52 @@ export function deriveShipKinematics(spec: ShipPropulsionSpec): DerivedKinematic
     initialAccelG,
     finalAccelMs2,
     finalAccelG,
+    rawInitialAccelMs2,
+    rawInitialAccelG,
+    rawFinalAccelMs2,
+    rawFinalAccelG,
+    isCrewed,
+    burnCapped,
+    accelCapG,
+    crewMinHomeworldGravityG,
     deltaVMs,
     deltaVKms: deltaVMs / 1000,
     maxCruiseSpeedMs,
     maxCruiseSpeedKms: maxCruiseSpeedMs / 1000,
     evasionScore,
+  };
+}
+
+/**
+ * Relativistic flip-and-burn brachistochrone profile over interstellar light-year distances.
+ * Even at the crewed 2.0 G artificial-gravity cap, sustained burns reach relativistic fractions of c.
+ */
+export function computeInterstellarBrachistochrone(
+  distanceLy: number,
+  accelEffMs2: number
+): {
+  distanceLy: number;
+  peakVelocityFracC: number;
+  coordinateYears: number;
+  properYears: number;
+} {
+  const dHalf = Math.max(0, distanceLy) * 0.5 * LIGHT_YEAR_METERS;
+  const a = Math.max(1e-6, accelEffMs2);
+  const c = SPEED_OF_LIGHT_MS;
+  const c2 = c * c;
+  if (dHalf <= 0) {
+    return { distanceLy: 0, peakVelocityFracC: 0, coordinateYears: 0, properYears: 0 };
+  }
+  const alpha = 1 + (a * dHalf) / c2;
+  const tHalfCoordSec = (c / a) * Math.sqrt(Math.max(0, alpha * alpha - 1));
+  const peakVelocityFracC = Math.sqrt(Math.max(0, 1 - 1 / (alpha * alpha)));
+  const tHalfProperSec = (c / a) * Math.acosh(Math.max(1, alpha));
+  const secPerYear = 365.25 * 86_400;
+  return {
+    distanceLy,
+    peakVelocityFracC,
+    coordinateYears: (2 * tHalfCoordSec) / secPerYear,
+    properYears: (2 * tHalfProperSec) / secPerYear,
   };
 }
 

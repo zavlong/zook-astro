@@ -119,7 +119,13 @@ describe('Pressurized Dome Mechanics, SurfaceGraph & Colony Seeding / Forced Mig
     const state = makeWealthyState();
     const player = state.factions.find((f) => f.isPlayer)!;
     const mars = state.bodies.find((b) => b.name === 'Mars')!;
-    const cell = { ...mars.voronoiCells.find((c) => !c.isOcean)!, ownerFactionId: player.id, habitability: 0.15, surfacePins: [] };
+    const cell = {
+      ...mars.voronoiCells.find((c) => !c.isOcean)!,
+      ownerFactionId: player.id,
+      habitability: 0.15,
+      surfacePins: [],
+      localStockpile: { ...player.resources },
+    };
     mars.voronoiCells = mars.voronoiCells.map((c) => (c.id === cell.id ? cell : c));
     const dir = cell.localDir ?? cell.dir;
     const R = 338_950;
@@ -284,6 +290,8 @@ describe('Pressurized Dome Mechanics, SurfaceGraph & Colony Seeding / Forced Mig
     const player = state.factions.find((f) => f.isPlayer)!;
     const mars = state.bodies.find((b) => b.name === 'Mars')!;
     const cell = mars.voronoiCells.find((c) => !c.isOcean)!;
+    cell.ownerFactionId = player.id;
+    cell.localStockpile = { ...player.resources };
 
     expect(requiresPressurizedDomeOnHostileTile('oxygen_plant')).toBe(false);
     expect(POWER_PLANT_BUILDING_SPECS.oxygen_plant?.outputs.oxygen).toBeGreaterThanOrEqual(8.5);
@@ -354,6 +362,7 @@ describe('Pressurized Dome Mechanics, SurfaceGraph & Colony Seeding / Forced Mig
       ownerFactionId: player.id,
       habitability: 0.15,
       population: 4_000,
+      localStockpile: { ...player.resources },
       surfacePins: [
         {
           id: 'outpost-1',

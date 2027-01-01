@@ -16,6 +16,12 @@ import { computeCivicCoreVisualProfile } from './colonyProgression';
 import { computeShipPassengerCapacity } from './designerCatalog';
 import { canAfford, spendResources } from './economyTick';
 import {
+  createZeroStockpile,
+  invalidatePlanetLogisticsCache,
+  recomputeEmpireResourcesFromLocalStockpiles,
+  STARTER_OUTPOST_LOCAL_STOCKPILE,
+} from './localLogistics';
+import {
   computeDynamicShipSpeed,
   getBodyCoordsAU,
   getFleetPositionAU,
@@ -518,13 +524,20 @@ export function advanceDailyColonization(
                         pendingClaim: null,
                         population: paxCap,
                         bootstrapMonthsRemaining: 6,
+                        localStockpile: {
+                          ...createZeroStockpile(),
+                          ...STARTER_OUTPOST_LOCAL_STOCKPILE,
+                        },
                         surfacePins: [...(c.surfacePins ?? []), outpostPin],
                         surfaceGraphVersion: (c.surfaceGraphVersion ?? 0) + 1,
                       }
                 ),
+                logisticsGraphVersion: (b.logisticsGraphVersion ?? 0) + 1,
               }
         ),
       };
+      invalidatePlanetLogisticsCache(body.id);
+      recomputeEmpireResourcesFromLocalStockpiles(next);
 
       const powerKind = body.orbitAU > 3.5 ? 'fission_plant' : 'solar_brush';
       next = autoPlaceSurfacePin(next, fl.factionId, body.id, cell.id, powerKind);

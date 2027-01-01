@@ -26,7 +26,7 @@ import {
 } from '../../sim/propulsion';
 import { SHIP_CLASSES } from './catalog';
 import { HULL_PROPULSION_DEFAULTS } from './designerCatalog';
-import { evaluateFleetRefuelStatus } from './propulsionFuel';
+import { evaluateFleetRefuelStatus, isShipHullCrewed } from './propulsionFuel';
 import type {
   FactionState,
   FleetUnit,
@@ -146,12 +146,23 @@ export interface FleetTransitProfileData {
 }
 
 export function getFleetPropulsionSpec(
-  fleet: Pick<FleetUnit, 'shipClass' | 'isFtl'>,
-  design?: Pick<ShipDesign, 'propulsion'>
+  fleet: Pick<FleetUnit, 'shipClass' | 'isFtl' | 'crewHomeworldGravitiesG'>,
+  design?: Pick<ShipDesign, 'propulsion' | 'isCrewed' | 'modules' | 'crewHomeworldGravitiesG'>,
+  faction?: Pick<FactionState, 'homeworldGravityG'> | null
 ): ShipPropulsionSpec {
   // Always use sublight thruster spec for in-system point-to-point transit!
   // FTL drives are decoupled and NEVER boost in-system thrust or speed.
-  if (design?.propulsion) return design.propulsion;
+  if (design?.propulsion) {
+    return {
+      ...design.propulsion,
+      isCrewed: design.propulsion.isCrewed ?? design.isCrewed ?? isShipHullCrewed(fleet.shipClass, design.modules),
+      crewHomeworldGravityG: design.propulsion.crewHomeworldGravityG ?? faction?.homeworldGravityG,
+      crewHomeworldGravitiesG:
+        fleet.crewHomeworldGravitiesG ??
+        design.crewHomeworldGravitiesG ??
+        design.propulsion.crewHomeworldGravitiesG,
+    };
+  }
   const h = HULL_PROPULSION_DEFAULTS[fleet.shipClass];
   const useNtr = fleet.shipClass === 'frigate' || fleet.shipClass === 'colony_ark';
   return {
@@ -159,16 +170,19 @@ export function getFleetPropulsionSpec(
     fuelMassT: h.defaultFuelMassT,
     thrustN: (useNtr ? 3_400_000 : 6_500_000) * h.thrustScale,
     exhaustVelocityMs: useNtr ? 15_000 : 4_500,
+    isCrewed: isShipHullCrewed(fleet.shipClass),
+    crewHomeworldGravityG: faction?.homeworldGravityG,
+    crewHomeworldGravitiesG: fleet.crewHomeworldGravitiesG,
   };
 }
 
 export function computeFleetTransitProfile(
-  fleet: Pick<FleetUnit, 'shipClass' | 'isFtl' | 'bodyId' | 'spacePos' | 'speedAUPerMonth' | 'hull' | 'maxHull'>,
+  fleet: Pick<FleetUnit, 'shipClass' | 'isFtl' | 'bodyId' | 'spacePos' | 'speedAUPerMonth' | 'hull' | 'maxHull' | 'crewHomeworldGravitiesG'>,
   distanceAU: number,
-  faction: Pick<FactionState, 'resources' | 'unlockedTechs' | 'traits'> | null | undefined,
+  faction: Pick<FactionState, 'resources' | 'unlockedTechs' | 'traits' | 'homeworldGravityG'> | null | undefined,
   bodies: readonly WorldBody[],
   opts?: {
-    design?: Pick<ShipDesign, 'propulsion'>;
+    design?: Pick<ShipDesign, 'propulsion' | 'isCrewed' | 'modules' | 'crewHomeworldGravitiesG'>;
     oneWayNoBrake?: boolean;
     asymmetricMass?: boolean;
     originAU?: SpaceCoord;
@@ -176,7 +190,7 @@ export function computeFleetTransitProfile(
     starMassSolar?: number;
   }
 ): FleetTransitProfileData {
-  const spec = getFleetPropulsionSpec(fleet, opts?.design);
+  const spec = getFleetPropulsionSpec(fleet, opts?.design, faction);
   const kin = deriveShipKinematics(spec);
   const dyn = computeDynamicShipSpeed(fleet, faction, bodies);
   const mod = dyn.hullDamageFactor * dyn.supplyFactor * dyn.techTraitFactor * dyn.gravityWellFactor;
