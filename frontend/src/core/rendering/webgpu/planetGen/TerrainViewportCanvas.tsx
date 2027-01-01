@@ -493,6 +493,12 @@ export const TerrainViewportCanvas = React.forwardRef<
       lastRawSample: { elevation: number; temperatureK: number; moisture: number; cloudDensity: number } | null;
       lastReportedElevM: number;
       lastElevEmitMs: number;
+      gustTimes: [number, number, number, number];
+      wakeTrail: [
+        [number, number, number, number],
+        [number, number, number, number],
+        [number, number, number, number],
+      ];
     }>({
       frame: createTangentFrameFromLatLon(initialCoords.lat, initialCoords.lon),
       groundHeightM: 0,
@@ -547,6 +553,12 @@ export const TerrainViewportCanvas = React.forwardRef<
       lastRawSample: null,
       lastReportedElevM: NaN,
       lastElevEmitMs: 0,
+      gustTimes: [-99, -99, -99, -99],
+      wakeTrail: [
+        [0, 0, 0, 0],
+        [0, 0, 0, 0],
+        [0, 0, 0, 0],
+      ],
     });
 
     const latestPropsRef = useRef({
@@ -1092,8 +1104,9 @@ export const TerrainViewportCanvas = React.forwardRef<
           stateRef.current.keys.clear();
           return;
         }
-        const tag = (e.target as HTMLElement | null)?.tagName;
-        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+        const targetEl = e.target as HTMLElement | null;
+        const tag = targetEl?.tagName;
+        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || tag === 'BUTTON' || tag === 'A' || targetEl?.isContentEditable) return;
         if (typeof document !== 'undefined' && document.querySelector('[role="dialog"][aria-modal="true"]')) {
           return;
         }
@@ -1116,7 +1129,16 @@ export const TerrainViewportCanvas = React.forwardRef<
             'ShiftRight',
           ].includes(e.code)
         ) {
-          if (e.code === 'Space') e.preventDefault();
+          if (e.code === 'Space') {
+            e.preventDefault();
+            if (!e.repeat) {
+              const gt = stateRef.current.gustTimes;
+              gt[3] = gt[2];
+              gt[2] = gt[1];
+              gt[1] = gt[0];
+              gt[0] = stateRef.current.timeSec;
+            }
+          }
           stateRef.current.keys.add(e.code);
         }
       };
@@ -1242,6 +1264,9 @@ export const TerrainViewportCanvas = React.forwardRef<
             s.lastPropScatterN = NaN;
             s.analyticProbeH = null;
             s.lastProbeReqE = NaN;
+            s.wakeTrail[0][3] = 0;
+            s.wakeTrail[1][3] = 0;
+            s.wakeTrail[2][3] = 0;
             sampleGroundHeight(false);
           }
 
@@ -1418,9 +1443,29 @@ export const TerrainViewportCanvas = React.forwardRef<
           p.onHeadingChange?.(headingDeg);
         }
 
+        // Decay & advance rolling 3-point grass/flora footstep wake trail
+        const wakeDecay = Math.exp(-dt * 0.85);
+        for (let wi = 0; wi < 3; wi++) {
+          s.wakeTrail[wi][3] = s.wakeTrail[wi][3] > 0.005 ? s.wakeTrail[wi][3] * wakeDecay : 0;
+        }
+        if (isFp && speedNow > 0.25) {
+          const curE = s.frame.camOffsetEastM;
+          const curZ = -s.frame.camOffsetNorthM;
+          const w0 = s.wakeTrail[0];
+          if (w0[3] < 0.05 || Math.hypot(curE - w0[0], curZ - w0[2]) >= 0.75) {
+            s.wakeTrail[2][0] = s.wakeTrail[1][0]; s.wakeTrail[2][1] = s.wakeTrail[1][1];
+            s.wakeTrail[2][2] = s.wakeTrail[1][2]; s.wakeTrail[2][3] = s.wakeTrail[1][3];
+            s.wakeTrail[1][0] = w0[0]; s.wakeTrail[1][1] = w0[1];
+            s.wakeTrail[1][2] = w0[2]; s.wakeTrail[1][3] = w0[3];
+            w0[0] = curE; w0[1] = s.groundHeightM; w0[2] = curZ;
+            w0[3] = clamp(speedNow / 9.0, 0.35, 1.0);
+          }
+        }
+
         // Reverse-Z infinite-far perspective matrix (near -> 1.0, far -> 0.0)
+        const fovRad = ((p.cameraMode === 'overview' ? 52 : s.fpFovDeg) * Math.PI) / 180;
         buildReverseZInfinitePerspectiveMatrix(
-          ((p.cameraMode === 'overview' ? 52 : s.fpFovDeg) * Math.PI) / 180,
+          fovRad,
           w / h,
           camState.nearM,
           g.projMat
@@ -1783,7 +1828,7 @@ export const TerrainViewportCanvas = React.forwardRef<
           s.lastPropDensity = gfx.propDensity;
         }
 
-        // Pass 3b: Multi-Million Procedural 2D/3D Gaussian Splats (canopy + terrain/grass surfels + sky clouds)
+        // Pass 3b: Unified True 3DGS Engine (emit -> EWA project -> 3-pass LSD radix sort)
         if (useHybridSplats && splatBudget && g.splatRes && g.splatState) {
           const cHex = p.palette.cloudHex.replace('#', '');
           const cr = parseInt(cHex.slice(0, 2), 16) / 255 || 0.94;
@@ -1808,6 +1853,16 @@ export const TerrainViewportCanvas = React.forwardRef<
             scatterVersion: `${s.lastPropScatterE}:${s.lastPropScatterN}:${s.lastPropDensity}`,
             camPos: [s.frame.camOffsetEastM, camState.camHeightM, -s.frame.camOffsetNorthM],
             camFwd: camState.lookDirLocal,
+            tileRelCam: camState.tileRelCam,
+            viewMat: g.viewMat,
+            projMat: g.projMat,
+            viewport: [w, h],
+            nearM: camState.nearM,
+            fovRad,
+            windStrength: gfx.windStrength,
+            gustTimes: s.gustTimes,
+            dofEnabled: gfx.splatDof,
+            wakeTrail: s.wakeTrail,
             forceEmit: propsNeedScatter || clipUpdate.anyDirty,
           });
         }
@@ -1881,11 +1936,6 @@ export const TerrainViewportCanvas = React.forwardRef<
           });
         }
 
-        // Unsorted Reverse-Z 2DGS surface surfels (terrain land/cliffs/grass + branch-tip foliage micro-splats)
-        if (useHybridSplats && g.splatRes && g.splatState) {
-          encodeSurfaceSplatDraws(pass, g.splatRes, g.splatState);
-        }
-
         // Draw translucent 3D liquid water layer over nested clipmap rings (surface indices only — zero skirts)
         if (drawWater) {
           pass.setPipeline(g.res.waterPipeline);
@@ -1902,12 +1952,17 @@ export const TerrainViewportCanvas = React.forwardRef<
           }
         }
 
+        // Unified sorted 3DGS pass (terrain surfels, grass, canopy leaves, mist & sky clouds)
+        if (useHybridSplats && g.splatRes && g.splatState) {
+          encodeSurfaceSplatDraws(pass, g.splatRes, g.splatState);
+        }
+
         // Translucent geodesic dome shells composited over terrain, buildings, and floating decks
         if (g.propRes && g.propState) {
           encodeCityDomeDraws(pass, g.propRes, g.propState, drawCities);
         }
 
-        // High-altitude sorted volumetric Gaussian sky clouds (after translucent water & domes)
+        // Backwards-compatible no-op (sky clouds are unified into the sorted 3DGS pass above)
         if (useHybridSplats && splatBudget && splatBudget.groundSkyCloudSplats > 0 && g.splatRes && g.splatState) {
           encodeSkyCloudSplatDraws(pass, g.splatRes, g.splatState);
         }

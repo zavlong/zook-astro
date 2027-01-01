@@ -332,6 +332,47 @@ export const SurfaceTopToolbar: React.FC<SurfaceTopToolbarProps> = ({
                   className="w-full h-1 accent-accent cursor-pointer"
                 />
               </div>
+              <div className="space-y-1">
+                <div className="flex items-center justify-between text-[10.5px]">
+                  <span className="text-ink-2">Wind Strength</span>
+                  <span className="font-mono text-ink zk-num">
+                    {gfx.windStrength.toFixed(2)}×
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={0.0}
+                  max={1.8}
+                  step={0.05}
+                  value={gfx.windStrength}
+                  aria-label="Wind strength"
+                  onChange={(e) => updateGraphicsSettings({ windStrength: Number(e.target.value) })}
+                  className="w-full h-1 accent-accent cursor-pointer"
+                />
+              </div>
+              <div className="flex items-center justify-between text-[10.5px]">
+                <span className="text-ink-2">Depth of Field</span>
+                <div className="inline-flex gap-1">
+                  {([
+                    { v: false, label: 'Off' },
+                    { v: true, label: 'Subtle' },
+                  ] as const).map((opt) => (
+                    <button
+                      key={opt.label}
+                      type="button"
+                      aria-pressed={gfx.splatDof === opt.v}
+                      onClick={() => updateGraphicsSettings({ splatDof: opt.v })}
+                      className={`px-2 py-0.5 rounded-sm border font-mono text-[9.5px] uppercase tracking-[0.05em] cursor-pointer transition-colors ${
+                        gfx.splatDof === opt.v
+                          ? 'bg-accent/20 text-accent border-accent/55'
+                          : 'bg-canvas/50 text-ink-2 border-line hover:text-ink hover:border-line-strong'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
               <div className="border-t border-line pt-1.5 font-mono text-[9.5px] text-ink-3 flex justify-between">
                 <span>Globe {formatSplatCount(splatBudget.globeSurfaceSplats)}</span>
                 <span>Sky {formatSplatCount(splatBudget.groundSkyCloudSplats)}</span>

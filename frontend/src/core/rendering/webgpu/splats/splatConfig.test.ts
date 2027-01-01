@@ -7,6 +7,10 @@ import {
   updateGraphicsSettings,
 } from '../../graphicsSettings';
 import {
+  GROUND_SURFACE_MAX_CAPACITY,
+  SOA_BYTES_PER_SPLAT,
+  SOA_MAX_SINGLE_BUFFER_BYTES_PER_SPLAT,
+  WEBGPU_MAX_SINGLE_BUFFER_MIB,
   formatSplatCount,
   generateGlobeCloudSplatAttributes,
   generateGlobeSurfaceSplatAttributes,
@@ -27,23 +31,49 @@ describe('splatConfig & graphicsSettings integration', () => {
     expect(fullFlags & ~(4096 | 8192)).toBe(offFlags);
   });
 
-  it('preserves splat mode, count target, and size scale across quality presets', () => {
+  it('preserves splat mode, count target, size scale, windStrength, and splatDof across quality presets', () => {
     resetGraphicsSettings();
-    updateGraphicsSettings({ volumetricSplats: 'full', splatCountTarget: 2_000_000, splatSizeScale: 1.25 });
+    expect(DEFAULT_GRAPHICS_SETTINGS.windStrength).toBe(1.0);
+    expect(DEFAULT_GRAPHICS_SETTINGS.splatDof).toBe(false);
+
+    updateGraphicsSettings({
+      volumetricSplats: 'full',
+      splatCountTarget: 2_000_000,
+      splatSizeScale: 1.25,
+      windStrength: 1.45,
+      splatDof: true,
+    });
     const afterPreset = applyGraphicsPreset('ultra');
     expect(afterPreset.volumetricSplats).toBe('full');
     expect(afterPreset.splatCountTarget).toBe(2_000_000);
     expect(afterPreset.splatSizeScale).toBe(1.25);
+    expect(afterPreset.windStrength).toBe(1.45);
+    expect(afterPreset.splatDof).toBe(true);
 
-    const clamped = updateGraphicsSettings({ splatCountTarget: 99_000_000, splatSizeScale: 9.0 });
+    const clamped = updateGraphicsSettings({
+      splatCountTarget: 99_000_000,
+      splatSizeScale: 9.0,
+      windStrength: 9.0,
+    });
     expect(clamped.splatCountTarget).toBe(4_000_000);
     expect(clamped.splatSizeScale).toBe(1.8);
-    resetGraphicsSettings();
+    expect(clamped.windStrength).toBe(1.8);
+
+    const clampedLow = updateGraphicsSettings({ windStrength: -1.0 });
+    expect(clampedLow.windStrength).toBe(0.0);
+
+    const reset = resetGraphicsSettings();
+    expect(reset.windStrength).toBe(1.0);
+    expect(reset.splatDof).toBe(false);
   });
 
-  it('scales surface, canopy, cloud, and globe budgets smoothly from 100k to 4.0M with WebGL2 caps', () => {
+  it('scales SoA 3DGS surface, grass, mist/motes, canopy, cloud, and globe budgets from 100k to 4.0M', () => {
     const low = resolveSplatBudget(
       { terrainDetail: 'high', cloudsQuality: 'high', volumetricSplats: 'full', splatCountTarget: 100_000 },
+      'webgpu'
+    );
+    const mid500k = resolveSplatBudget(
+      { terrainDetail: 'high', cloudsQuality: 'high', volumetricSplats: 'full', splatCountTarget: 500_000 },
       'webgpu'
     );
     const high2M = resolveSplatBudget(
@@ -64,12 +94,34 @@ describe('splatConfig & graphicsSettings integration', () => {
     );
 
     expect(high2M.surfaceSplatBudget).toBe(2_000_000);
-    expect(max4M.surfaceSplatBudget).toBe(4_000_000);
+    expect(max4M.surfaceSplatBudget).toBe(GROUND_SURFACE_MAX_CAPACITY);
     expect(max4M.terrainSubDiv).toBeGreaterThan(high2M.terrainSubDiv);
     expect(high2M.lod0PuffsPerTree).toBeGreaterThan(low.lod0PuffsPerTree);
+    expect(high2M.canopySplatsPerTree).toBe(high2M.lod0PuffsPerTree);
+
+    // Grass blade & atmospheric mist/mote budgets scale monotonically and stay exact multiples of 64.
+    expect(low.grassBladeBudget % 64).toBe(0);
+    expect(mid500k.grassBladeBudget % 64).toBe(0);
+    expect(high2M.grassBladeBudget % 64).toBe(0);
+    expect(max4M.grassBladeBudget % 64).toBe(0);
+    expect(mid500k.grassBladeBudget).toBeGreaterThan(low.grassBladeBudget);
+    expect(high2M.grassBladeBudget).toBeGreaterThan(mid500k.grassBladeBudget);
+    expect(max4M.grassBladeBudget).toBeGreaterThan(high2M.grassBladeBudget);
+    expect(max4M.grassBladeBudget).toBeLessThanOrEqual(max4M.surfaceSplatBudget * 0.25);
+
+    expect(low.atmoDustSplats % 64).toBe(0);
+    expect(max4M.atmoDustSplats % 64).toBe(0);
+    expect(max4M.atmoDustSplats).toBeGreaterThan(low.atmoDustSplats);
+    expect(gl2.atmoDustSplats).toBeLessThanOrEqual(8_192);
+
+    // Hard WebGPU invariant: every single SoA storage buffer stays strictly <= 128 MiB at 4M splats.
+    const maxSingleBufferMiB = (max4M.surfaceSplatBudget * SOA_MAX_SINGLE_BUFFER_BYTES_PER_SPLAT) / (1024 * 1024);
+    expect(maxSingleBufferMiB).toBeLessThanOrEqual(WEBGPU_MAX_SINGLE_BUFFER_MIB);
+    expect(max4M.vramEstimateMb).toBe(Math.round((max4M.surfaceSplatBudget * SOA_BYTES_PER_SPLAT) / (1024 * 1024)));
+    expect(max4M.vramEstimateMb).toBeGreaterThan(high2M.vramEstimateMb);
+
     expect(max4M.globeCloudSplats).toBe(120_000);
     expect(max4M.globeSurfaceSplats).toBe(450_000);
-    expect(max4M.vramEstimateMb).toBeLessThanOrEqual(128);
     expect(gl2.surfaceSplatBudget).toBe(500_000);
     expect(gl2.globeCloudSplats).toBeLessThanOrEqual(20_000);
     expect(gl2.globeCloudSplats).toBeLessThan(max4M.globeCloudSplats);

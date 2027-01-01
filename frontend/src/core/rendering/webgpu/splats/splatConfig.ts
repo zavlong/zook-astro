@@ -1,10 +1,14 @@
 /**
  * Zook Astro — Procedural 2D/3D Gaussian Splatting Configuration & Budgets
  *
+ * Portions of procedural biome splat budget scaling adapted from
+ * Gaussian-Splat-Lite (`storm-meadow`, `infinite-meadow`, `wind-maple`, Apache-2.0).
+ *
  * Centralizes multi-million-splat (`100k`..`4.0M`) adaptive budgets (WebGPU +
- * WebGL2 auto-caps), deterministic Fibonacci shell attribute generators for
- * orbital planet surface surfels and cloud puffs, and a lightweight pub/sub
- * telemetry store for the HUD & `?splatDebug=1` benchmark sandbox.
+ * WebGL2 auto-caps) for unified SoA 3DGS (`splatPosShape` 16B + `splatAttrs` 32B
+ * + EWA projected 32B + radix sort keys/vals 16B = 96B/splat, every single
+ * storage buffer strictly `<= 128 MiB` at `4M`), deterministic Fibonacci shell
+ * attribute generators for orbital globes, and a pub/sub telemetry store.
  */
 
 import { useSyncExternalStore } from 'react';
@@ -23,9 +27,16 @@ export const SPLAT_COUNT_STEPS = [
 
 export const GROUND_SURFACE_MAX_CAPACITY = 4_000_000;
 export const GROUND_CLOUD_SORT_MAX_CAPACITY = 32_768;
-export const GROUND_SORT_MAX_CAPACITY = GROUND_CLOUD_SORT_MAX_CAPACITY;
+export const GROUND_SORT_MAX_CAPACITY = GROUND_SURFACE_MAX_CAPACITY;
 export const GLOBE_CLOUD_MAX_CAPACITY = 120_000;
 export const GLOBE_SURFACE_MAX_CAPACITY = 450_000;
+
+/** Per-splat SoA VRAM bytes: 16B posShape + 32B attrs + 32B EWA projected + 16B radix sort. */
+export const SOA_BYTES_PER_SPLAT = 96;
+/** Largest individual storage buffer binding per splat (32B `SplatAttr` / `ProjectedSplat`). */
+export const SOA_MAX_SINGLE_BUFFER_BYTES_PER_SPLAT = 32;
+/** WebGPU default `maxStorageBufferBindingSize` invariant (128 MiB). */
+export const WEBGPU_MAX_SINGLE_BUFFER_MIB = 128;
 
 export function formatSplatCount(count: number): string {
   if (count >= 1_000_000) {
@@ -51,29 +62,33 @@ export function splatCountToStepIndex(count: number): number {
 export interface SplatTierBudget {
   tier: TerrainDetailTierName;
   backend: GpuBackendKind;
-  /** Unsorted Reverse-Z 32-byte ground surface + foliage + grass surfel capacity (`100k..4M`). */
+  /** Unified SoA 3DGS ground + grass + canopy + mist + cloud splat capacity (`100k..4M`). */
   surfaceSplatBudget: number;
-  /** Sub-cell subdivision per clipmap grid cell (`3..18`) for Rings 0..5 terrain surfels. */
+  /** Sub-cell subdivision per clipmap grid cell (`3..18`) for Rings 0..5 super-Gaussian surfels. */
   terrainSubDiv: number;
-  /** Crisp micro-leaf puffs emitted per live LOD0 tree instance (`48..200`). */
+  /** Camera-centered importance-sampled curved grass blade thread count (exact multiple of 64). */
+  grassBladeBudget: number;
+  /** Windward mist wisps + sparkling backlit pollen/seed/ash motes (exact multiple of 64). */
+  atmoDustSplats: number;
+  /** Folded anisotropic leaf/frond/needle splats emitted per live LOD0 tree instance (`48..200`). */
   lod0PuffsPerTree: number;
-  /** Canopy puffs emitted per live LOD1 tree instance (`18..64`). */
+  /** Canopy leaf cluster splats emitted per live LOD1 tree instance (`18..64`). */
   lod1PuffsPerTree: number;
-  /** Upright 3D grass/moss tuft surfels per Ring 0–1 cell (`2..16`). */
+  /** Backwards-compatible grass density metric (`2..16`). */
   grassTuftsPerCell: number;
   /** Backwards-compatible alias for `lod0PuffsPerTree`. */
   canopySplatsPerTree: number;
-  /** Power-of-2 capacity for GPU bitonic-sorted high-altitude sky clouds (`<= 32768`). */
+  /** Backwards-compatible sort capacity (reflects unified SoA sort capacity). */
   groundSortCapacity: number;
-  /** Sky-dome cumulus & cirrus Gaussian puffs (`0` when `cloudsQuality === 'off'`). */
+  /** Multi-deck cumulus & cirrus anisotropic sky cloud splats (`0` when `cloudsQuality === 'off'`). */
   groundSkyCloudSplats: number;
   /** Orbital Hero Globe volumetric cloud splats (auto-capped on WebGL2). */
   globeCloudSplats: number;
   /** Orbital Hero Globe 2DGS relief-displaced surface surfels for `'full'` mode. */
   globeSurfaceSplats: number;
-  /** Orrery mini-planet WBOIT cloud splats (Phase 2 ready). */
+  /** Orrery mini-planet WBOIT cloud splats. */
   orreryCloudSplats: number;
-  /** Estimated VRAM footprint for the 32-byte surface surfel buffer (MiB). */
+  /** Estimated total SoA VRAM footprint (posShape + attrs + EWA projected + radix sort, MiB). */
   vramEstimateMb: number;
 }
 
@@ -120,6 +135,10 @@ function nextPow2Below(n: number, maxPow2: number): number {
   return p;
 }
 
+function floorMultiple64(n: number): number {
+  return Math.max(64, Math.floor(n / 64) * 64);
+}
+
 export function resolveSplatBudget(
   settings: Pick<GraphicsSettings, 'terrainDetail' | 'cloudsQuality' | 'volumetricSplats'> &
     Partial<Pick<GraphicsSettings, 'splatCountTarget' | 'splatSizeScale'>>,
@@ -131,12 +150,20 @@ export function resolveSplatBudget(
   const maxSurface = isWebGL2 ? 500_000 : GROUND_SURFACE_MAX_CAPACITY;
   const surfaceSplatBudget = Math.round(clamp(rawTarget, 100_000, maxSurface));
 
-  // Scale smoothly from 100k (t=0) through 4M (t=1) in log space for balanced perceptual jumps.
+  // Scale smoothly from 100k (t=0) through 4M (t=1) so 20,076 active Ring 0..5 cells always fit comfortably.
   const tLog = clamp(Math.log10(surfaceSplatBudget / 100_000) / Math.log10(40), 0, 1);
-  const terrainSubDiv = Math.round(clamp(Math.sqrt(surfaceSplatBudget / 12_000), 3, 18));
-  const lod0PuffsPerTree = Math.round(clamp(48 + Math.sqrt(surfaceSplatBudget / 100_000) * 24, 48, 200));
-  const lod1PuffsPerTree = Math.round(clamp(18 + tLog * 46, 18, 64));
+  const terrainSubDiv = Math.round(clamp(Math.sqrt(surfaceSplatBudget / 36_000), 2, 10));
+  const lod0PuffsPerTree = Math.round(clamp(96 + Math.sqrt(surfaceSplatBudget / 100_000) * 28, 96, 240));
+  const lod1PuffsPerTree = Math.round(clamp(32 + tLog * 56, 32, 96));
   const grassTuftsPerCell = Math.round(clamp(2 + tLog * 14, 2, 16));
+
+  // Camera-centered importance-sampled grass blades (exact multiple of 64; leaves ample headroom for terrain + canopy + sky).
+  const grassShare = 0.28 - tLog * 0.13;
+  const grassBladeBudget = floorMultiple64(clamp(surfaceSplatBudget * grassShare, 24_576, 600_000));
+
+  // Atmospheric ground mist wisps + backlit pollen/seed/ash motes (exact multiple of 64).
+  const maxDust = isWebGL2 ? 8_192 : 24_576;
+  const atmoDustSplats = floorMultiple64(clamp(2_048 + tLog * 22_528, 2_048, maxDust));
 
   const tierSky = SKY_CLOUDS_BY_TIER[settings.terrainDetail] ?? 16384;
   const scaledSky = Math.round(clamp(tierSky * (0.5 + tLog * 0.75), 4096, GROUND_CLOUD_SORT_MAX_CAPACITY));
@@ -157,16 +184,18 @@ export function resolveSplatBudget(
     backend,
     surfaceSplatBudget,
     terrainSubDiv,
+    grassBladeBudget,
+    atmoDustSplats,
     lod0PuffsPerTree,
     lod1PuffsPerTree,
     grassTuftsPerCell,
     canopySplatsPerTree: lod0PuffsPerTree,
-    groundSortCapacity: Math.max(4096, groundSkyCloudSplats || 4096),
+    groundSortCapacity: Math.max(4096, surfaceSplatBudget),
     groundSkyCloudSplats,
     globeCloudSplats: cloudsOff ? 0 : Math.min(isWebGL2 ? 20_000 : GLOBE_CLOUD_MAX_CAPACITY, globeCloudTarget),
     globeSurfaceSplats: Math.min(isWebGL2 ? 120_000 : GLOBE_SURFACE_MAX_CAPACITY, globeSurfaceTarget),
     orreryCloudSplats: cloudsOff ? 0 : isWebGL2 ? 2000 : 6000,
-    vramEstimateMb: Math.max(1, Math.round((surfaceSplatBudget * 32) / (1024 * 1024))),
+    vramEstimateMb: Math.max(1, Math.round((surfaceSplatBudget * SOA_BYTES_PER_SPLAT) / (1024 * 1024))),
   };
 }
 

@@ -39,6 +39,10 @@ export interface GraphicsSettings {
   splatCountTarget: number;
   /** Global Gaussian splat radius multiplier (`0.5`..`1.8`). */
   splatSizeScale: number;
+  /** Ambient wind & gust strength multiplier for animated foliage/grass/mist (`0.0`..`1.8`). */
+  windStrength: number;
+  /** Subtle analytic depth-of-field blur in EWA 3DGS projection. */
+  splatDof: boolean;
   /** Toggles the live rolling FPS overlay pill. */
   showFpsCounter: boolean;
   /** First-person WASD walking speed multiplier (`0.5`..`2.0`). */
@@ -105,6 +109,8 @@ export const DEFAULT_GRAPHICS_SETTINGS: GraphicsSettings = {
   volumetricSplats: 'off',
   splatCountTarget: 500_000,
   splatSizeScale: 1.0,
+  windStrength: 1.0,
+  splatDof: false,
   showFpsCounter: false,
   walkSpeedScale: 1.0,
   mouseSensitivity: 1.0,
@@ -163,6 +169,8 @@ function sanitizeSettings(raw: Partial<GraphicsSettings> | null | undefined): Gr
     volumetricSplats: pickEnum(r.volumetricSplats, SPLAT_MODES, base.volumetricSplats),
     splatCountTarget: Math.round(clampNum(r.splatCountTarget, 100_000, 4_000_000, base.splatCountTarget)),
     splatSizeScale: Math.round(clampNum(r.splatSizeScale, 0.5, 1.8, base.splatSizeScale) * 100) / 100,
+    windStrength: Math.round(clampNum(r.windStrength, 0.0, 1.8, base.windStrength) * 100) / 100,
+    splatDof: typeof r.splatDof === 'boolean' ? r.splatDof : base.splatDof,
     showFpsCounter: typeof r.showFpsCounter === 'boolean' ? r.showFpsCounter : base.showFpsCounter,
     walkSpeedScale: Math.round(clampNum(r.walkSpeedScale, 0.5, 2.0, base.walkSpeedScale) * 100) / 100,
     mouseSensitivity: Math.round(clampNum(r.mouseSensitivity, 0.4, 2.0, base.mouseSensitivity) * 100) / 100,

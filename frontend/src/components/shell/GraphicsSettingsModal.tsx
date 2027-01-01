@@ -393,6 +393,25 @@ export function GraphicsSettingsModal({ open, onClose }: GraphicsSettingsModalPr
                   value={settings.splatSizeScale}
                   onChange={(v) => updateGraphicsSettings({ splatSizeScale: v })}
                 />
+                <SliderRow
+                  label="Wind Strength"
+                  ariaLabel="Wind strength"
+                  valueText={`${settings.windStrength.toFixed(2)}×`}
+                  min={0.0}
+                  max={1.8}
+                  step={0.05}
+                  value={settings.windStrength}
+                  onChange={(v) => updateGraphicsSettings({ windStrength: v })}
+                />
+                <SegmentedRow
+                  label="Depth of Field"
+                  value={settings.splatDof ? 'subtle' : 'off'}
+                  options={[
+                    { value: 'off', label: 'Off' },
+                    { value: 'subtle', label: 'Subtle' },
+                  ]}
+                  onChange={(v) => updateGraphicsSettings({ splatDof: v === 'subtle' })}
+                />
                 <SplatBudgetHint settings={settings} />
               </>
             )}

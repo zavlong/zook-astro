@@ -1,23 +1,51 @@
 /**
- * Zook Astro — Explicit WebGPU Bind Group Layouts for Ground Splat Pipelines
+ * Zook Astro — Explicit WebGPU Bind Group Layouts for True 3DGS Engine
  *
- * Keeps `terrainSplatsPipeline.ts` compact and guarantees zero `'auto'` layout
- * mismatches while staying strictly `<= 7` storage buffers per shader stage.
+ * Zero `'auto'` layouts across all emit, EWA projection, 3-pass 8-bit LSD radix
+ * sort, and soft premultiplied-alpha render passes. Every stage strictly respects
+ * `<= 7` storage buffers (below WebGPU's 8-buffer per-stage minimum limit).
  */
 
 export interface GroundSplatBindGroupLayouts {
-  canopyEmitBGL: GPUBindGroupLayout;
+  /** Terrain surface, grass, atmo dust & sky cloud emitters (7 storage buffers, bindings 2..8). */
   terrainEmitBGL: GPUBindGroupLayout;
-  surfaceRenderBGL: GPUBindGroupLayout;
-  cloudEmitBGL: GPUBindGroupLayout;
-  cloudSortBGL: GPUBindGroupLayout;
-  cloudRenderBGL: GPUBindGroupLayout;
+  /** Alias for `terrainEmitBGL` used by `terrainAtmoDustAndClouds.wgsl`. */
+  atmoEmitBGL: GPUBindGroupLayout;
+  /** LOD0/LOD1 branch-tip tree canopy emitters (5 storage buffers, bindings 2..6). */
+  canopyEmitBGL: GPUBindGroupLayout;
+  /** Reset, prepare-project, and finalize-projection passes (5 storage buffers, bindings 1..5). */
+  ewaResetFinalizeBGL: GPUBindGroupLayout;
+  /** EWA 3D-to-2D covariance projection & compaction (7 storage buffers, bindings 2, 6..11). */
+  ewaProjectBGL: GPUBindGroupLayout;
+  /** Radix sort histogram pass (3 storage buffers, bindings 1..3). */
+  radixHistBGL: GPUBindGroupLayout;
+  /** Blelloch 512-element prefix scan & block-sum add passes (3 storage buffers, bindings 1, 4, 5). */
+  radixScanBGL: GPUBindGroupLayout;
+  /** Bank-conflict-free bitmask rank reorder pass (6 storage buffers, bindings 1, 2, 6..9). */
+  radixReorderBGL: GPUBindGroupLayout;
+  /** Sorted soft premultiplied-alpha Reverse-Z render pass (2 vertex storage buffers). */
+  splatRenderBGL: GPUBindGroupLayout;
 }
 
 export function createGroundSplatLayouts(device: GPUDevice): GroundSplatBindGroupLayouts {
   const C = GPUShaderStage.COMPUTE;
   const VF = GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT;
   const V = GPUShaderStage.VERTEX;
+
+  const terrainEmitBGL = device.createBindGroupLayout({
+    label: 'splatTerrainEmitBGL',
+    entries: [
+      { binding: 0, visibility: C, buffer: { type: 'uniform' } },
+      { binding: 1, visibility: C, buffer: { type: 'uniform' } },
+      { binding: 2, visibility: C, buffer: { type: 'read-only-storage' } },
+      { binding: 3, visibility: C, buffer: { type: 'read-only-storage' } },
+      { binding: 4, visibility: C, buffer: { type: 'read-only-storage' } },
+      { binding: 5, visibility: C, buffer: { type: 'read-only-storage' } },
+      { binding: 6, visibility: C, buffer: { type: 'storage' } },
+      { binding: 7, visibility: C, buffer: { type: 'storage' } },
+      { binding: 8, visibility: C, buffer: { type: 'storage' } },
+    ],
+  });
 
   const canopyEmitBGL = device.createBindGroupLayout({
     label: 'splatCanopyEmitBGL',
@@ -31,54 +59,84 @@ export function createGroundSplatLayouts(device: GPUDevice): GroundSplatBindGrou
       { binding: 6, visibility: C, buffer: { type: 'storage' } },
     ],
   });
-  const terrainEmitBGL = device.createBindGroupLayout({
-    label: 'splatTerrainEmitBGL',
+
+  const ewaResetFinalizeBGL = device.createBindGroupLayout({
+    label: 'splatEwaResetFinalizeBGL',
     entries: [
       { binding: 0, visibility: C, buffer: { type: 'uniform' } },
-      { binding: 1, visibility: C, buffer: { type: 'uniform' } },
-      { binding: 2, visibility: C, buffer: { type: 'read-only-storage' } },
-      { binding: 3, visibility: C, buffer: { type: 'read-only-storage' } },
-      { binding: 4, visibility: C, buffer: { type: 'read-only-storage' } },
-      { binding: 5, visibility: C, buffer: { type: 'read-only-storage' } },
-      { binding: 6, visibility: C, buffer: { type: 'storage' } },
-      { binding: 7, visibility: C, buffer: { type: 'storage' } },
-    ],
-  });
-  const surfaceRenderBGL = device.createBindGroupLayout({
-    label: 'splatSurfaceRenderBGL',
-    entries: [
-      { binding: 0, visibility: VF, buffer: { type: 'uniform' } },
-      { binding: 1, visibility: VF, buffer: { type: 'uniform' } },
-      { binding: 7, visibility: V, buffer: { type: 'read-only-storage' } },
-    ],
-  });
-  const cloudEmitBGL = device.createBindGroupLayout({
-    label: 'splatCloudEmitBGL',
-    entries: [
-      { binding: 0, visibility: C, buffer: { type: 'uniform' } },
-      { binding: 1, visibility: C, buffer: { type: 'uniform' } },
+      { binding: 1, visibility: C, buffer: { type: 'storage' } },
       { binding: 2, visibility: C, buffer: { type: 'storage' } },
       { binding: 3, visibility: C, buffer: { type: 'storage' } },
       { binding: 4, visibility: C, buffer: { type: 'storage' } },
       { binding: 5, visibility: C, buffer: { type: 'storage' } },
     ],
   });
-  const cloudSortBGL = device.createBindGroupLayout({
-    label: 'splatCloudSortBGL',
+
+  const ewaProjectBGL = device.createBindGroupLayout({
+    label: 'splatEwaProjectBGL',
     entries: [
       { binding: 0, visibility: C, buffer: { type: 'uniform' } },
-      { binding: 1, visibility: C, buffer: { type: 'storage' } },
-    ],
-  });
-  const cloudRenderBGL = device.createBindGroupLayout({
-    label: 'splatCloudRenderBGL',
-    entries: [
-      { binding: 0, visibility: VF, buffer: { type: 'uniform' } },
-      { binding: 1, visibility: VF, buffer: { type: 'uniform' } },
-      { binding: 6, visibility: V, buffer: { type: 'read-only-storage' } },
-      { binding: 7, visibility: V, buffer: { type: 'read-only-storage' } },
+      { binding: 2, visibility: C, buffer: { type: 'storage' } },
+      { binding: 6, visibility: C, buffer: { type: 'read-only-storage' } },
+      { binding: 7, visibility: C, buffer: { type: 'read-only-storage' } },
+      { binding: 8, visibility: C, buffer: { type: 'read-only-storage' } },
+      { binding: 9, visibility: C, buffer: { type: 'storage' } },
+      { binding: 10, visibility: C, buffer: { type: 'storage' } },
+      { binding: 11, visibility: C, buffer: { type: 'storage' } },
     ],
   });
 
-  return { canopyEmitBGL, terrainEmitBGL, surfaceRenderBGL, cloudEmitBGL, cloudSortBGL, cloudRenderBGL };
+  const radixHistBGL = device.createBindGroupLayout({
+    label: 'splatRadixHistBGL',
+    entries: [
+      { binding: 0, visibility: C, buffer: { type: 'uniform' } },
+      { binding: 1, visibility: C, buffer: { type: 'read-only-storage' } },
+      { binding: 2, visibility: C, buffer: { type: 'read-only-storage' } },
+      { binding: 3, visibility: C, buffer: { type: 'storage' } },
+    ],
+  });
+
+  const radixScanBGL = device.createBindGroupLayout({
+    label: 'splatRadixScanBGL',
+    entries: [
+      { binding: 0, visibility: C, buffer: { type: 'uniform' } },
+      { binding: 1, visibility: C, buffer: { type: 'read-only-storage' } },
+      { binding: 4, visibility: C, buffer: { type: 'storage' } },
+      { binding: 5, visibility: C, buffer: { type: 'storage' } },
+    ],
+  });
+
+  const radixReorderBGL = device.createBindGroupLayout({
+    label: 'splatRadixReorderBGL',
+    entries: [
+      { binding: 0, visibility: C, buffer: { type: 'uniform' } },
+      { binding: 1, visibility: C, buffer: { type: 'read-only-storage' } },
+      { binding: 2, visibility: C, buffer: { type: 'read-only-storage' } },
+      { binding: 6, visibility: C, buffer: { type: 'read-only-storage' } },
+      { binding: 7, visibility: C, buffer: { type: 'read-only-storage' } },
+      { binding: 8, visibility: C, buffer: { type: 'storage' } },
+      { binding: 9, visibility: C, buffer: { type: 'storage' } },
+    ],
+  });
+
+  const splatRenderBGL = device.createBindGroupLayout({
+    label: 'splatRenderBGL',
+    entries: [
+      { binding: 0, visibility: VF, buffer: { type: 'uniform' } },
+      { binding: 1, visibility: V, buffer: { type: 'read-only-storage' } },
+      { binding: 2, visibility: V, buffer: { type: 'read-only-storage' } },
+    ],
+  });
+
+  return {
+    terrainEmitBGL,
+    atmoEmitBGL: terrainEmitBGL,
+    canopyEmitBGL,
+    ewaResetFinalizeBGL,
+    ewaProjectBGL,
+    radixHistBGL,
+    radixScanBGL,
+    radixReorderBGL,
+    splatRenderBGL,
+  };
 }

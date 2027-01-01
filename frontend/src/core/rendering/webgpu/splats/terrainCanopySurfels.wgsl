@@ -1,14 +1,12 @@
-// Zook Astro — Branch-Aligned Flora Micro-Splats & Unified 32-Byte Surface Surfel Renderer (WGSL)
+// Zook Astro — Procedural 3DGS Folded Anisotropic Canopy Leaf/Frond/Needle Emitter (WGSL)
+//
+// Portions adapted from Gaussian-Splat-Lite (`wind-maple`, `storm-meadow`, Apache-2.0):
+// thin folded anisotropic ellipsoidal leaf blades, dihedral twig roll, subsurface canopy
+// translucency, and synchronized wind-gust flutter.
 //
 // Concatenated after `samplePlanet.wgsl` + `planetCellNoise.wgsl`.
-// Handles:
-//   - Resetting & finalizing the shared 32-byte unsorted Reverse-Z surface surfel buffer
-//   - LOD0-priority exact branch-tip foliage micro-splat emission (`cs_emit_lod0_canopy_splats`)
-//   - LOD1 mid-distance canopy cluster emission (`cs_emit_lod1_canopy_splats`)
-//   - Unified hardware Reverse-Z alpha-tested render pass for ALL 3 surface kinds:
-//       kind 0 = Tangent-plane 2DGS terrain surfel (land/cliff/sand/snow/seabed)
-//       kind 1 = Camera-facing crisp botanical micro-leaf cluster splat
-//       kind 2 = Ground-anchored upright 3D grass / moss tuft surfel
+// Emits LOD0 and LOD1 foliage splats matching exact `terrainTreeMesh.ts` branch-tip anchors
+// for all 15 archetypes (5 biomes × 3 variants) into locked SoA buffers (5 storage buffers).
 
 struct TerrainUniforms {
   viewProj: mat4x4<f32>,
@@ -42,23 +40,37 @@ struct TreeInstance {
   scaleYawTintAlive: vec4<f32>,
 };
 
-// Strictly 32 bytes (`4M × 32 B = 128 MB <= WebGPU maxStorageBufferBindingSize`).
-struct SurfaceSplat {
-  posAndRad: vec4<f32>, // .xyz = anchor-relative (east, up, -north), .w = radiusM
-  packed: vec4<u32>,    // .x = norm+aspect, .y = tan+seed, .z = rgba8, .w = rough+kind+ao+sss
+struct SplatAttr {
+  scaleAlpha: vec4<f32>,
+  quatColor: vec4<u32>,
 };
 
-struct SurfaceEmitUniforms {
-  counts: vec4<u32>,  // .x = maxSplats, .y = nearCanopyCap, .z = terrainSubDiv, .w = grassTufts
-  treeCfg: vec4<u32>, // .x = lod0Puffs, .y = lod1Puffs, .z = fullTerrainMode, .w = ringCount
-  env: vec4<f32>,     // .x = cloudCov, .y = timeSec, .z = sizeScale, .w = lodScale
-  camMeta: vec4<f32>, // .x = hasBio, .y = hasLiquid, .z = isMolten, .w = isNoSurface
+struct SplatEmitUniforms {
+  counts: vec4<u32>,      // .x = maxSplats, .y = nearCanopyCap, .z = terrainSubDiv, .w = grassBladeBudget
+  treeCfg: vec4<u32>,     // .x = lod0Puffs, .y = lod1Puffs, .z = fullTerrainMode, .w = ringCount
+  env: vec4<f32>,         // .x = cloudCov, .y = timeSec, .z = sizeScale, .w = lodScale
+  camMeta: vec4<f32>,     // .x = hasBio, .y = hasLiquid, .z = isMolten, .w = isNoSurface
+  windMeta: vec4<f32>,    // .x = windStrength (0..1.8), .y = pixelRad (fovRad/height), .z = skyCloudCount, .w = cloudQualityInt
+  gustTimes: vec4<f32>,   // last 4 manual gust trigger timestamps (-99 if inactive)
+  cloudColor: vec4<f32>,  // .rgb = cloud albedo, .w = planetRadiusM
+  wake0: vec4<f32>,
+  wake1: vec4<f32>,
+  wake2: vec4<f32>,
+  extraCounts: vec4<u32>, // .x = atmoDustSplats, .y = skyCloudSplats, .z = grassMaxCap, .w = 0u
 };
 
-const TREE_ARCHETYPE_COUNT: u32 = 15u;
-const TREE_MAX_PER_ARCH: u32 = 8192u;
+const TC_ARCHETYPE_COUNT: u32 = 15u;
+const TC_MAX_PER_ARCH: u32 = 8192u;
 
-fn splatHash1(n: u32) -> f32 {
+@group(0) @binding(0) var<uniform> u: TerrainUniforms;
+@group(0) @binding(1) var<uniform> se: SplatEmitUniforms;
+@group(0) @binding(2) var<storage, read> treeInstances: array<TreeInstance>;
+@group(0) @binding(3) var<storage, read> treeIndirectArgs: array<u32>;
+@group(0) @binding(4) var<storage, read_write> splatPosShape: array<vec4<f32>>;
+@group(0) @binding(5) var<storage, read_write> splatAttrs: array<SplatAttr>;
+@group(0) @binding(6) var<storage, read_write> emittedCount: atomic<u32>;
+
+fn tcHash1(n: u32) -> f32 {
   var x = n;
   x = ((x >> 16u) ^ x) * 0x45d9f3bu;
   x = ((x >> 16u) ^ x) * 0x45d9f3bu;
@@ -66,56 +78,60 @@ fn splatHash1(n: u32) -> f32 {
   return f32(x & 0x00ffffffu) / 16777216.0;
 }
 
-fn splatHash3(seed: u32) -> vec3<f32> {
+fn tcHash3(seed: u32) -> vec3<f32> {
   return vec3<f32>(
-    splatHash1(seed * 747796405u + 2891336453u),
-    splatHash1(seed * 277803737u + 1442695041u),
-    splatHash1(seed * 374761393u + 668265263u)
+    tcHash1(seed * 747796405u + 2891336453u),
+    tcHash1(seed * 277803737u + 1442695041u),
+    tcHash1(seed * 374761393u + 668265263u)
   );
 }
 
-fn packSurfaceSplat(
-  pos: vec3<f32>,
-  rad: f32,
-  normalV: vec3<f32>,
-  tanV: vec3<f32>,
-  aspect: f32,
-  rgb: vec3<f32>,
-  alpha: f32,
-  rough: f32,
-  kind: u32,
-  ao: f32,
-  sss: f32,
-  seedU: f32
-) -> SurfaceSplat {
-  let n = normalize(normalV);
-  let t = normalize(tanV);
-  let aN = clamp(aspect - 1.5, -1.0, 1.0);
-  let sN = clamp(seedU * 2.0 - 1.0, -1.0, 1.0);
-  return SurfaceSplat(
-    vec4<f32>(pos, rad),
-    vec4<u32>(
-      pack4x8snorm(vec4<f32>(n, aN)),
-      pack4x8snorm(vec4<f32>(t, sN)),
-      pack4x8unorm(vec4<f32>(clamp(rgb, vec3<f32>(0.0), vec3<f32>(1.0)), clamp(alpha, 0.0, 1.0))),
-      pack4x8unorm(vec4<f32>(clamp(rough, 0.0, 1.0), f32(kind) / 255.0, clamp(ao, 0.0, 1.0), clamp(sss, 0.0, 1.0)))
-    )
-  );
-}
-
-fn rotY(p: vec3<f32>, cy: f32, sy: f32) -> vec3<f32> {
+fn tcRotY(p: vec3<f32>, cy: f32, sy: f32) -> vec3<f32> {
   return vec3<f32>(p.x * cy - p.z * sy, p.y, p.x * sy + p.z * cy);
 }
 
-fn biomeLeafAlbedo(biome: u32, tint: f32) -> vec3<f32> {
+fn tcQuatFromBasis(c0: vec3<f32>, c1: vec3<f32>, c2: vec3<f32>) -> vec4<f32> {
+  let tr = c0.x + c1.y + c2.z;
+  var q: vec4<f32>;
+  if (tr > 0.0) {
+    let s = sqrt(max(1e-8, tr + 1.0)) * 2.0;
+    q = vec4<f32>((c1.z - c2.y) / s, (c2.x - c0.z) / s, (c0.y - c1.x) / s, 0.25 * s);
+  } else if (c0.x > c1.y && c0.x > c2.z) {
+    let s = sqrt(max(1e-8, 1.0 + c0.x - c1.y - c2.z)) * 2.0;
+    q = vec4<f32>(0.25 * s, (c1.x + c0.y) / s, (c2.x + c0.z) / s, (c1.z - c2.y) / s);
+  } else if (c1.y > c2.z) {
+    let s = sqrt(max(1e-8, 1.0 + c1.y - c0.x - c2.z)) * 2.0;
+    q = vec4<f32>((c1.x + c0.y) / s, 0.25 * s, (c2.y + c1.z) / s, (c2.x - c0.z) / s);
+  } else {
+    let s = sqrt(max(1e-8, 1.0 + c2.z - c0.x - c1.y)) * 2.0;
+    q = vec4<f32>((c2.x + c0.z) / s, (c2.y + c1.z) / s, 0.25 * s, (c0.y - c1.x) / s);
+  }
+  return normalize(q);
+}
+
+fn tcQuatAxisAngle(axis: vec3<f32>, angle: f32) -> vec4<f32> {
+  let ha = angle * 0.5;
+  return vec4<f32>(axis * sin(ha), cos(ha));
+}
+
+fn tcQuatMul(a: vec4<f32>, b: vec4<f32>) -> vec4<f32> {
+  return vec4<f32>(
+    a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y,
+    a.w * b.y - a.x * b.z + a.y * b.w + a.z * b.x,
+    a.w * b.z + a.x * b.y - a.y * b.x + a.z * b.w,
+    a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z
+  );
+}
+
+fn tcBiomeLeafAlbedo(biome: u32, tint: f32) -> vec3<f32> {
   if (biome == 0u) {
     return u.flora.rgb * vec3<f32>(0.58, 0.80, 0.88);
   }
   if (biome == 1u) {
-    return u.flora.rgb * mix(vec3<f32>(0.90, 1.12, 0.80), vec3<f32>(1.20, 1.00, 0.64), tint * 0.50);
+    return u.flora.rgb * mix(vec3<f32>(0.88, 1.12, 0.78), vec3<f32>(1.24, 0.96, 0.58), tint * 0.56);
   }
   if (biome == 2u) {
-    return u.flora.rgb * vec3<f32>(0.70, 1.22, 0.72);
+    return u.flora.rgb * vec3<f32>(0.68, 1.24, 0.72);
   }
   if (biome == 3u) {
     return mix(u.flora.rgb * vec3<f32>(1.08, 1.04, 0.64), u.landLow.rgb * vec3<f32>(0.96, 1.04, 0.58), 0.25);
@@ -123,8 +139,9 @@ fn biomeLeafAlbedo(biome: u32, tint: f32) -> vec3<f32> {
   return mix(u.flora.rgb * 0.78, u.landLow.rgb * 0.96, 0.36);
 }
 
-// Returns exact unit-tree branch-tip anchor `(localPos, clusterRadius)` matching `terrainTreeMesh.ts`.
-fn sampleTreeBranchAnchor(biome: u32, variant: u32, i: u32, total: u32, h: vec3<f32>) -> vec4<f32> {
+// Exact unit-tree branch-tip anchor `(localPos, clusterRadius)` matching `terrainTreeMesh.ts`
+// across all 15 archetypes (`5 biomes × 3 variants`).
+fn tcSampleBranchAnchor(biome: u32, variant: u32, i: u32, total: u32, h: vec3<f32>) -> vec4<f32> {
   let fi = f32(i) / max(1.0, f32(total));
   let rot = f32(variant) * 0.72;
   if (biome == 0u) {
@@ -139,7 +156,7 @@ fn sampleTreeBranchAnchor(biome: u32, variant: u32, i: u32, total: u32, h: vec3<
     return vec4<f32>(lean * ty + cos(ang) * rad, ty + (h.z - 0.5) * 0.06, sin(ang) * rad, 0.072 * wMul);
   }
   if (biome == 1u) {
-    // Temperate broadleaf: exact primary/secondary limb tips + upper crown dome
+    // Temperate broadleaf (Oak, Maple, Birch): primary/secondary limb tips + upper crown dome
     let forkH = select(0.44, 0.34, variant == 2u);
     let swayX = select(select(0.02, 0.04, variant == 1u), -0.05, variant == 2u);
     let limbN = select(4u, 5u, variant == 0u);
@@ -232,56 +249,47 @@ fn sampleTreeBranchAnchor(biome: u32, variant: u32, i: u32, total: u32, h: vec3<
   return vec4<f32>(c + off, 0.088);
 }
 
-// ── Emit Bindings (5 storage buffers <= WebGPU limit) ────────────────────────
-@group(0) @binding(0) var<uniform> u: TerrainUniforms;
-@group(0) @binding(1) var<uniform> se: SurfaceEmitUniforms;
-@group(0) @binding(2) var<storage, read> treeInstances: array<TreeInstance>;
-@group(0) @binding(3) var<storage, read> treeIndirectArgs: array<u32>;
-@group(0) @binding(4) var<storage, read_write> surfaceSplatsOut: array<SurfaceSplat>;
-@group(0) @binding(5) var<storage, read_write> surfaceCount: atomic<u32>;
-@group(0) @binding(6) var<storage, read_write> surfaceDrawArgs: array<u32>;
-
-@compute @workgroup_size(64, 1, 1)
-fn cs_reset_surface_splats(@builtin(global_invocation_id) gid: vec3<u32>) {
-  if (gid.x == 0u) {
-    atomicStore(&surfaceCount, 0u);
-    surfaceDrawArgs[0] = 6u;
-    surfaceDrawArgs[1] = 0u;
-    surfaceDrawArgs[2] = 0u;
-    surfaceDrawArgs[3] = 0u;
+fn tcEvalGustWave(posEN: vec2<f32>, timeSec: f32) -> f32 {
+  let ang = tcHash1(u.planet.planetSeed + 4127u) * 6.2831853;
+  let wDir = vec2<f32>(cos(ang), sin(ang));
+  let camEN = vec2<f32>(-u.tileRelCam.x, u.tileRelCam.z);
+  let alongCam = dot(posEN - camEN, wDir);
+  var imp: f32 = 0.0;
+  let gt = se.gustTimes;
+  for (var k: u32 = 0u; k < 4u; k = k + 1u) {
+    var tTrig: f32 = gt.x;
+    if (k == 1u) { tTrig = gt.y; }
+    else if (k == 2u) { tTrig = gt.z; }
+    else if (k == 3u) { tTrig = gt.w; }
+    let dt = timeSec - tTrig;
+    if (dt > 0.0 && dt < 12.0) {
+      let dFront = alongCam - (dt * 19.0 - 28.0);
+      imp = imp + exp(-dFront * dFront * 0.0065) * exp(-dt * 0.22) * 1.35;
+    }
   }
+  return imp;
 }
 
-@compute @workgroup_size(64, 1, 1)
-fn cs_finalize_surface_draw(@builtin(global_invocation_id) gid: vec3<u32>) {
-  if (gid.x == 0u) {
-    let written = min(atomicLoad(&surfaceCount), se.counts.x);
-    surfaceDrawArgs[0] = 6u;
-    surfaceDrawArgs[1] = written;
-    surfaceDrawArgs[2] = 0u;
-    surfaceDrawArgs[3] = 0u;
-  }
-}
-
-fn emitTreeCanopy(treeIdx: u32, arch: u32, isLod0Pass: bool) {
-  if (arch >= TREE_ARCHETYPE_COUNT || treeIdx >= TREE_MAX_PER_ARCH || se.camMeta.x < 0.5 || se.camMeta.z > 0.5) {
+fn tcEmitTreeCanopy(treeIdx: u32, arch: u32, isLod0Pass: bool) {
+  if (arch >= TC_ARCHETYPE_COUNT || treeIdx >= TC_MAX_PER_ARCH || se.camMeta.x < 0.5 || se.camMeta.z > 0.5 || se.camMeta.w > 0.5) {
     return;
   }
-  let lod0Count = min(treeIndirectArgs[arch * 5u + 1u], TREE_MAX_PER_ARCH);
-  let lod1Count = min(treeIndirectArgs[(TREE_ARCHETYPE_COUNT + arch) * 5u + 1u], TREE_MAX_PER_ARCH);
+  let lod0Count = min(treeIndirectArgs[arch * 5u + 1u], TC_MAX_PER_ARCH);
+  let lod1Count = min(treeIndirectArgs[(TC_ARCHETYPE_COUNT + arch) * 5u + 1u], TC_MAX_PER_ARCH);
   let totalArchTrees = max(lod0Count, lod1Count);
   if (treeIdx >= totalArchTrees) {
     return;
   }
 
-  let inst = treeInstances[arch * TREE_MAX_PER_ARCH + treeIdx];
+  let inst = treeInstances[arch * TC_MAX_PER_ARCH + treeIdx];
   if (inst.scaleYawTintAlive.w < 0.5) {
     return;
   }
 
   let treeH = inst.posAndHeight.w;
   let treeW = treeH * inst.scaleYawTintAlive.x;
-  let baseRel = vec3<f32>(inst.posAndHeight.x, inst.posAndHeight.y, -inst.posAndHeight.z) + u.tileRelCam.xyz;
+  let anchorPos = vec3<f32>(inst.posAndHeight.x, inst.posAndHeight.y, -inst.posAndHeight.z);
+  let baseRel = anchorPos + u.tileRelCam.xyz;
   let camDist = length(baseRel);
   let lodScale = max(0.35, se.env.w);
   let lod0End = 110.0 * lodScale;
@@ -294,7 +302,7 @@ fn emitTreeCanopy(treeIdx: u32, arch: u32, isLod0Pass: bool) {
     return;
   }
 
-  // Frustum cull crowns outside camera cone (always keep trees within 28 m so overhead boughs stay full).
+  // Frustum cull crowns outside camera cone (keep overhead boughs within 28 m)
   let crownRel = baseRel + vec3<f32>(0.0, treeH * 0.65, 0.0);
   if (camDist > 28.0) {
     let clip = u.viewProj * vec4<f32>(crownRel, 1.0);
@@ -307,12 +315,13 @@ fn emitTreeCanopy(treeIdx: u32, arch: u32, isLod0Pass: bool) {
     }
   }
 
-  let puffCount = select(max(12u, se.treeCfg.y), max(36u, se.treeCfg.x), isLod0Pass);
-  let capLimit = select(se.counts.x, min(se.counts.x, se.counts.y), isLod0Pass);
-  if (capLimit == 0u) {
+  // Budget both LOD0 & LOD1 cleanly within `se.counts.y` (`nearCanopyCap`)
+  let capLimit = select(se.counts.x, min(se.counts.x, se.counts.y), se.counts.y > 0u);
+  if (capLimit == 0u || atomicLoad(&emittedCount) >= capLimit) {
     return;
   }
-  let baseSlot = atomicAdd(&surfaceCount, puffCount);
+  let puffCount = select(max(12u, se.treeCfg.y), max(36u, se.treeCfg.x), isLod0Pass);
+  let baseSlot = atomicAdd(&emittedCount, puffCount);
   if (baseSlot >= capLimit) {
     return;
   }
@@ -324,221 +333,108 @@ fn emitTreeCanopy(treeIdx: u32, arch: u32, isLod0Pass: bool) {
   let cy = cos(yaw);
   let sy = sin(yaw);
   let tint = inst.scaleYawTintAlive.z;
-  let baseLeafCol = biomeLeafAlbedo(biome, tint);
-  let anchorPos = vec3<f32>(inst.posAndHeight.x, inst.posAndHeight.y, -inst.posAndHeight.z);
+  let baseLeafCol = tcBiomeLeafAlbedo(biome, tint);
 
-  let swayAmp = clamp(u.cameraMeta.y, 0.0, 1.0) * 0.038 * select(1.0, 0.25, biome == 4u);
+  let timeSec = se.env.y;
+  let windStr = clamp(se.windMeta.x, 0.0, 1.8);
+  let gustImp = tcEvalGustWave(vec2<f32>(inst.posAndHeight.x, inst.posAndHeight.z), timeSec);
+  let swayScale = clamp(u.cameraMeta.y, 0.0, 1.0) * (0.025 + windStr * 0.032 + gustImp * 0.045) * select(1.0, 0.25, biome == 4u);
   let swayPh = tint * 12.56637;
-  let gust = sin(se.env.y * 1.35 + swayPh) + 0.38 * cos(se.env.y * 2.65 + swayPh * 1.7);
-  let gustZ = cos(se.env.y * 1.10 + swayPh * 0.8) * 0.45;
-  let sizeMul = clamp(se.env.z, 0.5, 1.8) * select(1.55, 0.94, isLod0Pass);
+  let gustX = sin(timeSec * (1.35 + windStr * 0.65) + swayPh) + 0.38 * cos(timeSec * 2.65 + swayPh * 1.7);
+  let gustZ = cos(timeSec * (1.10 + windStr * 0.55) + swayPh * 0.8) * 0.45;
+
+  let sizeMul = clamp(se.env.z, 0.5, 1.8) * select(1.80, 1.25, isLod0Pass);
   let crownCenter = vec3<f32>(0.0, select(0.68, 0.36, biome == 4u), 0.0);
+  let pixelRad = max(se.windMeta.y, 0.0007);
+  let aaFloor = camDist * max(pixelRad * 0.30, 0.00025);
+
+  let L = normalize(u.sunDir.xyz);
+  let dayFactor = smoothstep(-0.14, 0.28, L.y);
+  let atmo = clamp(u.cameraMeta.y, 0.0, 1.0);
+  let starTint = mix(vec3<f32>(1.0), u.starColor.rgb, 0.34);
+  let skyAmbient = mix(vec3<f32>(0.08, 0.10, 0.14), mix(u.skyHorizon.rgb, u.atmo.rgb, 0.34), dayFactor * atmo);
+  let pressureBar = max(0.0, u.cameraMeta.z);
+  let fogDensity = smoothstep(0.005, 0.12, pressureBar) * clamp(atmo * 0.92 + clamp(log2(1.0 + pressureBar) * 0.22, 0.0, 0.55), 0.0, 0.98);
+  let expFogT = clamp((1.0 - exp(-camDist * (2.6 / max(u.extra.x, 1200.0)))) * fogDensity, 0.0, 0.96);
+  let atmoFogColor = mix(vec3<f32>(0.02, 0.032, 0.064), u.skyHorizon.rgb, dayFactor) * (0.35 + 0.65 * dayFactor);
+  let farAlphaFade = select(1.0 - smoothstep(lod1End * 0.80, lod1End, camDist), 1.0, isLod0Pass);
+
+  // Biome-specific leaf length-to-width proportions (`#wind-maple` folded blades vs conifer needles vs palm fronds)
+  let widthAspect = select(
+    select(select(select(0.82, 0.94, biome == 3u), 0.44, biome == 2u && variant == 1u), 0.88, biome == 1u),
+    0.54,
+    biome == 0u
+  );
+  let shapeAmt = select(0.18, 0.28, isLod0Pass);
 
   for (var i: u32 = 0u; i < writeCount; i = i + 1u) {
-    let h = splatHash3(arch * 196613u + treeIdx * 4099u + i * 257u + 31u);
-    let bAnchor = sampleTreeBranchAnchor(biome, variant, i, puffCount, h);
+    let h = tcHash3(arch * 196613u + treeIdx * 4099u + i * 257u + 31u);
+    let bAnchor = tcSampleBranchAnchor(biome, variant, i, puffCount, h);
     let lp = vec3<f32>(bAnchor.x * treeW, bAnchor.y * treeH, bAnchor.z * treeW);
-    let swayed = lp + vec3<f32>(gust * swayAmp * lp.y, 0.0, gustZ * swayAmp * lp.y);
-    let rotOffset = rotY(swayed, cy, sy);
-    let outPos = anchorPos + rotOffset;
+    let swayed = lp + vec3<f32>(gustX * swayScale * lp.y, 0.0, gustZ * swayScale * lp.y);
+    let rotOff = tcRotY(swayed, cy, sy);
+    let outPos = anchorPos + rotOff;
 
     let outDir = normalize(bAnchor.xyz - crownCenter + vec3<f32>(0.0, 0.18, 0.0));
-    let crownN = rotY(outDir, cy, sy);
-    let rad = clamp(bAnchor.w * max(treeW, treeH * 0.72) * sizeMul * (0.78 + h.z * 0.44), 0.24, select(1.95, 0.98, isLod0Pass));
-    let hAO = clamp(0.46 + (bAnchor.y - 0.18) * 0.76, 0.42, 1.0);
-    let leafTint = baseLeafCol * mix(vec3<f32>(0.86, 0.96, 0.84), vec3<f32>(1.14, 1.06, 0.78), h.x);
-    let aspect = 1.05 + h.y * 0.36;
+    let crownN = normalize(tcRotY(outDir, cy, sy));
 
-    surfaceSplatsOut[baseSlot + i] = packSurfaceSplat(
-      outPos,
-      rad,
-      crownN,
-      vec3<f32>(cos(h.x * 6.28318), 0.0, sin(h.x * 6.28318)),
-      aspect,
-      leafTint,
-      1.0,
-      0.72,
-      1u,
-      hAO,
-      0.78,
-      h.x
+    // `#wind-maple` folded leaf orientation along branch-tip normal + dihedral fold + gust flutter
+    let refV = select(vec3<f32>(1.0, 0.0, 0.0), vec3<f32>(0.0, 1.0, 0.0), abs(crownN.y) < 0.85);
+    let tang0 = normalize(cross(refV, crownN));
+    let bitang0 = normalize(cross(crownN, tang0));
+    let fanAng = h.x * 6.2831853;
+    let leafDir = normalize(tang0 * cos(fanAng) + bitang0 * sin(fanAng) + crownN * (0.28 + h.y * 0.38));
+    let leafSide = normalize(cross(crownN, leafDir));
+    let leafUp = normalize(cross(leafDir, leafSide));
+    let baseQ = tcQuatFromBasis(leafDir, leafSide, leafUp);
+
+    let foldAng = (h.y - 0.5) * 0.72;
+    let flutter = sin(timeSec * (3.6 + windStr * 2.5) + h.x * 18.84 + swayPh + gustImp * 2.8) * (0.12 + windStr * 0.22 + gustImp * 0.18);
+    let qFinal = normalize(tcQuatMul(tcQuatAxisAngle(leafDir, foldAng + flutter), baseQ));
+
+    // Crisp painterly folded `#wind-maple` leaf/frond/needle clusters with pixel-floor AA
+    let leafL = clamp(bAnchor.w * max(treeW, treeH * 0.72) * sizeMul * (0.85 + h.z * 0.42), 0.36, select(3.6, 2.0, isLod0Pass));
+    let leafW = leafL * widthAspect * (0.88 + h.y * 0.28);
+    let sx = max(leafL * 0.44, aaFloor * 1.40);
+    let sy = max(leafW * 0.24, aaFloor * 1.05);
+    let sz = max(leafW * 0.08, aaFloor * 0.55);
+    let scaleV = vec3<f32>(sx, sy, sz);
+
+    // Painterly botanical shading: top sky highlights, crown height AO, warm backlit translucency
+    let viewDir = normalize(outPos + u.tileRelCam.xyz);
+    let hAO = clamp(0.46 + (bAnchor.y - 0.18) * 0.76, 0.42, 1.0);
+    let leafTint = baseLeafCol * mix(vec3<f32>(0.84, 0.96, 0.82), vec3<f32>(1.18, 1.06, 0.74), h.x);
+    let ndl = max(0.0, dot(crownN, L));
+    let wrap = max(0.0, (dot(crownN, L) + 0.48) / 1.48) * 0.44;
+    let skyTop = smoothstep(-0.15, 0.85, crownN.y);
+    let sss = pow(max(0.0, dot(viewDir, L)), 3.2) * (0.50 + 0.50 * hAO) * dayFactor;
+    let shade = hAO * (0.84 + skyTop * 0.24);
+    var lit = leafTint * shade * (skyAmbient * (0.42 + 0.34 * skyTop) + starTint * (ndl * 1.14 + wrap)) +
+              leafTint * starTint * vec3<f32>(1.26, 1.36, 0.58) * sss;
+    lit = lit / (vec3<f32>(0.88) + lit * 0.30);
+    lit = mix(lit, atmoFogColor, expFogT);
+    lit = clamp(lit, vec3<f32>(0.0), vec3<f32>(16.0));
+
+    let slot = baseSlot + i;
+    splatPosShape[slot] = vec4<f32>(outPos, shapeAmt);
+    splatAttrs[slot] = SplatAttr(
+      vec4<f32>(scaleV, clamp(0.92 * farAlphaFade, 0.0, 1.0)),
+      vec4<u32>(
+        pack2x16float(qFinal.xy),
+        pack2x16float(qFinal.zw),
+        pack2x16float(lit.rg),
+        pack2x16float(vec2<f32>(lit.b, 0.0))
+      )
     );
   }
 }
 
 @compute @workgroup_size(64, 1, 1)
 fn cs_emit_lod0_canopy_splats(@builtin(global_invocation_id) gid: vec3<u32>) {
-  emitTreeCanopy(gid.x, gid.y, true);
+  tcEmitTreeCanopy(gid.x, gid.y, true);
 }
 
 @compute @workgroup_size(64, 1, 1)
 fn cs_emit_lod1_canopy_splats(@builtin(global_invocation_id) gid: vec3<u32>) {
-  emitTreeCanopy(gid.x, gid.y, false);
-}
-
-// ── Render Bindings (distinct binding 7 for zero collision with emit pass) ───
-@group(0) @binding(7) var<storage, read> surfaceSplatsIn: array<SurfaceSplat>;
-
-struct SurfaceVSOut {
-  @builtin(position) pos: vec4<f32>,
-  @location(0) quad: vec2<f32>,
-  @location(1) relPos: vec3<f32>,
-  @location(2) normalLocal: vec3<f32>,
-  @location(3) colorRough: vec4<f32>, // .rgb = albedo, .w = roughness
-  @location(4) splatInfo: vec4<f32>,  // .x = kind (0/1/2), .y = ao, .z = sssOrSpec, .w = seed
-};
-
-@vertex
-fn vs_surface_splat(
-  @builtin(vertex_index) vid: u32,
-  @builtin(instance_index) instIdx: u32
-) -> SurfaceVSOut {
-  var corners = array<vec2<f32>, 6>(
-    vec2<f32>(-1.0, -1.0),
-    vec2<f32>( 1.0, -1.0),
-    vec2<f32>( 1.0,  1.0),
-    vec2<f32>(-1.0, -1.0),
-    vec2<f32>( 1.0,  1.0),
-    vec2<f32>(-1.0,  1.0)
-  );
-  let q = corners[vid];
-  let sp = surfaceSplatsIn[instIdx];
-  let rad = sp.posAndRad.w;
-  var out: SurfaceVSOut;
-  if (rad <= 0.005) {
-    out.pos = vec4<f32>(2.0, 2.0, -1.0, 1.0);
-    out.quad = q;
-    out.relPos = vec3<f32>(0.0);
-    out.normalLocal = vec3<f32>(0.0, 1.0, 0.0);
-    out.colorRough = vec4<f32>(0.0);
-    out.splatInfo = vec4<f32>(0.0);
-    return out;
-  }
-
-  let na = unpack4x8snorm(sp.packed.x);
-  let ts = unpack4x8snorm(sp.packed.y);
-  let col = unpack4x8unorm(sp.packed.z);
-  let m = unpack4x8unorm(sp.packed.w);
-
-  let N = normalize(na.xyz);
-  let aspect = clamp(na.w + 1.5, 0.5, 2.5);
-  let seed01 = ts.w * 0.5 + 0.5;
-  let kindF = round(m.y * 255.0);
-  let isFoliage = abs(kindF - 1.0) < 0.25;
-  let isGrass = kindF > 1.5;
-
-  let centerRel = sp.posAndRad.xyz + u.tileRelCam.xyz;
-  var worldPos = centerRel;
-
-  if (isFoliage) {
-    let fwd = normalize(centerRel);
-    var r0 = cross(fwd, vec3<f32>(0.0, 1.0, 0.0));
-    r0 = select(normalize(r0), vec3<f32>(1.0, 0.0, 0.0), dot(r0, r0) < 1e-4);
-    let u0 = normalize(cross(r0, fwd));
-    let ang = seed01 * 6.2831853;
-    let ca = cos(ang);
-    let sa = sin(ang);
-    let rq = vec2<f32>(q.x * ca - q.y * sa, q.x * sa + q.y * ca);
-    let hw = rad * sqrt(aspect);
-    let hh = rad / sqrt(aspect);
-    worldPos = centerRel + r0 * (rq.x * hw) + u0 * (rq.y * hh);
-  } else if (isGrass) {
-    let fwd = normalize(centerRel);
-    var r0 = cross(fwd, vec3<f32>(0.0, 1.0, 0.0));
-    r0 = select(normalize(r0), vec3<f32>(1.0, 0.0, 0.0), dot(r0, r0) < 1e-4);
-    let h01 = q.y * 0.5 + 0.5;
-    let wind = sin(u.cameraMeta.w * 1.9 + seed01 * 12.566) * 0.16 * h01 * h01 * rad;
-    worldPos = centerRel + r0 * (q.x * rad * 0.65 + wind) + vec3<f32>(0.0, h01 * rad * 1.75, 0.0);
-  } else {
-    // True 2DGS tangent-plane terrain surfel oriented perpendicular to surface normal N.
-    var T = normalize(ts.xyz - N * dot(ts.xyz, N));
-    if (dot(T, T) < 1e-4) {
-      let refV = select(vec3<f32>(1.0, 0.0, 0.0), vec3<f32>(0.0, 0.0, 1.0), abs(N.x) > 0.8);
-      T = normalize(cross(refV, N));
-    }
-    let B = normalize(cross(N, T));
-    let hw = rad * sqrt(aspect);
-    let hh = rad / sqrt(aspect);
-    worldPos = centerRel + N * 0.015 + T * (q.x * hw) + B * (q.y * hh);
-  }
-
-  out.pos = u.viewProj * vec4<f32>(worldPos, 1.0);
-  out.quad = q;
-  out.relPos = worldPos;
-  out.normalLocal = N;
-  out.colorRough = vec4<f32>(col.rgb, m.x);
-  out.splatInfo = vec4<f32>(kindF, m.z, m.w, seed01);
-  return out;
-}
-
-@fragment
-fn fs_surface_splat(in: SurfaceVSOut) -> @location(0) vec4<f32> {
-  let kindF = in.splatInfo.x;
-  let ao = in.splatInfo.y;
-  let sssOrSpec = in.splatInfo.z;
-  let seed01 = in.splatInfo.w;
-  let r2 = dot(in.quad, in.quad);
-  let L = normalize(u.sunDir.xyz);
-  let V = normalize(-in.relPos);
-  let N = normalize(in.normalLocal);
-  let camDist = length(in.relPos);
-  let dayFactor = smoothstep(-0.14, 0.28, L.y);
-  let atmo = clamp(u.cameraMeta.y, 0.0, 1.0);
-  let starTint = mix(vec3<f32>(1.0), u.starColor.rgb, 0.34);
-  let skyAmbient = mix(vec3<f32>(0.08, 0.10, 0.14), mix(u.skyHorizon.rgb, u.atmo.rgb, 0.34), dayFactor * atmo);
-
-  var lit = vec3<f32>(0.0);
-  if (kindF > 1.5) {
-    // Upright 3D grass / moss tuft blade silhouette
-    let h01 = in.quad.y * 0.5 + 0.5;
-    let blade = 1.0 - abs(in.quad.x) / max(0.08, 1.0 - h01 * 0.82);
-    let serrate = 0.85 + 0.15 * sin(in.quad.x * 11.0 + seed01 * 6.283);
-    if (blade * serrate < 0.30) {
-      discard;
-    }
-    let rootAO = mix(0.45, 1.08, h01);
-    let ndl = max(0.0, dot(N, L));
-    let sss = pow(max(0.0, dot(V, -L)), 2.5) * 0.36 * dayFactor * h01;
-    lit = in.colorRough.rgb * rootAO * (skyAmbient * 0.48 + starTint * (ndl * 0.95 + 0.34)) + in.colorRough.rgb * starTint * sss;
-  } else if (kindF > 0.5) {
-    // Crisp 5-lobe botanical micro-leaf cluster splat (Reverse-Z Early-Z intact!)
-    let ang = atan2(in.quad.y, in.quad.x);
-    let lobe = 0.78 + 0.22 * sin(ang * 5.0 + seed01 * 18.84) * cos(r2 * 5.5);
-    let leafAlpha = exp(-r2 * 3.25) * lobe;
-    if (leafAlpha < 0.28) {
-      discard;
-    }
-    let ndl = max(0.0, dot(N, L));
-    let wrap = max(0.0, (dot(N, L) + 0.46) / 1.46) * 0.42;
-    let sss = pow(max(0.0, dot(V, -L)), 3.0) * 0.46 * sssOrSpec * dayFactor;
-    let shade = ao * clamp(0.86 + in.quad.y * 0.18 + (1.0 - r2) * 0.12, 0.56, 1.18);
-    lit = in.colorRough.rgb * shade * (skyAmbient * 0.46 + starTint * (ndl * 1.12 + wrap)) +
-          in.colorRough.rgb * starTint * vec3<f32>(1.24, 1.36, 0.62) * sss;
-  } else {
-    // Oriented 2DGS planetary terrain surfel (land/cliff/sand/snow/seabed)
-    if (r2 > 1.0) {
-      discard;
-    }
-    let g = exp(-r2 * 2.25);
-    if (g < 0.16) {
-      discard;
-    }
-    let ndl = max(0.0, dot(N, L));
-    let H = normalize(L + V);
-    let rough = in.colorRough.w;
-    let shininess = mix(64.0, 6.0, rough);
-    let spec = pow(max(0.0, dot(N, H)), shininess) * sssOrSpec * ndl * dayFactor;
-    let rimMicro = mix(0.92, 1.05, 1.0 - r2);
-    lit = in.colorRough.rgb * rimMicro * ao * (skyAmbient * (0.42 + 0.26 * max(0.0, N.y)) + starTint * (ndl * 1.18 + 0.06)) +
-          starTint * spec;
-  }
-
-  lit = lit / (vec3<f32>(0.88) + lit * 0.30);
-  let pressureBar = max(0.0, u.cameraMeta.z);
-  let fogDensity = smoothstep(0.005, 0.12, pressureBar) * clamp(atmo * 0.92 + clamp(log2(1.0 + pressureBar) * 0.22, 0.0, 0.55), 0.0, 0.98);
-  let expFogT = clamp((1.0 - exp(-camDist * (2.6 / max(u.extra.x, 1200.0)))) * fogDensity, 0.0, 0.96);
-  let atmoFogColor = mix(vec3<f32>(0.02, 0.032, 0.064), u.skyHorizon.rgb, dayFactor) * (0.35 + 0.65 * dayFactor);
-  lit = mix(lit, atmoFogColor, expFogT);
-
-  return vec4<f32>(lit, 1.0);
+  tcEmitTreeCanopy(gid.x, gid.y, false);
 }

@@ -358,6 +358,18 @@ export const SplatDebugView: React.FC = () => {
             className="w-16 accent-[#58c4ff]"
           />
         </label>
+        <label className="inline-flex items-center gap-1.5 text-[10.5px] font-mono text-slate-300">
+          Wind {gfx.windStrength.toFixed(2)}×
+          <input
+            type="range" min={0} max={1.8} step={0.05} value={gfx.windStrength} aria-label="Wind strength"
+            onChange={(e) => updateGraphicsSettings({ windStrength: Number(e.target.value) })}
+            className="w-16 accent-emerald-400"
+          />
+        </label>
+        <button type="button" aria-pressed={gfx.splatDof} onClick={() => updateGraphicsSettings({ splatDof: !gfx.splatDof })}
+          className={`px-2 py-1 rounded border text-[10.5px] font-mono uppercase cursor-pointer transition-colors ${gfx.splatDof ? 'border-[#58c4ff]/50 bg-[#58c4ff]/15 text-[#58c4ff]' : 'border-white/15 text-slate-400 hover:text-white'}`}>
+          DOF {gfx.splatDof ? 'Subtle' : 'Off'}
+        </button>
 
         {/* Lighting / Time of Day */}
         {viewMode === 'globe-ab' ? (
@@ -458,11 +470,11 @@ export const SplatDebugView: React.FC = () => {
       {/* Live Telemetry Footer */}
       <footer className="shrink-0 flex flex-wrap items-center gap-3 px-4 py-1.5 border-t border-white/10 bg-[#080d17] font-mono text-[10.5px] text-slate-300">
         <span>FPS: <strong className={fps.fps >= 45 ? 'text-emerald-400' : fps.fps >= 25 ? 'text-amber-300' : 'text-rose-400'}>{fps.samples > 0 ? Math.round(fps.fps) : '—'}</strong> ({fps.samples > 0 ? `${fps.frameMs.toFixed(1)} ms` : '—'})</span>
-        <span>Surface: <strong className="text-[#58c4ff]">{formatSplatCount(budget.surfaceSplatBudget)}</strong></span>
+        <span>Surface: <strong className="text-[#58c4ff]">{formatSplatCount(splatTel.groundSurfaceSplats > 0 ? splatTel.groundSurfaceSplats : budget.surfaceSplatBudget)}</strong></span>
         <span>Globe: <strong className="text-[#58c4ff]">{formatSplatCount(budget.globeSurfaceSplats)}</strong></span>
         <span>Clouds: <strong className="text-[#58c4ff]">{formatSplatCount(budget.globeCloudSplats)}</strong></span>
-        <span>Sky: <strong className="text-[#58c4ff]">{formatSplatCount(budget.groundSkyCloudSplats)}</strong></span>
-        <span>VRAM: <strong className="text-emerald-300">~{budget.vramEstimateMb} MB</strong></span>
+        <span>Sky: <strong className="text-[#58c4ff]">{formatSplatCount(splatTel.groundSkySplats > 0 ? splatTel.groundSkySplats : budget.groundSkyCloudSplats)}</strong></span>
+        <span>SoA VRAM: <strong className="text-emerald-300">~{splatTel.vramEstimateMb > 0 ? splatTel.vramEstimateMb : budget.vramEstimateMb} MB</strong></span>
         {splatTel.lastSortMs > 0 && <span>Sort: <strong className="text-[#f5b84c]">{splatTel.lastSortMs.toFixed(2)} ms</strong></span>}
         <span className="ml-auto text-slate-500">{world.label}</span>
       </footer>

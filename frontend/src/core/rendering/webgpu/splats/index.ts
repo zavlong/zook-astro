@@ -5,6 +5,9 @@ export {
   GROUND_SORT_MAX_CAPACITY,
   GLOBE_CLOUD_MAX_CAPACITY,
   GLOBE_SURFACE_MAX_CAPACITY,
+  SOA_BYTES_PER_SPLAT,
+  SOA_MAX_SINGLE_BUFFER_BYTES_PER_SPLAT,
+  WEBGPU_MAX_SINGLE_BUFFER_MIB,
   formatSplatCount,
   splatCountToStepIndex,
   resolveSplatBudget,
@@ -44,4 +47,12 @@ export {
   type SharedGroundSplatResources,
   type CanvasGroundSplatState,
   type DispatchGroundSplatsArgs,
+  type SplatWakePoint,
 } from './terrainSplatsPipeline';
+
+export {
+  SPLAT_POS_SHAPE_BYTES,
+  SPLAT_ATTR_BYTES,
+  PROJECTED_SPLAT_BYTES,
+  SPLAT_TOTAL_BYTES_PER_SPLAT,
+} from './terrainSplatSortDriver';
