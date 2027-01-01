@@ -180,10 +180,7 @@ func GenerateZoneSystem(z ZoneInput, rng *PRNG) PlanetaryZone {
 		teq := jsToFixed(t0*math.Pow(1-alb, 0.25), 1)
 		tatm := jsToFixed(math.Pow(math.Pow(teq, 4)+math.Pow(tInt, 4), 0.25), 1)
 		xuv := sEff * math.Pow(math.Max(0.05, z.Age)/4.5, -1.1) * math.Pow(z.Mass, -1.2)
-		windStripPenalty := 1.0
-		if magField.ShieldingEfficiencyPct < 50 {
-			windStripPenalty = 1.0 + 0.35*(1-float64(magField.ShieldingEfficiencyPct)/100.0)*math.Min(2.5, 4.5/math.Max(0.2, z.Age))
-		}
+		windStripPenalty := computeWindStripPenalty(magField, xuv, z.Age, false)
 		muMin := jsToFixed(((0.028*teq*(1+1.6*math.Pow(math.Max(0.01, xuv), 0.25)))/math.Max(1e-4, b.massEarth/rE))*windStripPenalty, 1)
 
 		st := planetAtmoState{
@@ -201,8 +198,11 @@ func GenerateZoneSystem(z ZoneInput, rng *PRNG) PlanetaryZone {
 		isSupercritical := (st.hydro != nil && (st.hydro.Solvent == "Supercritical H2O" || strings.Contains(st.hydro.State, "Supercritical"))) ||
 			strings.Contains(st.pClass, "Supercritical") || strings.Contains(st.pClass, "Steam") || strings.Contains(st.pClass, "Water Giant")
 		st.atmoType = DeriveAtmosphereClassification(st.pBar, st.gases, hasEnv, isSupercritical)
+		if !hasEnv && (st.pBar == nil || *st.pBar < 0.001) {
+			magField.AuroraPowerIndex = 0
+		}
 
-		rings, ringSystem, roche, moons := generateRingsAndMoons(&ctx, b, fI, st.rE, st.dens, st.teq, t0, xuv, hasEnv, h)
+		rings, ringSystem, roche, moons := generateRingsAndMoons(&ctx, b, fI, st.rE, st.dens, st.teq, t0, xuv, hasEnv, magField, h)
 
 		incDeg, omegaNodeDeg, argPeriDeg := ComputeOrbitalInclination(
 			"planet", b.role, b.a, b.e, b.massEarth, systemInvariantNodeDeg, h,

@@ -308,6 +308,11 @@ export function createGslGlobeAuroraModifier() {
       auroraParams: { type: 'vec4', value: new THREE.Vector4(1.0, 0.85, 0.0, 0.0) },
       /** `(sizeScale, opacityScale, seedLow, dipoleTiltRad)` */
       auroraStyle: { type: 'vec4', value: new THREE.Vector4(1.0, 1.0, 42.0, GSL_AURORA_DIPOLE_TILT_RAD) },
+      /** `(ovalLatRad, dipoleTiltRad, magnetopauseRp, reserved)` */
+      auroraGeo: { type: 'vec4', value: new THREE.Vector4(1.2217305, GSL_AURORA_DIPOLE_TILT_RAD, 10.0, 0.0) },
+      auroraLowerCol: { type: 'vec3', value: new THREE.Color(0.78, 0.18, 1.24) },
+      auroraCoreCol: { type: 'vec3', value: new THREE.Color(0.14, 1.18, 0.46) },
+      auroraUpperCol: { type: 'vec3', value: new THREE.Color(1.12, 0.16, 0.32) },
     },
     tsl: (splat, u) => {
       const radius = max(float(0.01), u.auroraParams.x);
@@ -317,43 +322,63 @@ export function createGslGlobeAuroraModifier() {
       const sizeScale = clamp(u.auroraStyle.x, 0.5, 1.8);
       const opScale = clamp(u.auroraStyle.y, 0.2, 2.2);
       const seedShift = u.auroraStyle.z.mul(0.019);
-      const tiltRad = u.auroraStyle.w;
+      const ovalLatRad = clamp(u.auroraGeo.x, float(0.58), float(1.48));
+      const tiltRad = u.auroraGeo.y;
 
       const worldRel = splat.center.sub(u.planetOrigin);
       const rLen = length(worldRel);
-      const worldN = worldRel.div(max(rLen, float(1e-4)));
+      const localDir0 = u.invMeshRot.mul(worldRel.div(max(rLen, float(1e-4))));
+
+      const arcNorm = splat.color.r;
+      const h = mix(clamp(rLen.div(radius).sub(1.016).div(0.079), 0.0, 1.0), splat.color.g, float(0.45));
+      const rayPhase = splat.color.b;
+
+      // Remap canonical ~70 deg un-tilted dipole arcs to per-planet L-shell oval latitude & dipole tilt
+      const magLon = atan(localDir0.z, localDir0.x);
+      const hemiSign = mix(float(-1.0), float(1.0), step(0.0, localDir0.y));
+      const xzLen = sqrt(max(float(1e-8), localDir0.x.mul(localDir0.x).add(localDir0.z.mul(localDir0.z))));
+      const canonLatAbs = atan(abs(localDir0.y), xzLen);
+      const targetLatAbs = clamp(ovalLatRad.add(canonLatAbs.sub(float(1.2217305))), float(0.52), float(1.50));
+      const signedDeltaLat = targetLatAbs.sub(canonLatAbs).mul(hemiSign);
+
+      const cLatT = cos(targetLatAbs), sLatT = sin(targetLatAbs).mul(hemiSign);
+      const cLon = cos(magLon), sLon = sin(magLon);
+      const mx = cLatT.mul(cLon), my = sLatT, mz = cLatT.mul(sLon);
+
+      // Animated travelling Alfvén-wave curtain pleats (radial & azimuthal folding)
+      const p1 = sin(magLon.mul(7.0).add(timeSec.mul(1.12)).add(arcNorm.mul(2.5)).add(seedShift));
+      const p2 = sin(magLon.mul(13.0).sub(timeSec.mul(1.68)).add(hemiSign.mul(1.3)));
+      const p3 = cos(magLon.mul(21.0).add(timeSec.mul(2.45)).sub(h.mul(2.4)));
+      const foldLat = p1.mul(0.016).add(p2.mul(0.0085)).mul(radius);
+      const foldAlt = p1.mul(0.005).add(p3.mul(0.0035)).mul(radius);
+
+      const azimMag = normalize(vec3(mz.negate(), float(0.0), mx));
+      const foldDirM = normalize(vec3(mx, my, mz));
+      const meridM = normalize(vec3(my.negate().mul(mx), float(1.0).sub(my.mul(my)), my.negate().mul(mz)));
+      const dispM = foldDirM.mul(foldAlt).add(meridM.mul(foldLat)).add(azimMag.mul(p2.mul(0.006).mul(radius)));
+      const baseM = foldDirM.mul(rLen).add(dispM);
+
+      // Rotate position by -tiltRad around local Z into planet-local frame, then to world
+      const ct = cos(tiltRad), st = sin(tiltRad);
+      const finalLocal = vec3(baseM.x.mul(ct).add(baseM.y.mul(st)), baseM.y.mul(ct).sub(baseM.x.mul(st)), baseM.z);
+      const finalCenter = u.planetOrigin.add(u.meshRot.mul(finalLocal));
+      const worldN = normalize(finalCenter.sub(u.planetOrigin));
       const facing = dot(worldN, normalize(u.cameraPos.sub(u.planetOrigin)));
 
       If(facing.lessThan(float(-0.42)).or(intensity.lessThan(float(0.02))), () => {
         splat.scale.assign(vec3(0.0));
         splat.color.a.assign(float(0.0));
       }).Else(() => {
-        const arcNorm = splat.color.r;
-        const h = mix(clamp(rLen.div(radius).sub(1.016).div(0.079), 0.0, 1.0), splat.color.g, float(0.45));
-        const rayPhase = splat.color.b;
+        splat.center.assign(finalCenter);
 
-        // Transform into 11-deg tilted magnetic dipole frame
-        const localDir = u.invMeshRot.mul(worldN);
-        const ct = cos(tiltRad), st = sin(tiltRad);
-        const mx = localDir.x.mul(ct).sub(localDir.y.mul(st));
-        const my = localDir.x.mul(st).add(localDir.y.mul(ct));
-        const mz = localDir.z;
-        const magLon = atan(mz, mx);
-        const hemiSign = mix(float(-1.0), float(1.0), step(0.0, my));
-
-        // Animated travelling Alfvén-wave curtain pleats (radial & azimuthal folding)
-        const p1 = sin(magLon.mul(7.0).add(timeSec.mul(1.12)).add(arcNorm.mul(2.5)).add(seedShift));
-        const p2 = sin(magLon.mul(13.0).sub(timeSec.mul(1.68)).add(hemiSign.mul(1.3)));
-        const p3 = cos(magLon.mul(21.0).add(timeSec.mul(2.45)).sub(h.mul(2.4)));
-        const foldLat = p1.mul(0.016).add(p2.mul(0.0085)).mul(radius);
-        const foldAlt = p1.mul(0.005).add(p3.mul(0.0035)).mul(radius);
-
-        const azimMag = normalize(vec3(mz.negate(), float(0.0), mx));
-        const foldDirM = normalize(vec3(mx, my, mz));
-        const meridM = normalize(vec3(my.negate().mul(mx), float(1.0).sub(my.mul(my)), my.negate().mul(mz)));
-        const dispM = foldDirM.mul(foldAlt).add(meridM.mul(foldLat)).add(azimMag.mul(p2.mul(0.006).mul(radius)));
-        const dispLocal = vec3(dispM.x.mul(ct).add(dispM.y.mul(st)), dispM.y.mul(ct).sub(dispM.x.mul(st)), dispM.z);
-        splat.center.assign(splat.center.add(u.meshRot.mul(dispLocal)));
+        // Apply world-space latitude-shift + dipole-tilt quaternion to align vertical curtain rays
+        const latAxisW = normalize(u.meshRot.mul(vec3(sLon.negate(), float(0.0), cLon)));
+        const hLat = signedDeltaLat.mul(0.5);
+        const qLatW = vec4(latAxisW.mul(sin(hLat)), cos(hLat));
+        const tiltAxisW = normalize(u.meshRot.mul(vec3(float(0.0), float(0.0), float(1.0))));
+        const hTilt = tiltRad.negate().mul(0.5);
+        const qTiltW = vec4(tiltAxisW.mul(sin(hTilt)), cos(hTilt));
+        splat.rotation.assign(normalize(quatMul(normalize(quatMul(qTiltW, qLatW)), splat.rotation)));
 
         // Flickering field-aligned electron precipitation rays + travelling substorm surges
         const rayBeam = pow(max(float(0.0), sin(magLon.mul(38.0).add(p1.mul(2.8)).add(timeSec.mul(2.15)).add(arcNorm.mul(4.1))).mul(0.5).add(0.5)), 2.2);
@@ -362,34 +387,29 @@ export function createGslGlobeAuroraModifier() {
         const precip = sin(h.mul(8.5).add(timeSec.mul(4.6)).add(rayPhase.mul(6.283))).mul(0.24).add(0.76);
         const rayEnergy = clamp(rayBeam.mul(0.62).add(fineRay.mul(0.38)).mul(surge).mul(precip), 0.08, 1.35);
 
-        // Polychromatic spatial patch tinting aligned with ground volumetric sky aurora (`427.8 / 557.7 / 630.0 nm`)
+        // Gas-driven spectroscopic emission spectrum with subtle polychromatic spatial modulation
         const polyCyan = sin(magLon.mul(2.5).add(timeSec.mul(0.24)).add(seedShift)).mul(0.5).add(0.5);
         const polyViolet = sin(magLon.mul(3.5).sub(timeSec.mul(0.19)).add(arcNorm.mul(2.2))).mul(0.5).add(0.5);
         const corePoly = mix(
-          mix(vec3(0.12, 1.48, 0.56), vec3(0.14, 1.24, 1.38), polyCyan.mul(0.45)),
-          vec3(0.52, 0.28, 1.46),
-          polyViolet.mul(0.26)
+          mix(u.auroraCoreCol, mix(u.auroraCoreCol, vec3(0.14, 1.18, 1.36), float(0.42)), polyCyan.mul(0.45)),
+          mix(u.auroraCoreCol, u.auroraLowerCol, float(0.48)),
+          polyViolet.mul(0.28)
         );
-        const terrSpec = mix(
-          mix(vec3(0.84, 0.18, 1.48), corePoly, smoothstep(float(0.08), float(0.22), h)),
-          vec3(1.48, 0.16, 0.34), smoothstep(float(0.52), float(0.76), h)
-        );
-        const gasSpec = mix(
-          mix(vec3(0.20, 1.24, 1.92), vec3(0.62, 0.32, 1.96), smoothstep(0.14, 0.52, h)),
-          vec3(1.54, 0.24, 1.72), smoothstep(0.52, 0.88, h)
-        );
-        const specRgb = mix(terrSpec, gasSpec, isGasGiant);
+        const specRgb = mix(
+          mix(u.auroraLowerCol, corePoly, smoothstep(float(0.08), float(0.28), h)),
+          u.auroraUpperCol, smoothstep(float(0.52), float(0.84), h)
+        ).mul(mix(float(1.12), float(1.38), isGasGiant));
 
         // Brightest across nightside & terminator (`1 - smoothstep(-0.18, 0.32, ndl)`), subdued on dayside
         const ndl = dot(worldN, normalize(u.lightDir));
         const nightTerm = float(1.0).sub(smoothstep(float(-0.18), float(0.32), ndl));
         const solarVis = mix(mix(float(0.16), float(0.32), isGasGiant), float(1.0), nightTerm);
-        const limbBoost = float(1.0).add(pow(clamp(float(1.0).sub(abs(dot(worldN, normalize(u.cameraPos.sub(splat.center))))), 0.0, 1.0), 1.8).mul(0.65));
+        const limbBoost = float(1.0).add(pow(clamp(float(1.0).sub(abs(dot(worldN, normalize(u.cameraPos.sub(finalCenter))))), 0.0, 1.0), 1.8).mul(0.65));
         const vertFade = smoothstep(float(0.0), float(0.09), h).mul(float(1.0).sub(smoothstep(float(0.62), float(1.0), h).mul(0.78)));
         const horizonFade = smoothstep(float(-0.41), float(-0.18), facing);
 
         const rawHdr = specRgb.mul(float(0.85).add(rayEnergy.mul(1.05))).mul(solarVis).mul(limbBoost).mul(intensity);
-        const hdrRgb = min(rawHdr, mix(vec3(0.95, 1.18, 1.05), vec3(2.15, 2.15, 2.15), isGasGiant));
+        const hdrRgb = min(rawHdr, mix(vec3(1.10, 1.25, 1.18), vec3(2.15, 2.15, 2.15), isGasGiant));
         const outAlpha = clamp(
           splat.color.a.mul(vertFade).mul(float(0.42).add(rayEnergy.mul(0.78)))
             .mul(solarVis).mul(opScale).mul(horizonFade).mul(min(intensity, float(1.4))),
@@ -397,8 +417,9 @@ export function createGslGlobeAuroraModifier() {
         );
 
         splat.shapeAmount.assign(float(0.04));
+        const azimComp = clamp(cLatT.div(float(0.34202)), float(0.45), float(2.2));
         const sMul = sizeScale.mul(float(0.88).add(rayEnergy.mul(0.24)));
-        splat.scale.mulAssign(vec3(sMul, sMul.mul(float(0.94).add(h.mul(0.25))), sMul));
+        splat.scale.mulAssign(vec3(sMul.mul(azimComp), sMul.mul(float(0.94).add(h.mul(0.25))), sMul));
         splat.color.rgb.assign(hdrRgb);
         splat.color.a.assign(outAlpha);
       });

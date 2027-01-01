@@ -232,7 +232,12 @@ export const PlanetDossierBiosphere: React.FC<{
             </div>
             <div className="bg-surface-2 p-2 rounded-sm border border-line">
               <span className="zk-label block">Aurorae</span>
-              <span className="text-signal font-medium">{magField.auroraDescription}</span>
+              <span className="text-signal font-medium">
+                {magField.auroraDescription}
+                {magField.auroralOvalLatDeg && magField.auroralOvalLatDeg > 0
+                  ? ` (±${Math.round(magField.auroralOvalLatDeg)}° oval)`
+                  : ''}
+              </span>
             </div>
           </div>
 

@@ -104,6 +104,7 @@ func generateRingsAndMoons(
 	fI int,
 	rE, dens, teq, t0, xuv float64,
 	hasEnv bool,
+	hostMag MagneticField,
 	h rngHelpers,
 ) (rings *string, ringSystem *RingSystem, roche float64, moons []Moon) {
 	rHRp := (b.a * (1 - b.e) * math.Pow(b.massEarth/(3*MSunEarth*ctx.z.Mass), 0.333) * AUREarth) / math.Max(0.05, rE)
@@ -143,7 +144,7 @@ func generateRingsAndMoons(
 	moonIdxCounter := 0
 	mk := func(mE, aRp, em, inc float64, orig string) {
 		moonIdxCounter++
-		moons = append(moons, buildSingleMoon(ctx, b, fI, moonIdxCounter, mE, aRp, em, inc, orig, rE, teq, t0, xuv, isCold, h))
+		moons = append(moons, buildSingleMoon(ctx, b, fI, moonIdxCounter, mE, aRp, em, inc, orig, rE, teq, t0, xuv, isCold, hostMag, h))
 	}
 
 	if maxPro >= roche*2.2 && !(ctx.isDirectWhiteDwarf && b.a < 1.0) {

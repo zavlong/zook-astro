@@ -17,6 +17,7 @@ import {
 } from '../planetGen';
 import type { SurfaceGlobeLightingPreset } from '../../../../components/stargen/surface/rendering/SurfaceGlobe3D';
 import type { RealisticPlanetBody } from '../../../data/starSystemData';
+import { buildPresetMagneticField } from './auroraPhysics';
 
 export type SplatSpawnHint = 'forest' | 'coast' | 'equator';
 export type AuroraToggleMode = 'off' | 'auto' | 'vivid';
@@ -122,6 +123,7 @@ export function makeWorld(opts: MakeWorldOptions): SplatPresetWorld {
     rings: false,
     axialTiltDeg,
     rotationHours,
+    magneticField: buildPresetMagneticField(id, gasGiant),
   } as unknown as RealisticPlanetBody;
 
   return { id, label, description, seed, cloudCoverage, timeOfDayDeg, coords, spawnHint, gasGiant, gasGiantStyle, auroraIntensity, body };

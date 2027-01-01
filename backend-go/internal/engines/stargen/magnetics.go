@@ -71,9 +71,28 @@ type magneticFieldParams struct {
 	starMass            float64
 	sysAgeGyr           float64
 	rotHours            float64
-	isMoon              bool
-	tidalW              float64
-	hostPlanetMassEarth float64
+	isMoon                bool
+	tidalW                float64
+	hostPlanetMassEarth   float64
+	hostMagnetopauseRp    float64
+	hostSurfaceFieldGauss float64
+	moonOrbitRp           float64
+}
+
+// computeWindStripPenalty returns the non-thermal stellar-wind atmospheric stripping
+// multiplier for Jeans escape muMin, driven by magnetopause standoff, shielding, XUV, and age.
+func computeWindStripPenalty(magField MagneticField, xuv, ageGyr float64, hostProtected bool) float64 {
+	effMp := magField.MagnetopauseRadiusRp
+	effShield := float64(magField.ShieldingEfficiencyPct)
+	if hostProtected {
+		effMp = math.Max(effMp, 6.5)
+		effShield = math.Max(effShield, 75.0)
+	}
+	mpExposure := clamp((5.0-effMp)/4.0, 0.0, 1.0)
+	shieldDeficit := clamp((100.0-effShield)/100.0, 0.0, 1.0)
+	ageWindFactor := math.Min(2.4, 4.5/math.Max(0.3, ageGyr))
+	xuvWindBoost := 1.0 + 0.10*clamp(math.Pow(math.Max(0.05, xuv), 0.18), 0.0, 2.0)
+	return 1.0 + (0.18*mpExposure+0.14*shieldDeficit*mpExposure)*ageWindFactor*xuvWindBoost
 }
 
 // computePlanetaryMagneticField simulates intrinsic dipolar, ionic, and tidal dynamos.
@@ -202,6 +221,15 @@ func computePlanetaryMagneticField(p magneticFieldParams, h rngHelpers) Magnetic
 		shieldingEfficiencyPct = clampInt(jsRoundInt(surfaceFieldGauss*3000), 1, 8)
 	}
 
+	inHostMagnetosphere := p.isMoon && p.hostMagnetopauseRp > 2.0 && p.moonOrbitRp > 0 && p.moonOrbitRp < p.hostMagnetopauseRp
+
+	if p.isMoon && !hasActiveDynamo && inHostMagnetosphere {
+		auroraDescription = "Host-Magnetosphere Plasma Arcs"
+		biosphereImplication = "Shielded from stellar wind inside host magnetosphere; exposed to trapped plasma belts."
+		beltFactor := clamp((p.moonOrbitRp-2.0)/6.0, 0.0, 1.0)
+		shieldingEfficiencyPct = clampInt(jsRoundInt(42+26*beltFactor), 42, 68)
+	}
+
 	switch {
 	case shieldingEfficiencyPct >= 85:
 		radiationLevel = "Minimal"
@@ -211,6 +239,57 @@ func computePlanetaryMagneticField(p magneticFieldParams, h rngHelpers) Magnetic
 		radiationLevel = "High"
 	default:
 		radiationLevel = "Extreme"
+	}
+
+	var auroralOvalLatDeg float64
+	if hasActiveDynamo && magnetopauseRadiusRp > 1.15 {
+		sinTheta := math.Sqrt(1.0 / math.Max(1.15, magnetopauseRadiusRp))
+		auroralOvalLatDeg = jsToFixed(clamp(math.Acos(sinTheta)*180.0/math.Pi, 35.0, 84.5), 1)
+	} else if inHostMagnetosphere {
+		auroralOvalLatDeg = jsToFixed(clamp(58.0+14.0*(1.0-p.moonOrbitRp/p.hostMagnetopauseRp), 52.0, 76.0), 1)
+	} else if !hasActiveDynamo && surfaceFieldGauss >= 0.01 {
+		auroralOvalLatDeg = 42.0
+	}
+
+	var dipoleTiltDeg float64
+	switch {
+	case isGasGiant:
+		dipoleTiltDeg = jsToFixed(clamp(2.5+math.Mod(surfaceFieldGauss*3.7+p.rotHours*0.31, 8.5), 1.5, 11.0), 1)
+	case isIceGiant:
+		dipoleTiltDeg = jsToFixed(clamp(32.0+math.Mod(surfaceFieldGauss*47.0+p.rotHours*0.73, 26.0), 32.0, 58.0), 1)
+	case p.isMoon && hasActiveDynamo:
+		dipoleTiltDeg = jsToFixed(clamp(6.0+math.Mod(surfaceFieldGauss*410.0+p.tidalW*3.1, 14.0), 5.0, 20.0), 1)
+	case p.isMoon && inHostMagnetosphere:
+		dipoleTiltDeg = 12.0
+	case hasActiveDynamo:
+		dipoleTiltDeg = jsToFixed(clamp(5.0+math.Mod(surfaceFieldGauss*19.3+p.rotHours*0.17, 16.0), 4.5, 21.5), 1)
+	default:
+		dipoleTiltDeg = 0.0
+	}
+
+	windFlux := clamp(p.starLum/math.Pow(math.Max(0.05, p.aAU), 2), 0.01, 250.0)
+	var auroraPowerIndex float64
+	switch {
+	case isGasGiant:
+		auroraPowerIndex = jsToFixed(clamp(0.58+0.36*math.Log10(1.0+surfaceFieldGauss*2.2)+0.14*math.Log10(1.0+windFlux), 0.35, 1.45), 2)
+	case isIceGiant:
+		auroraPowerIndex = jsToFixed(clamp(0.32+0.34*math.Log10(1.0+surfaceFieldGauss*3.0)+0.12*math.Log10(1.0+windFlux), 0.20, 1.05), 2)
+	case p.isMoon && hasActiveDynamo:
+		hostDrive := 0.0
+		if inHostMagnetosphere {
+			hostDrive = clamp(0.35*math.Pow(p.hostMagnetopauseRp/math.Max(1.5, p.moonOrbitRp), 0.4), 0.0, 0.75)
+		}
+		auroraPowerIndex = jsToFixed(clamp((0.28+0.45*math.Log10(1.0+surfaceFieldGauss*35.0))*(1.0+hostDrive), 0.20, 1.25), 2)
+	case p.isMoon && inHostMagnetosphere:
+		auroraPowerIndex = jsToFixed(clamp(0.18+0.28*math.Pow(p.hostMagnetopauseRp/math.Max(1.5, p.moonOrbitRp), 0.45), 0.15, 0.85), 2)
+	case p.isMoon:
+		auroraPowerIndex = 0.0
+	case hasActiveDynamo:
+		auroraPowerIndex = jsToFixed(clamp((0.30+0.42*math.Log10(1.0+surfaceFieldGauss*3.5))*math.Pow(windFlux, 0.18), 0.15, 1.45), 2)
+	case surfaceFieldGauss >= 0.01:
+		auroraPowerIndex = jsToFixed(clamp(0.08+surfaceFieldGauss*4.5*math.Pow(windFlux, 0.12), 0.05, 0.24), 2)
+	default:
+		auroraPowerIndex = 0.0
 	}
 
 	return MagneticField{
@@ -225,6 +304,9 @@ func computePlanetaryMagneticField(p magneticFieldParams, h rngHelpers) Magnetic
 		ShieldingEfficiencyPct: shieldingEfficiencyPct,
 		RadiationLevel:         radiationLevel,
 		AuroraDescription:      auroraDescription,
+		AuroralOvalLatDeg:      auroralOvalLatDeg,
+		DipoleTiltDeg:          dipoleTiltDeg,
+		AuroraPowerIndex:       auroraPowerIndex,
 		BiosphereImplication:   biosphereImplication,
 	}
 }

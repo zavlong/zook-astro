@@ -25,6 +25,7 @@ import {
   type GslGasGiantModifier, type GslGlobeAuroraModifier,
 } from './gslGlobeGasAuroraModifiers';
 import { GSL_AURORA_DIPOLE_TILT_RAD, type GslGlobeWorkerKind } from './gslGlobeWorker';
+import type { MagnetosphericAuroraParams } from './auroraPhysics';
 
 export interface GslGlobeControllerOptions {
   renderer: THREE.WebGLRenderer | WebGPURenderer;
@@ -51,6 +52,7 @@ export interface GslGlobeSyncConfig {
   colonyIntensity?: number;
   cityColor?: THREE.Color;
   auroraIntensity?: number;
+  auroraConfig?: MagnetosphericAuroraParams;
   gasGiantStyle?: number;
 }
 
@@ -128,6 +130,10 @@ export class GslGlobeController {
   private readonly gasStyle = new THREE.Vector4(1.0, 1.0, 0.55, 125.0);
   private readonly auroraParams = new THREE.Vector4(1.0, 0.0, 0.0, 0.0);
   private readonly auroraStyle = new THREE.Vector4(1.0, 1.0, 42.0, GSL_AURORA_DIPOLE_TILT_RAD);
+  private readonly auroraGeo = new THREE.Vector4(1.2217305, GSL_AURORA_DIPOLE_TILT_RAD, 10.0, 0.0);
+  private readonly auroraLowerCol = new THREE.Color(0.78, 0.18, 1.24);
+  private readonly auroraCoreCol = new THREE.Color(0.14, 1.18, 0.46);
+  private readonly auroraUpperCol = new THREE.Color(1.12, 0.16, 0.32);
 
   private hasAtlas = false;
   private timeSec = 0;
@@ -197,7 +203,14 @@ export class GslGlobeController {
     const splatsOn = cfg.splatMode !== 'off';
     const isNoSurf = cfg.palette.isNoSurface;
     const isBase = cfg.displayLayer === 0;
-    const auroraInt = resolveAuroraIntensity(cfg.params, cfg.palette, cfg.auroraIntensity);
+    const auroraInt = cfg.auroraConfig?.intensity ?? resolveAuroraIntensity(cfg.params, cfg.palette, cfg.auroraIntensity);
+    if (cfg.auroraConfig) {
+      this.auroraGeo.set(cfg.auroraConfig.ovalLatRad, cfg.auroraConfig.dipoleTiltRad, cfg.auroraConfig.magnetopauseRp, 0.0);
+      this.auroraLowerCol.setRGB(cfg.auroraConfig.lowerRgb[0], cfg.auroraConfig.lowerRgb[1], cfg.auroraConfig.lowerRgb[2]);
+      this.auroraCoreCol.setRGB(cfg.auroraConfig.coreRgb[0], cfg.auroraConfig.coreRgb[1], cfg.auroraConfig.coreRgb[2]);
+      this.auroraUpperCol.setRGB(cfg.auroraConfig.upperRgb[0], cfg.auroraConfig.upperRgb[1], cfg.auroraConfig.upperRgb[2]);
+      this.auroraIntensityOverride = cfg.auroraConfig.intensity;
+    }
 
     this.syncLayer(
       this.surfaceLayer, cfg.splatMode === 'full' && !isNoSurf && cfg.globeSurfaceSplats > 0,
@@ -477,8 +490,9 @@ export class GslGlobeController {
   private pushAuroraParameters(): void {
     const m = this.auroraLayer.mesh;
     if (!m) return;
-    m.setParameter('lightDir', this.lightDir);
-    m.setParameter('auroraParams', this.auroraParams);
-    m.setParameter('auroraStyle', this.auroraStyle);
+    m.setParameter('lightDir', this.lightDir); m.setParameter('auroraParams', this.auroraParams);
+    m.setParameter('auroraStyle', this.auroraStyle); m.setParameter('auroraGeo', this.auroraGeo);
+    m.setParameter('auroraLowerCol', this.auroraLowerCol); m.setParameter('auroraCoreCol', this.auroraCoreCol);
+    m.setParameter('auroraUpperCol', this.auroraUpperCol);
   }
 }

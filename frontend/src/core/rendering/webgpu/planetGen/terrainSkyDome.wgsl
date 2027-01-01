@@ -41,6 +41,14 @@ struct SkyDomeUniforms {
   cloudShellParams: vec4<f32>,
   // 288..351 (64 bytes, 16-byte aligned)
   planet: PlanetParams,
+  // 352..367 (.x = ovalLatRad, .y = dipoleTiltRad, .z = magnetopauseRp, .w = isGasWorld)
+  auroraGeo: vec4<f32>,
+  // 368..383 (.rgb = lower curtain fringe RGB, .w = unused)
+  auroraLowerCol: vec4<f32>,
+  // 384..399 (.rgb = main curtain core RGB, .w = unused)
+  auroraCoreCol: vec4<f32>,
+  // 400..415 (.rgb = upper altitude veil RGB, .w = unused)
+  auroraUpperCol: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> s: SkyDomeUniforms;
@@ -279,7 +287,8 @@ fn fs_main(in: SkyVSOut) -> @location(0) vec4<f32> {
     let auroraJitter = skyIgn(in.pos.xy + vec2<f32>(17.3, 31.7));
     let auroraRgb = evalPolychromaticSkyAurora(
       ray, sunElev, atmo, pressureBar, s.sunDir.w, auroraInt,
-      abs(s.anchorDir.y), s.cloudShellParams.y > 0.5, auroraSeed, auroraJitter
+      s.anchorDir.xyz, s.auroraGeo, s.auroraLowerCol.rgb, s.auroraCoreCol.rgb,
+      s.auroraUpperCol.rgb, auroraSeed, auroraJitter
     );
     sky = sky + auroraRgb;
   }

@@ -138,7 +138,7 @@ import {
   type CanvasHdrPostState,
   type SharedHdrPostResources,
 } from '../splats/terrainHdrPost';
-import { resolveAuroraIntensity } from '../splats/gslGlobeGasAuroraModifiers';
+import { deriveMagnetosphericAurora } from '../splats/auroraPhysics';
 import { recordGpuFrame } from '../createWebGPURenderer';
 
 export interface TerrainViewportCanvasHandle {
@@ -920,7 +920,7 @@ export const TerrainViewportCanvas = React.forwardRef<
         canvasCtx.configure({ device: ctx.device, format: ctx.format, alphaMode: 'opaque' });
 
         const skyBuf = ctx.device.createBuffer({
-          size: 352,
+          size: 416,
           usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
         });
         const bakeBuf = ctx.device.createBuffer({
@@ -1049,7 +1049,7 @@ export const TerrainViewportCanvas = React.forwardRef<
             { binding: 4, resource: { buffer: cityPointsBuf } },
           ],
         });
-        const skyStaging = new ArrayBuffer(352);
+        const skyStaging = new ArrayBuffer(416);
         const bakeStaging = new ArrayBuffer(192);
         const ringMetaStaging = new ArrayBuffer(CLIPMAP_RING_META_BYTE_LENGTH);
         const terrainStaging = new ArrayBuffer(480);
@@ -1573,7 +1573,7 @@ export const TerrainViewportCanvas = React.forwardRef<
         // Pack PlanetParams once per frame for both SkyDome (cloud field) and Terrain Patch
         packPlanetParams(p.params, g.paramsStaging);
 
-        // Pack Sky Dome Uniforms (352 bytes)
+        // Pack Sky Dome Uniforms (416 bytes)
         const sf = g.skyF32;
         sf.set(g.invVpMat, 0);
         sf[16] = sunLocal[0]; sf[17] = sunLocal[1]; sf[18] = sunLocal[2]; sf[19] = s.timeSec;
@@ -1608,8 +1608,13 @@ export const TerrainViewportCanvas = React.forwardRef<
         sf[69] = p.palette.isNoSurface ? 1 : 0;
         // Keep continuous raymarched volumetric clouds active even when splat cloud fringes are enabled
         sf[70] = cloudsQualityToInt(gfx.cloudsQuality);
-        sf[71] = resolveAuroraIntensity(p.params, p.palette, p.auroraIntensity);
+        const aur = deriveMagnetosphericAurora(p.planet, p.moon, p.params, p.palette, p.auroraIntensity);
+        sf[71] = aur.intensity;
         g.skyU32.set(g.paramsStaging.u32, 72); // bytes 288..351
+        sf[88] = aur.ovalLatRad; sf[89] = aur.dipoleTiltRad; sf[90] = aur.magnetopauseRp; sf[91] = aur.isGasWorld ? 1 : 0;
+        sf[92] = aur.lowerRgb[0]; sf[93] = aur.lowerRgb[1]; sf[94] = aur.lowerRgb[2]; sf[95] = 0;
+        sf[96] = aur.coreRgb[0]; sf[97] = aur.coreRgb[1]; sf[98] = aur.coreRgb[2]; sf[99] = 0;
+        sf[100] = aur.upperRgb[0]; sf[101] = aur.upperRgb[1]; sf[102] = aur.upperRgb[2]; sf[103] = 0;
         g.ctx.device.queue.writeBuffer(g.skyBuf, 0, g.skyStaging);
 
         // Pack Terrain Patch Uniforms (432 bytes)

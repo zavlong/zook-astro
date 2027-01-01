@@ -314,8 +314,6 @@ export function buildGlobeAuroraProceduralSplats(
   const data = allocSplatBuffers(n);
   const { centers, scales, colors, quaternions, opacities } = data;
   const rng = mulberry32((seed ^ 0xa5a51357) >>> 0);
-  const ct = Math.cos(GSL_AURORA_DIPOLE_TILT_RAD);
-  const st = Math.sin(GSL_AURORA_DIPOLE_TILT_RAD);
   const altMin = GSL_AURORA_ALT_RANGE[0];
   const altSpan = GSL_AURORA_ALT_RANGE[1] - altMin;
   const densityScale = Math.sqrt(48_000 / Math.max(4_000, n));
@@ -339,25 +337,21 @@ export function buildGlobeAuroraProceduralSplats(
     const cLat = Math.cos(latRad), sLat = Math.sin(latRad);
     const cLon = Math.cos(magLon), sLon = Math.sin(magLon);
 
-    // Dipole radial, poleward meridional, azimuthal oval tangent, and outward dipole field line
+    // Canonical un-tilted dipole frame (GPU modifier remaps oval latitude & applies dipole tilt)
     const rx = cLat * cLon, ry = sLat, rz = cLat * sLon;
     const lx = -sLat * cLon, ly = cLat, lz = -sLat * sLon;
     const radW = 2.0 * Math.abs(sLat), merW = -cLat * hemi;
-    let uxM = rx * radW + lx * merW, uyM = ry * radW + ly * merW, uzM = rz * radW + lz * merW;
-    const invU = 1.0 / (Math.hypot(uxM, uyM, uzM) || 1.0);
-    uxM *= invU; uyM *= invU; uzM *= invU;
-
-    // Rotate from 11-deg tilted dipole frame into planet-local coordinates
-    const nx = rx * ct + ry * st, ny = -rx * st + ry * ct, nz = rz;
-    const tx = -sLon * ct, ty = sLon * st, tz = cLon;
-    const ux = uxM * ct + uyM * st, uy = -uxM * st + uyM * ct, uz = uzM;
+    let ux = rx * radW + lx * merW, uy = ry * radW + ly * merW, uz = rz * radW + lz * merW;
+    const invU = 1.0 / (Math.hypot(ux, uy, uz) || 1.0);
+    ux *= invU; uy *= invU; uz *= invU;
+    const tx = -sLon, ty = 0.0, tz = cLon;
 
     let wx = ty * uz - tz * uy, wy = tz * ux - tx * uz, wz = tx * uy - ty * ux;
     const invW = 1.0 / (Math.hypot(wx, wy, wz) || 1.0);
     wx *= invW; wy *= invW; wz *= invW;
 
     const i3 = i * 3;
-    centers[i3] = nx * alt; centers[i3 + 1] = ny * alt; centers[i3 + 2] = nz * alt;
+    centers[i3] = rx * alt; centers[i3 + 1] = ry * alt; centers[i3 + 2] = rz * alt;
     basisToQuatXYZW(tx, ty, tz, ux, uy, uz, wx, wy, wz, quaternions, i * 4);
 
     const azimScale = Math.min(0.024 * r, Math.max(0.0038 * r, 0.0078 * densityScale * arc.scaleMul * (0.78 + rng() * 0.48) * r));

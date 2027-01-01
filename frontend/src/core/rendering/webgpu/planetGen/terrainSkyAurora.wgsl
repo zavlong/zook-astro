@@ -23,8 +23,11 @@ fn evalPolychromaticSkyAurora(
   pressureBar: f32,
   timeSec: f32,
   auroraIntensity: f32,
-  latAbs: f32,
-  isGasWorld: bool,
+  anchorDir: vec3<f32>,
+  auroraGeo: vec4<f32>,
+  lowerCol: vec3<f32>,
+  coreCol: vec3<f32>,
+  upperCol: vec3<f32>,
   seed: u32,
   jitter: f32
 ) -> vec3<f32> {
@@ -36,7 +39,18 @@ fn evalPolychromaticSkyAurora(
   let nightVis = 1.0 - smoothstep(-0.14, 0.16, sunElev);
   let vividBoost = smoothstep(1.35, 1.65, auroraIntensity);
   let dayFloor = vividBoost * 0.24 * (1.0 - smoothstep(0.30, 0.72, sunElev));
-  let latGain = mix(0.76, 1.24, smoothstep(0.35, 0.85, latAbs));
+
+  // Observer geomagnetic latitude vs dipole L-shell auroral oval latitude
+  let ovalLatRad = clamp(auroraGeo.x, 0.58, 1.48);
+  let dipoleTiltRad = auroraGeo.y;
+  let magY = anchorDir.x * sin(dipoleTiltRad) + anchorDir.y * cos(dipoleTiltRad);
+  let magLatRad = asin(clamp(abs(magY), 0.0, 1.0));
+  let hemiSign = select(-1.0, 1.0, magY >= 0.0);
+  let deltaLat = magLatRad - ovalLatRad;
+  let ovalEnv = exp(-pow(max(0.0, abs(deltaLat) - 0.14) / 0.44, 2.0));
+  let latGain = max(ovalEnv, vividBoost * 0.92);
+  let poleShift = clamp(-deltaLat * hemiSign * 2.2, -1.25, 1.25) * (1.0 - vividBoost * 0.75);
+
   let vis = max(nightVis, dayFloor) * clamp(auroraIntensity, 0.0, 1.75) * latGain;
   if (vis <= 0.005) {
     return vec3<f32>(0.0);
@@ -57,19 +71,13 @@ fn evalPolychromaticSkyAurora(
   let cy = cos(ovalYaw);
   let sy = sin(ovalYaw);
   let driftT = timeSec * 0.045;
+  let isGasWorld = auroraGeo.w > 0.5;
 
-  // Spectroscopic terrestrial (`427.8 / 557.7 / 630.0 nm`) & gas/ice giant H2/He ramps
-  let colVioletLow = vec3<f32>(0.76, 0.18, 1.20);
-  let colEmerald = vec3<f32>(0.14, 1.14, 0.44);
-  let colCyan = vec3<f32>(0.14, 0.96, 1.04);
-  let colBlueViolet = vec3<f32>(0.46, 0.24, 1.14);
-  let colGreenGold = vec3<f32>(0.62, 1.22, 0.38);
-  let colCrimsonHigh = vec3<f32>(1.10, 0.15, 0.30);
-  let colMagentaHigh = vec3<f32>(0.74, 0.18, 0.88);
-
-  let gasCyan = vec3<f32>(0.16, 0.88, 1.32);
-  let gasViolet = vec3<f32>(0.46, 0.24, 1.38);
-  let gasMagenta = vec3<f32>(1.22, 0.20, 1.05);
+  // Gas-driven spectroscopic emission anchors with gentle polychromatic modulation
+  let coreCyanShift = mix(coreCol, vec3<f32>(0.14, 0.96, 1.04), select(0.45, 0.35, isGasWorld));
+  let coreVioletShift = mix(coreCol, lowerCol, 0.55);
+  let coreGoldShift = mix(coreCol, vec3<f32>(0.68, 1.18, 0.42), 0.38);
+  let upperAltShift = mix(upperCol, vec3<f32>(0.74, 0.18, 0.88), select(0.42, 0.55, isGasWorld));
 
   var acc = vec3<f32>(0.0);
   for (var i: i32 = 0; i < 28; i = i + 1) {
@@ -87,9 +95,9 @@ fn evalPolychromaticSkyAurora(
     let warp1 = fbm3D(vec3<f32>(qXZ.x * 0.85 + driftT * 0.6, driftT * 0.35, qXZ.y * 0.85 - driftT * 0.4), seed + 311u, 2) - 0.5;
     let warp2 = fbm3D(vec3<f32>(qXZ.x * 1.9 - driftT * 0.5 + warp1 * 1.4, driftT * 0.45, qXZ.y * 1.9 + driftT * 0.55), seed + 977u, 2) - 0.5;
 
-    // Two sinuous overlapping ribbons with crisp luminous lower border & softer upper veil
-    let foldA = abs(qXZ.y + sin(qXZ.x * 2.1 + driftT * 2.2) * 0.36 + warp1 * 0.82 + warp2 * 0.26 - 0.30);
-    let foldB = abs(qXZ.y * 0.92 + cos(qXZ.x * 1.65 - driftT * 1.7 + 1.4) * 0.44 + warp1 * 0.68 - warp2 * 0.30 + 0.38);
+    // Two sinuous overlapping ribbons shifted poleward when equatorward of the L-shell oval
+    let foldA = abs(qXZ.y + poleShift + sin(qXZ.x * 2.1 + driftT * 2.2) * 0.36 + warp1 * 0.82 + warp2 * 0.26 - 0.30);
+    let foldB = abs((qXZ.y + poleShift) * 0.92 + cos(qXZ.x * 1.65 - driftT * 1.7 + 1.4) * 0.44 + warp1 * 0.68 - warp2 * 0.30 + 0.38);
     let wA = mix(0.055, 0.18, hNorm);
     let wB = mix(0.068, 0.20, hNorm);
     let ribbonA = exp(-pow(max(0.0, foldA / wA), 2.2));
@@ -112,20 +120,20 @@ fn evalPolychromaticSkyAurora(
       continue;
     }
 
-    // Polychromatic 2-channel spatial patch color variation + spectroscopic altitude ramp
+    // Polychromatic 2-channel spatial patch color variation driven by body atmospheric gases
     let polyA = fbm3D(vec3<f32>(qXZ.x * 0.55 + driftT * 0.22, 0.3, qXZ.y * 0.55 - driftT * 0.18), seed + 5113u, 2);
     let polyB = fbm3D(vec3<f32>(qXZ.x * 0.62 - driftT * 0.16, 1.7, qXZ.y * 0.62 + driftT * 0.24), seed + 6229u, 2);
 
     var tintCol: vec3<f32>;
     if (isGasWorld) {
-      let gMid = mix(gasCyan, gasViolet, smoothstep(0.28, 0.74, polyA));
-      tintCol = mix(gMid, gasMagenta, smoothstep(0.42, 0.85, hNorm * 0.75 + polyB * 0.35));
+      let gMid = mix(lowerCol, coreCol, smoothstep(0.28, 0.74, polyA));
+      tintCol = mix(gMid, upperCol, smoothstep(0.42, 0.85, hNorm * 0.75 + polyB * 0.35));
     } else {
-      let coreA = mix(colEmerald, colCyan, smoothstep(0.36, 0.76, polyA) * 0.62);
-      let coreB = mix(coreA, colBlueViolet, smoothstep(0.48, 0.84, polyB) * 0.48);
-      let coreC = mix(coreB, colGreenGold, smoothstep(0.62, 0.90, rayN * 0.7 + ribbonA * 0.35) * 0.36);
-      let withLower = mix(colVioletLow, coreC, smoothstep(0.03, 0.16, hNorm));
-      let highTint = mix(colCrimsonHigh, colMagentaHigh, smoothstep(0.32, 0.72, polyB));
+      let coreA = mix(coreCol, coreCyanShift, smoothstep(0.36, 0.76, polyA) * 0.48);
+      let coreB = mix(coreA, coreVioletShift, smoothstep(0.48, 0.84, polyB) * 0.34);
+      let coreC = mix(coreB, coreGoldShift, smoothstep(0.62, 0.90, rayN * 0.7 + ribbonA * 0.35) * 0.28);
+      let withLower = mix(lowerCol, coreC, smoothstep(0.03, 0.16, hNorm));
+      let highTint = mix(upperCol, upperAltShift, smoothstep(0.32, 0.72, polyB));
       tintCol = mix(withLower, highTint, smoothstep(0.44, 0.82, hNorm));
     }
 

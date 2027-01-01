@@ -16,6 +16,7 @@ func buildSingleMoon(
 	orig string,
 	rE, teq, t0, xuv float64,
 	isCold bool,
+	hostMag MagneticField,
 	h rngHelpers,
 ) Moon {
 	numeral := fmt.Sprintf("M%d", moonIdxCounter)
@@ -110,11 +111,41 @@ func buildSingleMoon(
 		mAlb = jsToFixed(h.rand(0.11, 0.24), 2)
 	}
 
+	isRetro := inc > 90
+	var rotHrs float64
+	if orig == "Captured" && aRp > 30 {
+		rotHrs = jsToFixed(h.rand(9, 48), 1)
+	} else {
+		rotHrs = jsToFixed(pD*24, 1)
+	}
+	mSpinState := "1:1 Tidally Locked to Host Planet"
+	if orig == "Captured" && aRp > 30 {
+		if isRetro {
+			mSpinState = "Captured Retrograde Free Spin"
+		} else {
+			mSpinState = "Captured Prograde Free Spin"
+		}
+	} else if isRetro {
+		mSpinState = "1:1 Tidally Locked (Retrograde Orbit)"
+	}
+
+	moonMag := computePlanetaryMagneticField(magneticFieldParams{
+		massEarth: mE, radiusEarth: rmE, densityGcm3: mDens,
+		rockFrac: rockF, iceFrac: iceF, gasFrac: 0,
+		aAU: b.a, starLum: ctx.z.Lum, starMass: ctx.z.Mass, sysAgeGyr: ctx.z.Age,
+		rotHours: rotHrs, isMoon: true, tidalW: tW, hostPlanetMassEarth: b.massEarth,
+		hostMagnetopauseRp: hostMag.MagnetopauseRadiusRp, hostSurfaceFieldGauss: hostMag.SurfaceFieldGauss,
+		moonOrbitRp: aRp,
+	}, h)
+
+	hostProtected := hostMag.MagnetopauseRadiusRp > 2.0 && aRp < hostMag.MagnetopauseRadiusRp
+	moonStripPenalty := computeWindStripPenalty(moonMag, xuv, ctx.z.Age, hostProtected)
+
 	mTeq := jsToFixed(t0*math.Pow(1-mAlb, 0.25), 1)
 	areaM2 := 4 * math.Pi * math.Pow(float64(rKm)*1000, 2)
 	tidalFluxWm2 := jsToFixed((tW*1e12)/math.Max(1e6, areaM2), 3)
 	mTatm := jsToFixed(math.Pow(math.Pow(mTeq, 4)+tidalFluxWm2/5.670374e-8, 0.25), 1)
-	mMuMin := jsToFixed((0.028*mTeq*(1+1.6*math.Pow(math.Max(0.01, xuv), 0.25)))/math.Max(1e-5, mE/rmE), 1)
+	mMuMin := jsToFixed(((0.028*mTeq*(1+1.6*math.Pow(math.Max(0.01, xuv), 0.25)))/math.Max(1e-5, mE/rmE))*moonStripPenalty, 1)
 
 	mAtmoType := "Airless Barren Vacuum"
 	pZero := 0.0
@@ -347,33 +378,11 @@ func buildSingleMoon(
 		mGrav = jsToFixed(mE/(rmE*rmE), 3)
 	}
 
-	isRetro := inc > 90
-	var rotHrs float64
-	if orig == "Captured" && aRp > 30 {
-		rotHrs = jsToFixed(h.rand(9, 48), 1)
-	} else {
-		rotHrs = jsToFixed(pD*24, 1)
-	}
-	mSpinState := "1:1 Tidally Locked to Host Planet"
-	if orig == "Captured" && aRp > 30 {
-		if isRetro {
-			mSpinState = "Captured Retrograde Free Spin"
-		} else {
-			mSpinState = "Captured Prograde Free Spin"
-		}
-	} else if isRetro {
-		mSpinState = "1:1 Tidally Locked (Retrograde Orbit)"
-	}
-
 	mc = ResolveMoonClass(mc, mTsurf, mHydro, iceF, mE, mPBar, mGases)
 	mAtmoType = DeriveAtmosphereClassification(mPBar, mGases, false, false)
-
-	moonMag := computePlanetaryMagneticField(magneticFieldParams{
-		massEarth: mE, radiusEarth: rmE, densityGcm3: mDens,
-		rockFrac: rockF, iceFrac: iceF, gasFrac: 0,
-		aAU: b.a, starLum: ctx.z.Lum, starMass: ctx.z.Mass, sysAgeGyr: ctx.z.Age,
-		rotHours: rotHrs, isMoon: true, tidalW: tW, hostPlanetMassEarth: b.massEarth,
-	}, h)
+	if mPBar == nil || *mPBar < 0.00005 {
+		moonMag.AuroraPowerIndex = 0
+	}
 
 	var axTilt float64
 	if orig == "Captured" {

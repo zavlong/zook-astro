@@ -18,6 +18,9 @@ type MagneticField struct {
 	ShieldingEfficiencyPct int     `json:"shieldingEfficiencyPct"`
 	RadiationLevel         string  `json:"radiationLevel"`
 	AuroraDescription      string  `json:"auroraDescription"`
+	AuroralOvalLatDeg      float64 `json:"auroralOvalLatDeg,omitempty"`
+	DipoleTiltDeg          float64 `json:"dipoleTiltDeg,omitempty"`
+	AuroraPowerIndex       float64 `json:"auroraPowerIndex,omitempty"`
 	BiosphereImplication   string  `json:"biosphereImplication"`
 }
 

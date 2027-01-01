@@ -32,6 +32,7 @@ import {
   createTSLPlanetAtmosphereMaterial,
   createTSLPlanetRingMaterial,
   createTSLVoronoiOverlayMaterial,
+  deriveMagnetosphericAurora,
   encodeRuralIntensity,
   getLoadedCustomAlbedoTexture,
   GslGlobeController,
@@ -134,29 +135,6 @@ function localUnitVecToLatLon(localDir: THREE.Vector3): { lat: number; lon: numb
     Math.min(180, (Math.atan2(localDir.x, localDir.z) * 180) / Math.PI)
   ).toFixed(2);
   return { lat, lon };
-}
-
-function deriveFallbackAuroraIntensity(
-  planet: RealisticPlanetBody,
-  moon: RealisticMoon | null | undefined,
-  planetParams: PlanetParams,
-  visualPalette: PlanetVisualPalette
-): number | undefined {
-  const bodyMag = moon ? moon.magneticField : planet.magneticField;
-  const rawGauss = moon
-    ? moon.magneticField?.surfaceFieldGauss
-    : planet.magneticField?.surfaceFieldGauss ??
-      (planet as { magneticFieldGauss?: number }).magneticFieldGauss;
-  if (rawGauss === undefined || !Number.isFinite(rawGauss)) return undefined;
-  const pBar = planetParams.surfacePressureBar ?? (visualPalette.isNoSurface ? 10 : visualPalette.atmosphereOpacity);
-  if (!visualPalette.isNoSurface && visualPalette.atmosphereOpacity < 0.08 && pBar < 0.01) return 0;
-  if (visualPalette.isNoSurface) {
-    const base = Math.min(1.35, 0.52 + Math.log10(1 + Math.max(0, rawGauss) * 2.5) * 0.65);
-    return planetParams.eqTemp >= 900 ? base * 0.72 : base;
-  }
-  if (visualPalette.isMolten || (rawGauss <= 0.02 && !bodyMag?.hasActiveDynamo)) return 0;
-  const atmoFactor = Math.min(1.0, Math.max(0.28, visualPalette.atmosphereOpacity * 2.2));
-  return Math.min(1.25, (0.35 + Math.log10(1 + Math.max(0, rawGauss) * 3.0) * 0.75) * atmoFactor);
 }
 
 const DeepSpaceStarfield: React.FC = () => {
@@ -398,11 +376,8 @@ const SurfaceGlobeScene: React.FC<GlobeSceneProps> = ({
     gslControllerRef.current?.setAtlasTexture(rendererAtlas?.threeTexture ?? null);
   }, [rendererAtlas]);
 
-  const effectiveAuroraIntensity = useMemo(
-    () =>
-      auroraIntensity !== undefined
-        ? auroraIntensity
-        : deriveFallbackAuroraIntensity(planet, moon, planetParams, visualPalette),
+  const effectiveAurora = useMemo(
+    () => deriveMagnetosphericAurora(planet, moon, planetParams, visualPalette, auroraIntensity),
     [auroraIntensity, planet, moon, planetParams, visualPalette]
   );
 
@@ -421,7 +396,8 @@ const SurfaceGlobeScene: React.FC<GlobeSceneProps> = ({
       params: planetParams,
       palette: visualPalette,
       lightDir: activeLight,
-      auroraIntensity: effectiveAuroraIntensity,
+      auroraIntensity: effectiveAurora.intensity,
+      auroraConfig: effectiveAurora,
       gasGiantStyle,
     });
     reportSplatTelemetry({
@@ -431,7 +407,7 @@ const SurfaceGlobeScene: React.FC<GlobeSceneProps> = ({
           ? Math.max(splatBudget.globeSurfaceSplats, visualPalette.isNoSurface ? splatBudget.globeCloudSplats : 0)
           : 0,
     });
-  }, [splatMode, splatBudget.globeCloudSplats, splatBudget.globeSurfaceSplats, gfx.splatSizeScale, gfx.splatDof, cloudCoverage, displayLayer, planetParams, visualPalette, sunPos, isTidallyLocked, lockedBaseRotY, useSplatClouds, useFullPlanetSplats, effectiveAuroraIntensity, gasGiantStyle]);
+  }, [splatMode, splatBudget.globeCloudSplats, splatBudget.globeSurfaceSplats, gfx.splatSizeScale, gfx.splatDof, cloudCoverage, displayLayer, planetParams, visualPalette, sunPos, isTidallyLocked, lockedBaseRotY, useSplatClouds, useFullPlanetSplats, effectiveAurora, gasGiantStyle]);
 
   const hasVoronoiSites = Boolean(voronoiSites && voronoiSites.length > 0);
   const hasRuralTiles = useMemo(

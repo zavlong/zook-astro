@@ -59,6 +59,16 @@ export {
 } from './gslGlobeController';
 
 export {
+  computeAuroralOvalLatDeg,
+  deriveAuroraSpectrumFromGases,
+  deriveMagnetosphericAurora,
+  buildPresetMagneticField,
+  type RgbTriplet,
+  type AuroraSpectrum,
+  type MagnetosphericAuroraParams,
+} from './auroraPhysics';
+
+export {
   createSharedGroundSplatResources,
   createCanvasGroundSplatState,
   dispatchGroundSplats,
