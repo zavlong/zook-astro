@@ -1,11 +1,11 @@
 /**
  * Zook Astro — 3D Volumetric Planetary Nebula / Supernova Remnant Shell
  *
- * Pure rendering layer: renders enveloping dual-band emission shells (ring,
- * bipolar hourglass, nested Cat's Eye, or filamentary Crab SNR) around dead
- * star systems (WD, NS, stellar BH) in 3D System Orrery view via WebGPU TSL,
- * or upgrades seamlessly to true depth-sorted 3D Gaussian-Splat nebulae via
- * `GslNebulaController` when `volumetricSplats !== 'off'`.
+ * Pure rendering layer for `03 Star System` dead-star remnants (WD, NS, BH):
+ *   - WebGPU: Upgrades seamlessly to the 3D Compute-Baked Radiative-Transfer
+ *     Volumetric Nebula Engine (`VolumetricNebulaController`).
+ *   - WebGL2 fallback: Retains `GslNebulaController`.
+ *   - `volumetricSplats === 'off'` (or while baking): Keeps classic TSL shells.
  */
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
@@ -18,6 +18,10 @@ import {
   createTSLPlanetaryNebulaMaterial,
   resolveRendererBackend,
 } from '../../../core/rendering/webgpu';
+import {
+  VolumetricNebulaController,
+  mapGraphicsDetailToNebulaQuality,
+} from '../../../core/rendering/webgpu/nebula';
 import {
   GslNebulaController,
   isNebulaRendererInitialized,
@@ -32,6 +36,7 @@ export interface PlanetaryNebulaShell3DProps {
 
 const PN_SHELL_GEO = new THREE.SphereGeometry(1, 48, 36);
 const ORIGIN_CAMERA_POS = new THREE.Vector3(0, 0, 0);
+const ORIGIN_CAM_PROXY = new THREE.PerspectiveCamera();
 
 function resolveOwningScene(obj: THREE.Object3D | null, fallback: THREE.Scene): THREE.Scene {
   let cur: THREE.Object3D | null = obj;
@@ -43,22 +48,26 @@ export const PlanetaryNebulaShell3D: React.FC<PlanetaryNebulaShell3DProps> = Rea
   ({ nebula, maxExtentScene, isPlaying }) => {
     const { gl, scene: r3fScene } = useThree();
     const gfx = useGraphicsSettings();
-    const useGsl = gfx.volumetricSplats !== 'off';
+    const useVol = gfx.volumetricSplats !== 'off';
 
     const groupRef = useRef<THREE.Group | null>(null);
-    const gslGroupRef = useRef<THREE.Group | null>(null);
+    const volGroupRef = useRef<THREE.Group | null>(null);
     const outerMeshRef = useRef<THREE.Mesh | null>(null);
     const innerMeshRef = useRef<THREE.Mesh | null>(null);
+    const volControllerRef = useRef<VolumetricNebulaController | null>(null);
     const gslControllerRef = useRef<GslNebulaController | null>(null);
     const isPortalSceneRef = useRef<boolean>(false);
-    const gslTimeRef = useRef<number>(0);
-    const [gslReady, setGslReady] = useState(false);
+    const timeRef = useRef<number>(0);
+    const [volReady, setVolReady] = useState(false);
 
     const isWebGpu = useMemo(
       () => resolveRendererBackend(gl as unknown as WebGPURenderer) === 'webgpu',
       [gl]
     );
-
+    const nebulaQuality = useMemo(
+      () => mapGraphicsDetailToNebulaQuality(gfx.terrainDetail),
+      [gfx.terrainDetail]
+    );
     const splatCount = useMemo(
       () => resolveNebulaSplatBudget('planetary', gfx.splatCountTarget, isWebGpu),
       [gfx.splatCountTarget, isWebGpu]
@@ -79,16 +88,8 @@ export const PlanetaryNebulaShell3D: React.FC<PlanetaryNebulaShell3DProps> = Rea
         seed: nebula.seed,
       };
       return {
-        outerHandle: createTSLPlanetaryNebulaMaterial({
-          ...common,
-          layer: 0,
-          opacity: 0.24,
-        }),
-        innerHandle: createTSLPlanetaryNebulaMaterial({
-          ...common,
-          layer: 1,
-          opacity: 0.18,
-        }),
+        outerHandle: createTSLPlanetaryNebulaMaterial({ ...common, layer: 0, opacity: 0.24 }),
+        innerHandle: createTSLPlanetaryNebulaMaterial({ ...common, layer: 1, opacity: 0.18 }),
       };
     }, [
       nebula.innerColorHex,
@@ -98,21 +99,74 @@ export const PlanetaryNebulaShell3D: React.FC<PlanetaryNebulaShell3DProps> = Rea
       nebula.seed,
     ]);
 
-    useEffect(() => {
-      return () => {
-        outerHandle.dispose();
-        innerHandle.dispose();
-      };
+    useEffect(() => () => {
+      outerHandle.dispose();
+      innerHandle.dispose();
     }, [outerHandle, innerHandle]);
 
-    // Mount/dispose `GslNebulaController` when volumetric splats are enabled.
+    // WebGPU Compute-Baked Volumetric Nebula Controller
     useEffect(() => {
-      const parentGroup = gslGroupRef.current;
-      if (!useGsl || !parentGroup || !isNebulaRendererInitialized(gl as unknown as WebGPURenderer)) {
-        setGslReady(false);
+      const parentGroup = volGroupRef.current;
+      if (!useVol || !isWebGpu || !parentGroup || !isNebulaRendererInitialized(gl as unknown as WebGPURenderer)) {
         return;
       }
+      const ownerScene = resolveOwningScene(parentGroup, r3fScene);
+      isPortalSceneRef.current = ownerScene !== r3fScene;
 
+      const controller = new VolumetricNebulaController({
+        renderer: gl as unknown as WebGPURenderer,
+        parentGroup,
+        onStatusChange: (s) => setVolReady(s.ready),
+      });
+      volControllerRef.current = controller;
+      return () => {
+        volControllerRef.current = null;
+        setVolReady(false);
+        controller.dispose();
+      };
+    }, [useVol, isWebGpu, gl, r3fScene]);
+
+    useEffect(() => {
+      const controller = volControllerRef.current;
+      if (!useVol || !isWebGpu || !controller) return;
+      controller.setParams({
+        morphology: nebula.morphology,
+        seed: nebula.seed,
+        innerColorHex: nebula.innerColorHex,
+        outerColorHex: nebula.outerColorHex,
+        accentColorHex: nebula.accentColorHex,
+        radiusX: nebulaRadius,
+        radiusY: nebulaRadius * 0.94,
+        radiusZ: nebulaRadius,
+        stage: 'fine',
+        quality: nebulaQuality,
+        emissionScale: 0.92,
+        dustScale: 1.05,
+        exposure: 0.98,
+        embedStars: false,
+        toneMapInline: true,
+        depthTest: false,
+        renderOrder: -3,
+      });
+    }, [
+      useVol,
+      isWebGpu,
+      nebula.morphology,
+      nebula.seed,
+      nebula.innerColorHex,
+      nebula.outerColorHex,
+      nebula.accentColorHex,
+      nebulaRadius,
+      nebulaQuality,
+    ]);
+
+    // WebGL2 fallback via GslNebulaController
+    useEffect(() => {
+      const parentGroup = volGroupRef.current;
+      if (!useVol || isWebGpu || !parentGroup || !isNebulaRendererInitialized(gl as unknown as WebGPURenderer)) {
+        if (!useVol) setVolReady(false);
+        return;
+      }
       const ownerScene = resolveOwningScene(parentGroup, r3fScene);
       isPortalSceneRef.current = ownerScene !== r3fScene;
 
@@ -120,7 +174,7 @@ export const PlanetaryNebulaShell3D: React.FC<PlanetaryNebulaShell3DProps> = Rea
         renderer: gl as unknown as WebGPURenderer,
         scene: ownerScene,
         parentGroup,
-        isWebGpu,
+        isWebGpu: false,
         renderOrder: -3,
         depthTest: false,
         sortRadial: true,
@@ -130,21 +184,19 @@ export const PlanetaryNebulaShell3D: React.FC<PlanetaryNebulaShell3DProps> = Rea
         breathAmp: 0.014,
         shimmerAmp: 0.09,
         spatialFreq: 0.0045,
-        onReadyChange: setGslReady,
+        onReadyChange: setVolReady,
       });
       gslControllerRef.current = controller;
-
       return () => {
         gslControllerRef.current = null;
-        setGslReady(false);
+        setVolReady(false);
         controller.dispose();
       };
-    }, [useGsl, gl, r3fScene, isWebGpu]);
+    }, [useVol, isWebGpu, gl, r3fScene]);
 
-    // Build / rebuild planetary 3DGS splat cloud off-thread when morphology, palette, or budget changes.
     useEffect(() => {
       const controller = gslControllerRef.current;
-      if (!useGsl || !controller) return;
+      if (!useVol || isWebGpu || !controller) return;
       controller.setMode('planetary', {
         mode: 'planetary',
         morphology: nebula.morphology,
@@ -156,7 +208,8 @@ export const PlanetaryNebulaShell3D: React.FC<PlanetaryNebulaShell3DProps> = Rea
         accentColorHex: nebula.accentColorHex,
       });
     }, [
-      useGsl,
+      useVol,
+      isWebGpu,
       nebula.morphology,
       nebula.seed,
       nebula.innerColorHex,
@@ -166,22 +219,22 @@ export const PlanetaryNebulaShell3D: React.FC<PlanetaryNebulaShell3DProps> = Rea
       splatCount,
     ]);
 
-    const hideLegacyShells = useGsl && gslReady;
+    const hideLegacyShells = useVol && volReady;
 
     useFrame((state, delta) => {
       const dt = Math.min(delta, 0.05);
       const step = isPlaying ? dt : dt * 0.2;
+      timeRef.current += step;
 
-      if (useGsl && gslControllerRef.current) {
-        gslTimeRef.current += step;
+      if (useVol && isWebGpu && volControllerRef.current) {
+        ORIGIN_CAM_PROXY.position.copy(isPortalSceneRef.current ? ORIGIN_CAMERA_POS : state.camera.position);
+        ORIGIN_CAM_PROXY.quaternion.copy(state.camera.quaternion);
+        volControllerRef.current.syncFrame(timeRef.current, dt, ORIGIN_CAM_PROXY, {
+          quality: nebulaQuality,
+        });
+      } else if (useVol && !isWebGpu && gslControllerRef.current) {
         const camOrOrigin = isPortalSceneRef.current ? ORIGIN_CAMERA_POS : state.camera;
-        gslControllerRef.current.syncFrame(
-          gslTimeRef.current,
-          camOrOrigin,
-          1.0,
-          gfx.splatSizeScale,
-          1.0
-        );
+        gslControllerRef.current.syncFrame(timeRef.current, camOrOrigin, 1.0, gfx.splatSizeScale, 1.0);
       }
 
       if (hideLegacyShells) return;
@@ -189,25 +242,17 @@ export const PlanetaryNebulaShell3D: React.FC<PlanetaryNebulaShell3DProps> = Rea
       outerHandle.uniforms.time.value += step;
       innerHandle.uniforms.time.value += step;
 
-      // Track camera as a true frustum-safe skybox so binaries/wide systems never clip the shell
       if (groupRef.current) {
         groupRef.current.position.copy(state.camera.position);
       }
       const safeR = Math.max(120, Math.min(state.camera.far * 0.42, 2400));
-      if (outerMeshRef.current) {
-        outerMeshRef.current.scale.setScalar(safeR);
-      }
-      if (innerMeshRef.current) {
-        innerMeshRef.current.scale.setScalar(safeR * 0.92);
-      }
+      if (outerMeshRef.current) outerMeshRef.current.scale.setScalar(safeR);
+      if (innerMeshRef.current) innerMeshRef.current.scale.setScalar(safeR * 0.92);
     });
 
     return (
       <>
-        {/* Volumetric 3DGS planetary nebula anchor (centered in skyScene / around host system) */}
-        <group ref={gslGroupRef} rotation={[nebula.tiltX, 0, nebula.tiltZ]} />
-
-        {/* Classic dual-sphere shells: active when volumetricSplats==='off' or until 3DGS finishes loading */}
+        <group ref={volGroupRef} rotation={[nebula.tiltX, 0, nebula.tiltZ]} />
         <group ref={groupRef} rotation={[nebula.tiltX, 0, nebula.tiltZ]} visible={!hideLegacyShells}>
           <mesh
             ref={outerMeshRef}

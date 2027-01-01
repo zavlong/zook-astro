@@ -1,7 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ThreeEvent, useFrame, useThree } from '@react-three/fiber';
+import { ThreeEvent, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
-import type { WebGPURenderer } from 'three/webgpu';
 import type { SectorHexGridData, SectorHexSystem } from '../../../core/data/sectorData';
 import { useGraphicsSettings } from '../../../core/rendering/graphicsSettings';
 import {
@@ -19,13 +18,8 @@ import {
   createTSLCloudBillboardGeometry,
   createTSLDustCloudMaterial,
   createTSLGasCloudMaterial,
-  resolveRendererBackend,
 } from '../../../core/rendering/webgpu';
-import {
-  GslNebulaController,
-  isNebulaRendererInitialized,
-  resolveNebulaSplatBudget,
-} from '../../../core/rendering/webgpu/splats/gslNebulaController';
+import { SectorVolumetricNebula } from './SectorVolumetricNebula';
 import type {
   AdjacentSectorDescriptor,
   AdjacentSectors3DBuffers,
@@ -97,59 +91,14 @@ export const SectorSceneContent: React.FC<SectorScene3DProps> = ({
   onSelectAdjacentSector,
   onHoverAdjacentSector,
 }) => {
-  const { gl, scene } = useThree();
+  const { gl } = useThree();
   const gfx = useGraphicsSettings();
   const pixelRatio = Math.min(2, gl.getPixelRatio() || 1);
   const hitMeshRef = useRef<THREE.InstancedMesh | null>(null);
-  const nebulaGroupRef = useRef<THREE.Group | null>(null);
-  const gslNebulaRef = useRef<GslNebulaController | null>(null);
-  const nebulaTimeRef = useRef(0);
   const [gslNebulaReady, setGslNebulaReady] = useState(false);
   const [hoveredAdjacentCoord, setHoveredAdjacentCoord] = useState<string | null>(null);
 
-  const isWebGpu = useMemo(() => resolveRendererBackend(gl as unknown as WebGPURenderer) === 'webgpu', [gl]);
   const wantGslNebula = showNebulae && gfx.volumetricSplats !== 'off' && gasOpacity > 0.005;
-  const nebulaSplatCount = useMemo(
-    () => resolveNebulaSplatBudget('sector', gfx.splatCountTarget, isWebGpu),
-    [gfx.splatCountTarget, isWebGpu]
-  );
-
-  useEffect(() => {
-    const parentGroup = nebulaGroupRef.current;
-    if (!wantGslNebula || !parentGroup || !isNebulaRendererInitialized(gl as unknown as WebGPURenderer)) {
-      setGslNebulaReady(false);
-      return;
-    }
-    const ctrl = new GslNebulaController({
-      renderer: gl as unknown as WebGPURenderer,
-      scene, parentGroup, isWebGpu, renderOrder: 1, depthTest: true, sortRadial: false,
-      nearFadeStart: 10, nearFadeEnd: 34, driftAmp: 0.65, breathAmp: 0.012,
-      shimmerAmp: 0.075, spatialFreq: 0.028, onReadyChange: setGslNebulaReady,
-    });
-    gslNebulaRef.current = ctrl;
-    return () => { gslNebulaRef.current = null; setGslNebulaReady(false); ctrl.dispose(); };
-  }, [wantGslNebula, gl, scene, isWebGpu]);
-
-  useEffect(() => {
-    if (!wantGslNebula || !gslNebulaRef.current) return;
-    gslNebulaRef.current.setMode('sector', {
-      mode: 'sector', count: nebulaSplatCount, seed: gridData.config.seed,
-      worldRadius: sceneData.worldRadius, hasDenseNebula: Boolean(gridData.hasNebula),
-      baseColorHex: gridData.config.galaxyColorHex || gridData.integratedColorHex || '#38bdf8',
-      hexCenterX: gridData.hexCenterX, hexCenterY: gridData.hexCenterY, scale: sceneData.scale,
-      blobs: gridData.hasNebula ? gridData.nebula?.blobs : undefined,
-      dustLanes: gridData.hasNebula ? gridData.nebula?.dustLanes : undefined,
-    });
-  }, [wantGslNebula, nebulaSplatCount, gridData, sceneData.worldRadius, sceneData.scale]);
-
-  useFrame((state, delta) => {
-    if (!wantGslNebula || !gslNebulaRef.current) return;
-    nebulaTimeRef.current += Math.min(delta, 0.05);
-    const emissionScale = (gasOpacity / 0.28) * (gridData.hasNebula ? 1.0 : 0.58);
-    const dustScale = dustOpacity > 0.005 ? (dustOpacity / 0.26) * (gridData.hasNebula ? 1.0 : 0.42) : 0;
-    gslNebulaRef.current.syncFrame(nebulaTimeRef.current, state.camera, emissionScale, gfx.splatSizeScale, dustScale);
-  });
-
   const showLegacyNebula = !wantGslNebula || !gslNebulaReady;
 
   useEffect(() => {
@@ -372,7 +321,14 @@ export const SectorSceneContent: React.FC<SectorScene3DProps> = ({
         />
       )}
 
-      <group ref={nebulaGroupRef} />
+      <SectorVolumetricNebula
+        gridData={gridData}
+        sceneData={sceneData}
+        showNebulae={showNebulae}
+        gasOpacity={gasOpacity}
+        dustOpacity={dustOpacity}
+        onReadyChange={setGslNebulaReady}
+      />
 
       {showNebulae && showLegacyNebula && sceneData.gasCount > 0 && gasOpacity > 0.005 && (
         <mesh

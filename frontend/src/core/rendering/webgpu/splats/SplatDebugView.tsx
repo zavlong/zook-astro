@@ -141,7 +141,7 @@ export const SplatDebugView: React.FC = () => {
           {([
             { id: 'globe-ab', label: 'Globe A/B' },
             { id: 'ground', label: 'Ground Terrain' },
-            { id: 'nebula', label: 'NEBULA 3DGS' },
+            { id: 'nebula', label: 'NEBULA VOL' },
           ] as const).map((m) => (
             <button
               key={m.id}
