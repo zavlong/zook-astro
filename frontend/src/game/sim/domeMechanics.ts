@@ -15,6 +15,7 @@
  */
 
 import { clamp } from '../../core/math/mathUtils';
+import { evaluateAirlessTileThermal, isAirlessBody } from './habitabilityRules';
 import {
   normalizeDir3,
   sampleContinuousPlanetField,
@@ -256,8 +257,8 @@ export interface DomeHostilityEvaluation {
  * and habitability into dome engineering tiers (`1..4`) and progressive tech thresholds.
  */
 export function evaluateDomeHostilityAndTech(
-  cell: Pick<VoronoiCell, 'climateTempK' | 'pressureAtm' | 'habitability'>,
-  body: Pick<WorldBody, 'surfaceTempK' | 'pressureBar'>,
+  cell: Pick<VoronoiCell, 'climateTempK' | 'pressureAtm' | 'habitability'> & Partial<Pick<VoronoiCell, 'lat'>>,
+  body: Pick<WorldBody, 'surfaceTempK' | 'pressureBar'> & Partial<Pick<WorldBody, 'isHomeworld' | 'isMolten' | 'isGasOrIceGiant'>>,
   state: Pick<GameState, 'homeworldTempK' | 'homeworldPressureBar'>,
   unlockedTechs?: readonly TechId[]
 ): DomeHostilityEvaluation {
@@ -273,6 +274,41 @@ export function evaluateDomeHostilityAndTech(
       ? clamp(Math.log(localP / homeP) / 4.0, 0, 1)
       : clamp(((homeP - localP) / homeP) * 0.22, 0, 0.22);
   const hostility01 = clamp(thermalTerm * 0.50 + overpressureTerm * 0.35 + (1 - localHab) * 0.15, 0, 1);
+
+  // Airless bodies use per-tile vacuum thermal gating (polar/PSR = early dome tier; extreme dayside = shielding/radiators)
+  if (
+    isAirlessBody({
+      isHomeworld: Boolean(body.isHomeworld),
+      isMolten: Boolean(body.isMolten),
+      isGasOrIceGiant: Boolean(body.isGasOrIceGiant),
+      pressureBar: body.pressureBar,
+    })
+  ) {
+    const th = evaluateAirlessTileThermal(
+      { lat: cell.lat ?? 0, climateTempK: cell.climateTempK },
+      {
+        surfaceTempK: body.surfaceTempK,
+        pressureBar: body.pressureBar,
+        isHomeworld: Boolean(body.isHomeworld),
+        isMolten: Boolean(body.isMolten),
+        isGasOrIceGiant: Boolean(body.isGasOrIceGiant),
+      },
+      homeT,
+      unlockedTechs ?? []
+    );
+    const domeTier: 1 | 2 | 3 | 4 = th.tier === 1 ? 1 : th.tier === 2 ? 3 : 4;
+    return {
+      hostility01: Math.round(hostility01 * 1000) / 1000,
+      tier: domeTier,
+      tier01: Math.round(hostility01 * 1000) / 1000,
+      requiredTech: th.requiredTech ?? undefined,
+      unlocked: !th.requiredTech || !unlockedTechs || unlockedTechs.includes(th.requiredTech),
+      reason:
+        th.requiredTech && unlockedTechs && !unlockedTechs.includes(th.requiredTech)
+          ? (th.lockReason ?? undefined)
+          : undefined,
+    };
+  }
 
   let tier: 1 | 2 | 3 | 4 = 1;
   let requiredTech: TechId | undefined;

@@ -12,6 +12,7 @@ import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { cx } from '../../core/utils/cx';
 import { DEORBIT_DAYS, isOffWorldNonAdjacentColonizable } from '../sim/colonization';
+import { evaluateAirlessTileThermal, isAirlessBody } from '../sim/habitabilityRules';
 import { computeTileOverview } from '../sim/tileOverview';
 import { evaluateTileClaimReachability } from '../sim/tileReachability';
 import { habitabilityToHex } from '../sim/tileTerrainData';
@@ -36,6 +37,7 @@ export function LandingZoneModal({
 }: LandingZoneModalProps) {
   const player = state.factions.find((f) => f.isPlayer)!;
   const isAlreadyHere = fleet.bodyId === body.id;
+  const bodyIsAirless = isAirlessBody(body);
 
   const sites = useMemo(() => {
     return body.voronoiCells
@@ -45,10 +47,24 @@ export function LandingZoneModal({
           ? state.factions.find((f) => f.id === cell.ownerFactionId) ?? null
           : null;
         const ov = computeTileOverview(cell, body, owner, state);
-        const reach = evaluateTileClaimReachability(body, cell, player.id, player.unlockedTechs);
-        const shipLandable = isOffWorldNonAdjacentColonizable(body, cell, player.unlockedTechs);
-        const effectiveAllowed = reach.allowed || shipLandable;
-        return { cell, owner, ov, reach, effectiveAllowed };
+        const thermal = bodyIsAirless
+          ? evaluateAirlessTileThermal(cell, body, state.homeworldTempK, player.unlockedTechs)
+          : null;
+        const reach = evaluateTileClaimReachability(
+          body,
+          cell,
+          player.id,
+          player.unlockedTechs,
+          state.homeworldTempK
+        );
+        const shipLandable = isOffWorldNonAdjacentColonizable(
+          body,
+          cell,
+          player.unlockedTechs,
+          state.homeworldTempK
+        );
+        const effectiveAllowed = (reach.allowed || shipLandable) && (!thermal || thermal.unlocked);
+        return { cell, owner, ov, reach, thermal, effectiveAllowed };
       })
       .sort((a, b) => {
         const aOk = !a.owner && !a.cell.pendingClaim && a.effectiveAllowed ? 1 : 0;
@@ -56,7 +72,7 @@ export function LandingZoneModal({
         if (aOk !== bOk) return bOk - aOk;
         return b.ov.habitabilityPct - a.ov.habitabilityPct;
       });
-  }, [body, state, player.id, player.unlockedTechs]);
+  }, [body, bodyIsAirless, state, player.id, player.unlockedTechs]);
 
   const defaultSelected =
     sites.find((s) => !s.owner && !s.cell.pendingClaim && s.effectiveAllowed)?.cell.id ??
@@ -112,7 +128,7 @@ export function LandingZoneModal({
         {/* Interactive Region Selector Map (Equirectangular scatter of all non-ocean tiles) */}
         <div className="px-4 pt-3">
           <div className="relative h-[168px] w-full rounded-md border border-line bg-[#060d1b] overflow-hidden">
-            {sites.map(({ cell, owner, ov, effectiveAllowed }) => {
+            {sites.map(({ cell, owner, ov, thermal, effectiveAllowed }) => {
               const isSel = cell.id === selectedCellId;
               const blocked = Boolean(owner || cell.pendingClaim || !effectiveAllowed);
               const leftPct = ((cell.lon + 180) / 360) * 100;
@@ -121,7 +137,7 @@ export function LandingZoneModal({
                 <button
                   key={cell.id}
                   type="button"
-                  title={`${cell.name} · Habit ${ov.habitabilityPct}% · Flat ${ov.buildableLandPct}%`}
+                  title={`${cell.name}${thermal ? ` · ${thermal.zoneLabel} (${thermal.subsurfaceTempK}K sub / ${thermal.peakDayTempK}K day)` : ''} · Habit ${ov.habitabilityPct}% · Flat ${ov.buildableLandPct}%`}
                   onClick={() => setSelectedCellId(cell.id)}
                   style={{
                     left: `${leftPct}%`,
@@ -130,7 +146,11 @@ export function LandingZoneModal({
                       ? owner.colorHex
                       : cell.pendingClaim
                         ? '#f5b84c'
-                        : habitabilityToHex(ov.habitabilityPct / 100),
+                        : thermal && !thermal.unlocked
+                          ? '#7c2d12'
+                          : thermal && thermal.unlocked
+                            ? '#22d3ee'
+                            : habitabilityToHex(ov.habitabilityPct / 100),
                   }}
                   className={cx(
                     'absolute -translate-x-1/2 -translate-y-1/2 rounded-full transition-transform cursor-pointer',
@@ -138,7 +158,9 @@ export function LandingZoneModal({
                       ? 'size-4 ring-2 ring-white scale-125 z-20'
                       : blocked
                         ? 'size-2 opacity-45 z-0'
-                        : 'size-2.5 opacity-90 hover:scale-125 z-10'
+                        : thermal?.unlocked
+                          ? 'size-3 ring-1 ring-cyan-200/80 opacity-95 hover:scale-125 z-10'
+                          : 'size-2.5 opacity-90 hover:scale-125 z-10'
                   )}
                 />
               );
@@ -151,7 +173,7 @@ export function LandingZoneModal({
 
         {/* Scrollable Tile Candidate List */}
         <div className="flex-1 min-h-0 overflow-y-auto px-4 py-2.5 flex flex-col gap-1">
-          {sites.map(({ cell, owner, ov, reach, effectiveAllowed }) => {
+          {sites.map(({ cell, owner, ov, reach, thermal, effectiveAllowed }) => {
             const isSel = cell.id === selectedCellId;
             const pending = Boolean(cell.pendingClaim);
             const isFriendly = owner?.id === player.id;
@@ -171,7 +193,7 @@ export function LandingZoneModal({
                 <div className="min-w-0 flex items-center gap-2">
                   <span className="font-medium text-[11.5px] text-ink truncate">{cell.name}</span>
                   <span className="font-mono text-[9px] text-ink-3 uppercase shrink-0">
-                    {cell.isIce ? 'Icecap' : 'Land'}
+                    {thermal ? thermal.zoneLabel : cell.isIce ? 'Icecap' : 'Land'}
                   </span>
                   {reach.mode === 'sea_only' && claimable && (
                     <Badge tone="signal" variant="soft">By Sea</Badge>
@@ -185,13 +207,18 @@ export function LandingZoneModal({
                     <Badge tone="warn" variant="soft">Pending</Badge>
                   )}
                   {!owner && !pending && !effectiveAllowed && (
-                    <span className="inline-flex items-center gap-0.5 font-mono text-[9px] text-warn">
-                      <Lock className="size-2.5" />
-                      {reach.reason}
+                    <span className="inline-flex items-center gap-0.5 font-mono text-[9px] text-warn truncate">
+                      <Lock className="size-2.5 shrink-0" />
+                      {thermal && !thermal.unlocked ? thermal.lockReason : reach.reason}
                     </span>
                   )}
                 </div>
                 <div className="flex items-center gap-3 font-mono text-[9.5px] shrink-0">
+                  {thermal && (
+                    <span className={thermal.unlocked ? 'text-cyan-300' : 'text-amber-300'}>
+                      {thermal.subsurfaceTempK}K/{thermal.peakDayTempK}K
+                    </span>
+                  )}
                   <span style={{ color: habitabilityToHex(ov.habitabilityPct / 100) }}>
                     Hab {ov.habitabilityPct}%
                   </span>

@@ -12,7 +12,134 @@
 
 import { SHIP_CLASSES } from './catalog';
 import { evaluateSurfaceTwrCapability, getDesignSurfaceSafeAccelG } from './propulsionFuel';
-import type { BodyAccessReport, ShipClassId, ShipDesign, TechId, WorldBody } from './types';
+import type { BodyAccessReport, ShipClassId, ShipDesign, TechId, VoronoiCell, WorldBody } from './types';
+
+export const AIRLESS_PRESSURE_BAR_THRESHOLD = 0.001;
+
+export type AirlessThermalZoneKind =
+  | 'polar_psr'
+  | 'terminator_mild'
+  | 'extreme_dayside'
+  | 'cryogenic';
+
+export interface AirlessTileThermalEval {
+  isAirless: boolean;
+  zoneKind: AirlessThermalZoneKind;
+  zoneLabel: string;
+  subsurfaceTempK: number;
+  peakDayTempK: number;
+  nightMinTempK: number;
+  tier: 1 | 2 | 3;
+  requiredTech: TechId | null;
+  unlocked: boolean;
+  usesSubsurfaceInsulation: boolean;
+  lockReason: string | null;
+  subsurfaceNote: string;
+}
+
+/**
+ * True for airless solid bodies (`surfacePressure ≈ 0`) where vacuum prevents
+ * atmospheric heat transport and thermal gating must run strictly per tile.
+ */
+export function isAirlessBody(
+  body: Pick<WorldBody, 'isHomeworld' | 'isMolten' | 'isGasOrIceGiant' | 'pressureBar'>
+): boolean {
+  return (
+    !body.isHomeworld &&
+    !body.isMolten &&
+    !body.isGasOrIceGiant &&
+    (body.pressureBar ?? 0) < AIRLESS_PRESSURE_BAR_THRESHOLD
+  );
+}
+
+/**
+ * Evaluates an individual tile's thermal habitability & dome/shielding tech tier
+ * on airless vacuum worlds. Accounts for local latitude/insolation/shadowing AND
+ * dry regolith subsurface thermal insulation neutralizing extreme diurnal swings.
+ */
+export function evaluateAirlessTileThermal(
+  cell: Pick<VoronoiCell, 'lat' | 'climateTempK'>,
+  body: Pick<WorldBody, 'surfaceTempK' | 'pressureBar' | 'isHomeworld' | 'isMolten' | 'isGasOrIceGiant'>,
+  homeTempK = 288,
+  unlockedTechs: readonly TechId[] = []
+): AirlessTileThermalEval {
+  const safeHomeT = Math.max(100, homeTempK || 288);
+  const subsurfaceTempK = Math.round(cell.climateTempK || body.surfaceTempK || safeHomeT);
+  const absLat = Math.abs(cell.lat ?? 0);
+  const isPolarOrPsr = absLat >= 65;
+  const latRad = (Math.min(90, absLat) * Math.PI) / 180;
+
+  const diurnalSwingK = isPolarOrPsr
+    ? Math.round(subsurfaceTempK * 0.06)
+    : Math.round(subsurfaceTempK * 0.36 * Math.pow(Math.max(0, Math.cos(latRad)), 0.45));
+  const peakDayTempK = Math.round(subsurfaceTempK + diurnalSwingK);
+  const nightMinTempK = Math.max(35, Math.round(subsurfaceTempK - diurnalSwingK * 0.85));
+
+  const tier1LowK = (safeHomeT * 2) / 3; // ~192 K
+  const tier1HighK = safeHomeT * 1.5; // ~432 K
+  const tier2LowK = safeHomeT / 3; // ~96 K
+  const tier2HighK = safeHomeT * 2; // ~576 K
+
+  const isTier1Standard =
+    (peakDayTempK <= tier1HighK && subsurfaceTempK >= tier1LowK) ||
+    (isPolarOrPsr && subsurfaceTempK >= 165 && peakDayTempK <= tier1HighK);
+
+  let tier: 1 | 2 | 3;
+  let requiredTech: TechId | null = null;
+  let zoneKind: AirlessThermalZoneKind;
+  let zoneLabel: string;
+  let lockReason: string | null = null;
+
+  if (isTier1Standard) {
+    tier = 1;
+    requiredTech = null;
+    zoneKind = isPolarOrPsr ? 'polar_psr' : 'terminator_mild';
+    zoneLabel = isPolarOrPsr ? 'Polar / PSR Crater' : 'Mild / Terminator';
+  } else if (subsurfaceTempK >= tier2LowK && subsurfaceTempK <= tier2HighK) {
+    tier = 2;
+    requiredTech = 'cryo_seals_radiators';
+    if (subsurfaceTempK > tier1HighK || peakDayTempK > tier1HighK) {
+      zoneKind = 'extreme_dayside';
+      zoneLabel = 'Extreme Dayside';
+      lockReason = 'Requires Cryo-Seals & Active Radiators (Subsurface Shielding)';
+    } else {
+      zoneKind = 'cryogenic';
+      zoneLabel = 'Cryogenic Shadow';
+      lockReason = 'Requires Cryo-Seals & Active Radiators';
+    }
+  } else {
+    tier = 3;
+    requiredTech = 'closed_loop_arcology';
+    if (subsurfaceTempK > tier2HighK) {
+      zoneKind = 'extreme_dayside';
+      zoneLabel = 'Subsolar Furnace';
+      lockReason = 'Requires Closed-Loop Biospheres (Deep Subsurface Tunneling)';
+    } else {
+      zoneKind = 'cryogenic';
+      zoneLabel = 'Deep Cryogenic';
+      lockReason = 'Requires Closed-Loop Biospheres (Deep Subsurface Shielding)';
+    }
+  }
+
+  const unlocked = !requiredTech || unlockedTechs.includes(requiredTech);
+  const usesSubsurfaceInsulation = diurnalSwingK >= 70 || tier >= 2;
+  const subsurfaceNote = `Dry regolith conducts heat poorly — subsurface habitats stabilize diurnal swings near ${subsurfaceTempK} K.`;
+
+  return {
+    isAirless: isAirlessBody(body),
+    zoneKind,
+    zoneLabel,
+    subsurfaceTempK,
+    peakDayTempK,
+    nightMinTempK,
+    tier,
+    requiredTech,
+    unlocked,
+    usesSubsurfaceInsulation,
+    lockReason: unlocked ? null : lockReason,
+    subsurfaceNote,
+  };
+}
 
 export interface HabitabilityEnvelope {
   tempMinK: number;
@@ -54,6 +181,10 @@ export function evaluateBodyAccess(
   let groundLockReason: string | null = null;
   let groundIsPermanentPreFtlLock = false;
   let unlockActLabel = 'Act I';
+  let isAirlessPerTile: boolean | undefined;
+  let eligibleTileCount: number | undefined;
+  let totalLandTileCount: number | undefined;
+  let earlyPolarTileCount: number | undefined;
 
   if (body.isHomeworld) {
     canGround = true;
@@ -73,6 +204,50 @@ export function evaluateBodyAccess(
     groundIsPermanentPreFtlLock = true;
     groundLockReason = `Surface pressure ${body.pressureBar.toFixed(1)} bar exceeds 2× P_home (${maxP.toFixed(2)} bar). Locked until post-FTL.`;
     unlockActLabel = body.hasAerostatSweetSpot ? 'Act II Aerostat' : 'Orbital Only';
+  } else if (isAirlessBody(body) && body.voronoiCells.length > 0) {
+    // Vacuum prevents global heat transport: evaluate colonizability STRICTLY per tile!
+    isAirlessPerTile = true;
+    const landCells = body.voronoiCells.filter((c) => !c.isOcean);
+    totalLandTileCount = landCells.length;
+    let eligible = 0;
+    let earlyPolar = 0;
+    let needsTier2 = false;
+
+    for (const c of landCells) {
+      const th = evaluateAirlessTileThermal(c, body, homeTempK, unlockedTechs);
+      if (th.unlocked) {
+        eligible++;
+        if (th.tier === 1 && th.zoneKind === 'polar_psr') earlyPolar++;
+      } else if (th.requiredTech === 'cryo_seals_radiators') {
+        needsTier2 = true;
+      }
+    }
+
+    eligibleTileCount = eligible;
+    earlyPolarTileCount = earlyPolar;
+
+    if (eligible > 0) {
+      canGround = true;
+      groundLockReason = null;
+      groundIsPermanentPreFtlLock = false;
+      unlockActLabel =
+        eligible === totalLandTileCount
+          ? 'Act I'
+          : earlyPolar > 0
+            ? 'Polar / PSR'
+            : 'Act II Tiles';
+    } else {
+      canGround = false;
+      if (needsTier2) {
+        groundIsPermanentPreFtlLock = false;
+        groundLockReason = 'Requires Cryo-Seals & Active Radiators (unlocks polar & subsurface tiles).';
+        unlockActLabel = 'Act II';
+      } else {
+        groundIsPermanentPreFtlLock = true;
+        groundLockReason = 'Requires Closed-Loop Biospheres (Deep Subsurface Tunneling).';
+        unlockActLabel = 'Act III';
+      }
+    }
   } else if (body.surfaceTempK < absMinT || body.surfaceTempK > absMaxT) {
     canGround = false;
     groundIsPermanentPreFtlLock = true;
@@ -103,6 +278,10 @@ export function evaluateBodyAccess(
     aerostatLockReason,
     canOrbital: true, // Stable gravity well allows orbital stations around every body.
     unlockActLabel,
+    isAirlessPerTile,
+    eligibleTileCount,
+    totalLandTileCount,
+    earlyPolarTileCount,
   };
 }
 

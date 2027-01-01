@@ -169,7 +169,7 @@ export function queueOrderWithUpfrontCost(
     const body = state.bodies.find((b) => b.id === order.bodyId);
     const cell = body?.voronoiCells.find((c) => c.id === order.cellId);
     const unlocked = state.factions[factionIdx].unlockedTechs;
-    if (!body || !cell || !evaluateTileClaimReachability(body, cell, factionId, unlocked).allowed) {
+    if (!body || !cell || !evaluateTileClaimReachability(body, cell, factionId, unlocked, state.homeworldTempK).allowed) {
       return state;
     }
   }

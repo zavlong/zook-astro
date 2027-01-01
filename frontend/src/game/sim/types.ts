@@ -1041,4 +1041,9 @@ export interface BodyAccessReport {
   aerostatLockReason: string | null;
   canOrbital: boolean;
   unlockActLabel: string;
+  /** True when airless vacuum body is evaluated per-tile instead of global T_surf. */
+  isAirlessPerTile?: boolean;
+  eligibleTileCount?: number;
+  totalLandTileCount?: number;
+  earlyPolarTileCount?: number;
 }

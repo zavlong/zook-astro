@@ -64,7 +64,12 @@ import {
   getFleetPropulsionSpec,
   isFleetInTransit,
 } from '../sim/fleetTransit';
-import { evaluateBodyAccess, canBuildShipAtBody } from '../sim/habitabilityRules';
+import {
+  canBuildShipAtBody,
+  evaluateAirlessTileThermal,
+  evaluateBodyAccess,
+  isAirlessBody,
+} from '../sim/habitabilityRules';
 import { evaluateSurfaceTwrCapability, getDesignSurfaceSafeAccelG } from '../sim/propulsionFuel';
 import { findBestIdleColonyShip, previewColonizeDispatch } from '../sim/colonization';
 import {
@@ -111,6 +116,7 @@ export interface SelectionCardProps {
   onOpenTerrainEdit?: (bodyId: string, cellId: string) => void;
   onClearFleetRoute?: (fleetId: string) => void;
   onLockCamera?: () => void;
+  onSelectTile?: (bodyId: string, cellId: string) => void;
   onOpenSurface: () => void;
   onOpenShipyard?: (bodyId?: string, tab?: 'active' | 'build' | 'upgrade') => void;
   onOpenShipDesigner?: () => void;
@@ -134,6 +140,7 @@ export function SelectionCard({
   onOpenTerrainEdit,
   onClearFleetRoute,
   onLockCamera,
+  onSelectTile,
   onOpenSurface,
   onOpenShipyard,
   onOpenShipDesigner,
@@ -379,6 +386,46 @@ export function SelectionCard({
               </div>
             </div>
 
+            {access.isAirlessPerTile && (
+              <div
+                data-airless-thermal-summary
+                className="rounded-sm border border-cyan-400/40 bg-cyan-500/10 px-2 py-1.5 flex flex-col gap-1 font-mono text-[9px]"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="uppercase text-cyan-300 font-semibold">Airless Thermal Zones</span>
+                  <span className="text-ink zk-num">
+                    {access.eligibleTileCount ?? 0} / {access.totalLandTileCount ?? 0} open
+                  </span>
+                </div>
+                <div className="text-[8.5px] text-ink-2 leading-snug">
+                  {(access.eligibleTileCount ?? 0) > 0
+                    ? `${access.earlyPolarTileCount ? `${access.earlyPolarTileCount} polar/PSR craters & mild zones open at early dome tier.` : 'Eligible subsurface/thermal tiles open.'} ${(access.totalLandTileCount ?? 0) - (access.eligibleTileCount ?? 0) > 0 ? `${(access.totalLandTileCount ?? 0) - (access.eligibleTileCount ?? 0)} extreme dayside tiles locked.` : ''}`
+                    : access.groundLockReason}
+                </div>
+                <div className="text-[8px] text-ink-3 leading-snug">
+                  Dry regolith insulates subsurface habitats from extreme vacuum day/night swings.
+                </div>
+                {(access.eligibleTileCount ?? 0) > 0 && onSelectTile && (() => {
+                  const firstEligible = body.voronoiCells.find(
+                    (c) =>
+                      !c.isOcean &&
+                      evaluateAirlessTileThermal(c, body, state.homeworldTempK, player.unlockedTechs).unlocked
+                  );
+                  if (!firstEligible) return null;
+                  return (
+                    <Button
+                      size="xs"
+                      variant="accent"
+                      className="mt-0.5 justify-center"
+                      onClick={() => onSelectTile(body.id, firstEligible.id)}
+                    >
+                      Focus Polar / Eligible Tile
+                    </Button>
+                  );
+                })()}
+              </div>
+            )}
+
             {body.voronoiCells.length > 0 && (() => {
               const rollup = computePlanetMacroRollup(body, state);
               return (
@@ -513,10 +560,20 @@ export function SelectionCard({
           const claimQueued = Boolean(claimOrder);
           const buildQueued = Boolean(buildOrder);
           const owner = cell.ownerFactionId ? factionById[cell.ownerFactionId] : null;
+          const airlessThermal =
+            !cell.isOcean && isAirlessBody(body)
+              ? evaluateAirlessTileThermal(cell, body, state.homeworldTempK, player.unlockedTechs)
+              : null;
           const overview = computeTileOverview(cell, body, owner, state);
           const claimCost = computeTileClaimCost(body, cell, player);
           const canAffordClaim = canAfford(player.resources, claimCost);
-          const claimReachability = evaluateTileClaimReachability(body, cell, player.id, player.unlockedTechs);
+          const claimReachability = evaluateTileClaimReachability(
+            body,
+            cell,
+            player.id,
+            player.unlockedTechs,
+            state.homeworldTempK
+          );
           const hasExtremeTech = player.unlockedTechs.includes('extreme_habitats');
           const isUnclaimedLand = access.canGround && !owner;
           const isRivalOwned = Boolean(owner && owner.id !== player.id);
@@ -556,6 +613,44 @@ export function SelectionCard({
 
           return (
             <>
+              {airlessThermal && (
+                <div
+                  data-airless-tile-thermal
+                  className={
+                    airlessThermal.unlocked
+                      ? 'rounded-sm border border-cyan-400/40 bg-cyan-500/10 px-2 py-1.5 flex flex-col gap-0.5 font-mono text-[9px]'
+                      : 'rounded-sm border border-amber-400/45 bg-amber-500/10 px-2 py-1.5 flex flex-col gap-0.5 font-mono text-[9px]'
+                  }
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className={airlessThermal.unlocked ? 'text-cyan-300 font-semibold' : 'text-amber-300 font-semibold'}>
+                      {airlessThermal.zoneLabel}
+                    </span>
+                    <span className="text-[8px] uppercase text-ink-3">
+                      {airlessThermal.unlocked ? `Tier ${airlessThermal.tier} Open` : `Tier ${airlessThermal.tier} Locked`}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2 text-[8.5px] text-ink-2 zk-num">
+                    <span>Subsurface Mean {airlessThermal.subsurfaceTempK} K</span>
+                    <span>Peak Day {airlessThermal.peakDayTempK} K</span>
+                  </div>
+                  {airlessThermal.usesSubsurfaceInsulation && (
+                    <span className="text-[7.5px] text-ink-3 leading-snug">
+                      {airlessThermal.subsurfaceNote}
+                    </span>
+                  )}
+                  {!airlessThermal.unlocked && airlessThermal.lockReason && (
+                    <div
+                      data-airless-thermal-lock
+                      className="text-[8px] text-amber-300 font-semibold flex items-center gap-1 pt-0.5"
+                    >
+                      <Lock className="size-2.5 shrink-0" />
+                      <span>{airlessThermal.lockReason}</span>
+                    </div>
+                  )}
+                </div>
+              )}
+
               {(!cell.isOcean || owner || cell.district || cell.construction) && (
                 <>
                   <div className="grid grid-cols-4 gap-1 text-center font-mono text-[9.5px]">

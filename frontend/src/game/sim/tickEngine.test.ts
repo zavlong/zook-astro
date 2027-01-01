@@ -117,7 +117,12 @@ describe('Zook Astro: Early Space Age — Headless Simulation Engine', () => {
     expect(evaluateBodyAccess(moon, homeworldTempK, homeworldPressureBar, []).canGround).toBe(true);
     expect(evaluateBodyAccess(mars, homeworldTempK, homeworldPressureBar, []).canGround).toBe(true);
     expect(evaluateBodyAccess(ceres, homeworldTempK, homeworldPressureBar, []).canGround).toBe(false);
-    expect(evaluateBodyAccess(mercury, homeworldTempK, homeworldPressureBar, []).canGround).toBe(false);
+    // Airless Mercury is evaluated per-tile (polar/PSR open in Act I; extreme dayside locked until Act II)
+    const mercuryAct1 = evaluateBodyAccess(mercury, homeworldTempK, homeworldPressureBar, []);
+    expect(mercuryAct1.isAirlessPerTile).toBe(true);
+    expect(mercuryAct1.canGround).toBe(true);
+    expect(mercuryAct1.earlyPolarTileCount!).toBeGreaterThan(0);
+    expect(mercuryAct1.eligibleTileCount!).toBeLessThan(mercuryAct1.totalLandTileCount!);
     expect(evaluateBodyAccess(europa, homeworldTempK, homeworldPressureBar, []).canGround).toBe(false);
     expect(evaluateBodyAccess(venus, homeworldTempK, homeworldPressureBar, []).canAerostat).toBe(false);
 

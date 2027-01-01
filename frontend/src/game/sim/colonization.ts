@@ -27,7 +27,7 @@ import {
   getFleetPositionAU,
   isFleetInTransit,
 } from './fleetTransit';
-import { canBuildShipAtBody } from './habitabilityRules';
+import { canBuildShipAtBody, evaluateAirlessTileThermal, isAirlessBody } from './habitabilityRules';
 import { queueOrderWithUpfrontCost } from './orderEscrow';
 import { dirToLatLonDeg, normalizeDir3 } from './planetFieldSampler';
 import { doesTileRequireOxygenGrid } from './simCitySpatial';
@@ -108,12 +108,17 @@ export interface ColonizeDispatchInfo {
 export function isOffWorldNonAdjacentColonizable(
   body: WorldBody,
   cell: VoronoiCell,
-  unlockedTechs?: readonly import('./types').TechId[]
+  unlockedTechs?: readonly import('./types').TechId[],
+  homeTempK = 288
 ): boolean {
   const isHomeworld = Boolean(body.isHomeworld || body.id === 'earth');
   if (isHomeworld) return false;
   if (cell.ownerFactionId !== null) return false;
   if (cell.isOcean && !hasExtremeHabitats(unlockedTechs)) return false;
+  if (!cell.isOcean && isAirlessBody(body)) {
+    const thermal = evaluateAirlessTileThermal(cell, body, homeTempK, unlockedTechs ?? []);
+    if (!thermal.unlocked) return false;
+  }
   return true;
 }
 
@@ -124,10 +129,25 @@ export function previewColonizeDispatch(
   cell: VoronoiCell
 ): ColonizeDispatchInfo {
   const faction = state.factions.find((f) => f.id === factionId);
-  const reach = evaluateTileClaimReachability(body, cell, factionId, faction?.unlockedTechs);
+  const reach = evaluateTileClaimReachability(
+    body,
+    cell,
+    factionId,
+    faction?.unlockedTechs,
+    state.homeworldTempK
+  );
+  const airlessLocked =
+    !cell.isOcean &&
+    isAirlessBody(body) &&
+    !evaluateAirlessTileThermal(cell, body, state.homeworldTempK, faction?.unlockedTechs ?? []).unlocked;
   const isHardBlocked =
-    cell.ownerFactionId !== null || (cell.isOcean && !hasExtremeHabitats(faction?.unlockedTechs));
-  const canUseOffWorldShip = !reach.allowed && !isHardBlocked && isOffWorldNonAdjacentColonizable(body, cell, faction?.unlockedTechs);
+    cell.ownerFactionId !== null ||
+    (cell.isOcean && !hasExtremeHabitats(faction?.unlockedTechs)) ||
+    airlessLocked;
+  const canUseOffWorldShip =
+    !reach.allowed &&
+    !isHardBlocked &&
+    isOffWorldNonAdjacentColonizable(body, cell, faction?.unlockedTechs, state.homeworldTempK);
   if (!reach.allowed && !canUseOffWorldShip) {
     return { mode: 'blocked', label: 'Unreachable', reason: reach.reason };
   }
@@ -194,12 +214,27 @@ export function dispatchColonizeTile(
   if (!body || !cell || !faction) return { state, mode: 'blocked' };
 
   const isFriendlyMigration = cell.ownerFactionId === factionId;
-  const reach = evaluateTileClaimReachability(body, cell, factionId, faction.unlockedTechs);
+  const reach = evaluateTileClaimReachability(
+    body,
+    cell,
+    factionId,
+    faction.unlockedTechs,
+    state.homeworldTempK
+  );
+  const airlessLocked =
+    !cell.isOcean &&
+    !isFriendlyMigration &&
+    isAirlessBody(body) &&
+    !evaluateAirlessTileThermal(cell, body, state.homeworldTempK, faction.unlockedTechs).unlocked;
   const isHardBlocked =
     (cell.ownerFactionId !== null && !isFriendlyMigration) ||
-    (cell.isOcean && !hasExtremeHabitats(faction.unlockedTechs));
+    (cell.isOcean && !hasExtremeHabitats(faction.unlockedTechs)) ||
+    airlessLocked;
   const canUseOffWorldShip =
-    !reach.allowed && !isHardBlocked && !isFriendlyMigration && isOffWorldNonAdjacentColonizable(body, cell, faction.unlockedTechs);
+    !reach.allowed &&
+    !isHardBlocked &&
+    !isFriendlyMigration &&
+    isOffWorldNonAdjacentColonizable(body, cell, faction.unlockedTechs, state.homeworldTempK);
   if ((!isFriendlyMigration && !reach.allowed && !canUseOffWorldShip) || (!isFriendlyMigration && cell.pendingClaim)) {
     return { state, mode: 'blocked' };
   }

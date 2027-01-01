@@ -21,6 +21,7 @@ import {
   type SurfaceGlobeLightingPreset,
 } from '../../components/stargen/surface/rendering/SurfaceGlobe3D';
 import { getEarthLandmassIdAtLatLon, isEarthLandAtLatLon } from '../sim/earthLandMask';
+import { evaluateAirlessTileThermal, isAirlessBody } from '../sim/habitabilityRules';
 import { ICE_FREEZE_MARGIN_K, resolveSolventFreezingK } from '../sim/planetFieldSampler';
 import {
   computeTileHabitability,
@@ -143,7 +144,29 @@ export function GameSurfaceGlobe3D({
     [body, factionById, selectedCellId, queuedCellIds, planetParams.planetSeed, planetRadiusM]
   );
 
-  const effectiveShowVoronoi = showVoronoi || surfaceTileMode !== 'political';
+  const airlessThermalMeta = useMemo(() => {
+    if (!isAirlessBody(body) || body.voronoiCells.length === 0) {
+      return { isAirless: false, hasPartialAccess: false, unlockedById: null as Map<string, boolean> | null };
+    }
+    const unlockedById = new Map<string, boolean>();
+    let eligible = 0;
+    let total = 0;
+    for (const c of body.voronoiCells) {
+      if (c.isOcean) continue;
+      total++;
+      const th = evaluateAirlessTileThermal(c, body, state.homeworldTempK, player.unlockedTechs);
+      unlockedById.set(c.id, th.unlocked);
+      if (th.unlocked) eligible++;
+    }
+    return {
+      isAirless: true,
+      hasPartialAccess: total > 0 && eligible < total,
+      unlockedById,
+    };
+  }, [body, state.homeworldTempK, player.unlockedTechs]);
+
+  const effectiveShowVoronoi =
+    showVoronoi || surfaceTileMode !== 'political' || airlessThermalMeta.hasPartialAccess;
   const hasIceSites = useMemo(
     () => !isEarth && body.voronoiCells.some((c) => Boolean(c.isIce)),
     [isEarth, body.voronoiCells]
@@ -180,13 +203,26 @@ export function GameSurfaceGlobe3D({
         stateCode = isSelected ? 3 : isHovered ? 4 : resInfo.active ? 1 : 0;
         colorHex = resInfo.hex;
       } else {
+        const isAirlessLocked =
+          airlessThermalMeta.hasPartialAccess &&
+          !owner &&
+          !pendingOwner &&
+          !c.isOcean &&
+          airlessThermalMeta.unlockedById?.get(c.id) === false;
+        const isAirlessEligible =
+          airlessThermalMeta.hasPartialAccess &&
+          !owner &&
+          !pendingOwner &&
+          !c.isOcean &&
+          airlessThermalMeta.unlockedById?.get(c.id) === true;
+
         stateCode = isSelected
           ? 3
           : isHovered
             ? 4
             : isQueued
               ? 2
-              : owner
+              : owner || isAirlessEligible
                 ? 1
                 : 0;
         colorHex = owner
@@ -199,9 +235,13 @@ export function GameSurfaceGlobe3D({
                 ? '#e2e8f0'
                 : isQueued
                   ? player.colorHex
-                  : c.isOcean
-                    ? '#3a7cb8'
-                    : '#d6e6f8';
+                  : isAirlessEligible
+                    ? '#22d3ee'
+                    : isAirlessLocked
+                      ? '#7c2d12'
+                      : c.isOcean
+                        ? '#3a7cb8'
+                        : '#d6e6f8';
       }
 
       return {
@@ -222,6 +262,7 @@ export function GameSurfaceGlobe3D({
     player.colorHex,
     surfaceTileMode,
     surfaceResourceFilter,
+    airlessThermalMeta,
   ]);
 
   const primaryOwnerColor = useMemo(() => {
@@ -410,6 +451,7 @@ export function GameSurfaceGlobe3D({
               surfaceResourceFilter={surfaceResourceFilter}
               displayLayer={displayLayer}
               planetSeed={planetParams.planetSeed}
+              homeworldTempK={state.homeworldTempK}
             />
           </div>
         </div>

@@ -24,6 +24,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { getLoadedCustomHeightmap, useCustomSurfaceMapsVersion } from '../../core/rendering/webgpu/planetGen/customSurfaceMapCache';
+import { evaluateAirlessTileThermal, isAirlessBody } from '../sim/habitabilityRules';
 import { isAreaMeasuredPinKind } from '../sim/simCityEngine';
 import {
   computeTileHabitability,
@@ -51,6 +52,7 @@ export interface VoronoiMap2DOverlayProps {
   surfaceResourceFilter?: SurfaceResourceFilter;
   displayLayer: number;
   planetSeed: number;
+  homeworldTempK?: number;
 }
 
 function DistrictGlyph({ district, className }: { district: DistrictType | null; className?: string }) {
@@ -492,6 +494,7 @@ export function VoronoiMap2DOverlay({
   surfaceResourceFilter = 'dominant',
   displayLayer,
   planetSeed,
+  homeworldTempK = 288,
 }: VoronoiMap2DOverlayProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [compactLabels, setCompactLabels] = useState(false);
@@ -640,6 +643,12 @@ export function VoronoiMap2DOverlay({
       const colArr = new Float32Array(MAX_SITES * 4);
       const count = Math.min(body.voronoiCells.length, MAX_SITES);
       const player = factions.find((f) => f.isPlayer);
+      const airlessPartial =
+        surfaceTileMode === 'political' &&
+        isAirlessBody(body) &&
+        body.voronoiCells.some(
+          (vc) => !vc.isOcean && !evaluateAirlessTileThermal(vc, body, homeworldTempK, player?.unlockedTechs ?? []).unlocked
+        );
 
       let hasOcean = false;
       for (let i = 0; i < count; i++) {
@@ -672,6 +681,10 @@ export function VoronoiMap2DOverlay({
           state = isSelected ? 3.0 : isHovered ? 4.0 : resInfo.active ? 1.0 : 0.0;
           colorHex = resInfo.hex;
         } else {
+          const thUnlocked =
+            airlessPartial && !owner && !pendingOwner && !c.isOcean
+              ? evaluateAirlessTileThermal(c, body, homeworldTempK, player?.unlockedTechs ?? []).unlocked
+              : null;
           colorHex = owner
             ? owner.colorHex
             : pendingOwner
@@ -682,10 +695,22 @@ export function VoronoiMap2DOverlay({
                   ? '#e2e8f0'
                   : isQueued
                     ? player?.colorHex ?? '#58c4ff'
-                    : c.isOcean
-                      ? '#3a7cb8'
-                      : '#d6e6f8';
-          state = isSelected ? 3.0 : isHovered ? 4.0 : isQueued ? 2.0 : owner ? 1.0 : 0.0;
+                    : thUnlocked === true
+                      ? '#22d3ee'
+                      : thUnlocked === false
+                        ? '#7c2d12'
+                        : c.isOcean
+                          ? '#3a7cb8'
+                          : '#d6e6f8';
+          state = isSelected
+            ? 3.0
+            : isHovered
+              ? 4.0
+              : isQueued
+                ? 2.0
+                : owner || thUnlocked === true
+                  ? 1.0
+                  : 0.0;
         }
         const [r, g, b] = hexToRgb01(colorHex);
         const ruralKind = districtToRuralKind(c.district);
@@ -731,6 +756,7 @@ export function VoronoiMap2DOverlay({
     surfaceResourceFilter,
     displayLayer,
     planetSeed,
+    homeworldTempK,
     body,
     factions,
     factionById,

@@ -1599,6 +1599,11 @@ export function GameApp() {
               setCenterView('orrery');
               setFocusBodyNonce((n) => n + 1);
             }}
+            onSelectTile={(bId, cId) => {
+              setSelectedBodyId(bId);
+              setCenterView('surface');
+              setSelection({ kind: 'cell', bodyId: bId, cellId: cId });
+            }}
             onOpenSurface={() => handleOpenSurface(selectedBody.id)}
             onOpenShipyard={handleOpenShipyard}
             onOpenShipDesigner={() => setActiveTool('ship_designer')}

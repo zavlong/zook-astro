@@ -9,6 +9,7 @@
  *      target tile is coastal (or sits on a tiny landmass with zero coastal tiles).
  */
 
+import { evaluateAirlessTileThermal, isAirlessBody } from './habitabilityRules';
 import type { TechId, VoronoiCell, WorldBody } from './types';
 
 export const EXTREME_HABITATS_TECH: TechId = 'extreme_habitats';
@@ -48,7 +49,8 @@ export function evaluateTileClaimReachability(
   body: WorldBody,
   cell: VoronoiCell,
   factionId: string,
-  unlockedTechs: readonly TechId[] = []
+  unlockedTechs: readonly TechId[] = [],
+  homeTempK = 288
 ): TileClaimReachability {
   const canExtreme = hasExtremeHabitats(unlockedTechs);
   if (cell.isOcean && !canExtreme) {
@@ -56,6 +58,16 @@ export function evaluateTileClaimReachability(
   }
   if (cell.ownerFactionId !== null) {
     return { allowed: false, mode: 'blocked', reason: 'Tile is already claimed' };
+  }
+  if (!cell.isOcean && isAirlessBody(body)) {
+    const thermal = evaluateAirlessTileThermal(cell, body, homeTempK, unlockedTechs);
+    if (!thermal.unlocked) {
+      return {
+        allowed: false,
+        mode: 'blocked',
+        reason: thermal.lockReason ?? 'Requires thermal shielding tech',
+      };
+    }
   }
 
   const cells = body.voronoiCells;
@@ -154,7 +166,8 @@ export function evaluateTileClaimReachability(
 export function getClaimableCellsForFaction(
   body: WorldBody,
   factionId: string,
-  unlockedTechs: readonly TechId[] = []
+  unlockedTechs: readonly TechId[] = [],
+  homeTempK = 288
 ): VoronoiCell[] {
   const canExtreme = hasExtremeHabitats(unlockedTechs);
   return body.voronoiCells.filter(
@@ -162,6 +175,6 @@ export function getClaimableCellsForFaction(
       (canExtreme || !c.isOcean) &&
       !c.ownerFactionId &&
       !c.construction &&
-      evaluateTileClaimReachability(body, c, factionId, unlockedTechs).allowed
+      evaluateTileClaimReachability(body, c, factionId, unlockedTechs, homeTempK).allowed
   );
 }
