@@ -448,10 +448,11 @@ fn cs_emit_shrub_splats(@builtin(global_invocation_id) gid: vec3<u32>) {
     let shapeOut = select(select(leafShape, 0.16, smp.kind == 1u), 0.22, smp.kind == 2u);
     let alphaOut = clamp(select(0.88, 0.96, smp.kind == 1u) * farFade, 0.0, 1.0);
     let slot = baseSlot + k;
+    let leafFlag = select(0.0, 2.0, smp.kind == 0u && camDist < 90.0 * lodScale);
     splatPosShape[slot] = vec4<f32>(outPos, shapeOut);
     splatAttrs[slot] = SplatAttr(
       vec4<f32>(sc, alphaOut),
-      vec4<u32>(pack2x16float(qFinal.xy), pack2x16float(qFinal.zw), pack2x16float(lit.rg), pack2x16float(vec2<f32>(lit.b, 0.0)))
+      vec4<u32>(pack2x16float(qFinal.xy), pack2x16float(qFinal.zw), pack2x16float(lit.rg), pack2x16float(vec2<f32>(lit.b, leafFlag)))
     );
   }
 }

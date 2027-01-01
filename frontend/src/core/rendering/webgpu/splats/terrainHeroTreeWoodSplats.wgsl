@@ -139,73 +139,8 @@ fn hwWriteSplatRaw(
   );
 }
 
-// Micro-fissured bark plates hugging the exact solid Reverse-Z trunk/bough mesh (NEVER core blobs!).
-fn hwEmitBarkShell(
-  ctx: HwTreeCtx, cursor: ptr<function, u32>, u0: vec3<f32>, u1: vec3<f32>, u2: vec3<f32>,
-  r0Unit: f32, r1Unit: f32, segs: u32, flareBase: f32, bulge: f32, stripN: u32, allowMossLichen: bool
-) {
-  let invN = 1.0 / max(1.0, f32(segs));
-  var prevW = hwUnitToWorld(ctx, u0);
-  for (var i: u32 = 0u; i < segs; i = i + 1u) {
-    let t1 = f32(i + 1u) * invN;
-    let tm = (f32(i) + 0.5) * invN;
-    let nextW = hwUnitToWorld(ctx, hwQuadBez(u0, u1, u2, t1));
-    let diff = nextW - prevW;
-    let rawLen = length(diff);
-    let segLen = max(rawLen, 0.02);
-    let axisX = select(vec3<f32>(0.0, 1.0, 0.0), diff / rawLen, rawLen > 1e-4);
-    let refV = select(vec3<f32>(1.0, 0.0, 0.0), vec3<f32>(0.0, 1.0, 0.0), abs(axisX.y) < 0.88);
-    let axisY = normalize(cross(refV, axisX));
-    let axisZ = normalize(cross(axisX, axisY));
-    let midPos = (prevW + nextW) * 0.5;
-    // Exact mesh radius at tm (matches `terrainTreeMesh.ts` flare/bulge so plates sit crisply on surface!)
-    let flare = flareBase * pow(1.0 - tm, 3.0);
-    let swell = bulge * sin(tm * 3.14159);
-    let rMesh = max(0.015, mix(r0Unit, r1Unit, pow(tm, 0.85)) * (1.0 + flare + swell) * ctx.treeW);
-
-    for (var k: u32 = 0u; k < stripN; k = k + 1u) {
-      let kh = hwHash1(ctx.seed + i * 211u + k * 733u + (*cursor) * 7u);
-      let kh2 = hwHash1(ctx.seed + i * 419u + k * 911u + 13u);
-      let ang = (f32(k) / f32(stripN)) * 6.2831853 + tm * 0.86 + (kh - 0.5) * 0.34;
-      let radDir = normalize(axisY * cos(ang) + axisZ * sin(ang));
-      let tanDir = normalize(cross(radDir, axisX));
-      let qStrip = hwQuatFromBasis(axisX, tanDir, radDir);
-
-      // Classify micro-surface feature: root-collar moss, pale lichen fleck, dark crevice (0.33x), or sunlit lifted bark edge (1.47x)
-      let isMoss = allowMossLichen && tm < 0.34 && kh2 > 0.70 && dot(radDir, ctx.L) < 0.35;
-      let isLichen = allowMossLichen && !isMoss && tm > 0.14 && tm < 0.86 && kh2 > 0.90;
-      let isCrevice = !isMoss && !isLichen && ((k + i) % 2u) == 0u;
-      let radLift = select(select(1.045, 1.012, isCrevice), 1.056, isMoss || isLichen);
-      let axialJit = (kh2 - 0.5) * segLen * 0.38;
-      let stripPos = midPos + axisX * axialJit + radDir * (rMesh * radLift);
-
-      let plateW = max(clamp((rMesh * 6.2831853 / f32(stripN)) * 0.38 * ctx.sizeMul, 0.014, 0.068), ctx.aaFloor * 0.56);
-      // GRAIN = 1.45 elongated along limb axis for crisp vertical fissured bark plates
-      var plateLen = max(clamp(plateW * HW_GRAIN * (1.28 + kh * 0.52), 0.028, min(segLen * 0.62, 0.22)), ctx.aaFloor * 0.74);
-      var plateWOut = select(plateW, plateW * 0.62, isCrevice);
-      var plateThick = max(clamp(plateW * 0.34, 0.007, 0.024), ctx.aaFloor * 0.40);
-
-      var plateCol = ctx.barkCol * select(1.47, 0.33, isCrevice) * (0.90 + kh * 0.22);
-      var plateAO = select(mix(0.84, 1.12, tm * 0.45 + kh * 0.55), mix(0.42, 0.62, kh), isCrevice);
-      if (isMoss) {
-        plateCol = ctx.mossCol * (0.84 + kh * 0.32);
-        plateLen = plateW * 1.12;
-        plateWOut = plateW * 0.96;
-        plateAO = mix(0.72, 0.96, kh);
-      } else if (isLichen) {
-        plateCol = ctx.lichenCol * (0.92 + kh * 0.20);
-        plateLen = plateW * 0.76;
-        plateWOut = plateW * 0.72;
-        plateThick = plateThick * 0.72;
-        plateAO = 1.04;
-      }
-      hwWriteSplatRaw(ctx, cursor, stripPos, HW_BARK_SHAPE, vec3<f32>(plateLen, plateWOut, plateThick), qStrip, normalize(radDir + vec3<f32>(0.0, 0.14, 0.0)), plateCol, plateAO, 0.94);
-    }
-    prevW = nextW;
-  }
-}
-
-// Sinuous curved Level-2 / Level-3 twigs (5-12 mm) + optional terminal bud fleck at tip
+// Zero floating bark shells over the solid Reverse-Z trunk/bough mesh (eliminates Z-fighting/flicker).
+// Sinuous curved Level-2 / Level-3 twigs (5-12 mm) + optional terminal bud fleck at tip.
 fn hwEmitTwigCurve(
   ctx: HwTreeCtx, cursor: ptr<function, u32>, u0: vec3<f32>, u1: vec3<f32>, u2: vec3<f32>,
   r0M: f32, r1M: f32, segs: u32, colA: vec3<f32>, colB: vec3<f32>, ao0: f32, ao1: f32, addBud: bool
@@ -227,7 +162,7 @@ fn hwEmitTwigCurve(
     let axisZ = normalize(cross(axisX, axisY));
     let q = hwQuatFromBasis(axisX, axisY, axisZ);
     let nrm = normalize(vec3<f32>(axisY.x * 0.25 + ctx.L.x * 0.40, 0.54 + abs(axisZ.y) * 0.32, axisY.z * 0.25 + ctx.L.z * 0.40));
-    let jitter = 0.88 + 0.24 * hwHash1(ctx.seed + i * 317u + (*cursor) * 19u);
+    let jitter = 0.88 + 0.24 * hwHash1(ctx.seed + i * 317u + segs * 19u + u32(abs(u0.x * 997.0 + u0.y * 571.0)));
     let sx = max(segLen * 0.58, ctx.aaFloor * 0.90);
     let rSc = max(clamp(mix(r0M, r1M, tm), 0.0045, 0.014) * ctx.sizeMul, ctx.aaFloor * 0.62);
     hwWriteSplatRaw(ctx, cursor, (prevW + nextW) * 0.5, HW_TWIG_SHAPE, vec3<f32>(sx, rSc, rSc), q, nrm, mix(colA, colB, tm) * jitter, mix(ao0, ao1, tm), 0.96);
@@ -271,12 +206,11 @@ fn cs_emit_hero_tree_wood_splats(@builtin(global_invocation_id) gid: vec3<u32>) 
 
   let biome = arch / 3u; let variant = arch % 3u;
   let isUltraClose = camDist < 22.0 * lodScale;
-  let stripN: u32 = select(6u, 8u, isUltraClose);
-  var needCount: u32 = 96u;
-  if (biome == 0u) { needCount = select(204u, 260u, isUltraClose); }
-  else if (biome == 1u) { needCount = select(176u, 272u, isUltraClose); }
-  else if (biome == 2u) { needCount = select(select(168u, 148u, variant == 1u), select(224u, 176u, variant == 1u), isUltraClose); }
-  else if (biome == 3u) { needCount = select(164u, 224u, isUltraClose); }
+  var needCount: u32 = 64u;
+  if (biome == 0u) { needCount = select(116u, 152u, isUltraClose); }
+  else if (biome == 1u) { needCount = select(96u, 136u, isUltraClose); }
+  else if (biome == 2u) { needCount = select(select(96u, 64u, variant == 1u), select(128u, 76u, variant == 1u), isUltraClose); }
+  else if (biome == 3u) { needCount = select(88u, 116u, isUltraClose); }
 
   let baseSlot = atomicAdd(&emittedCount, needCount);
   if (baseSlot >= capLimit) { return; }
@@ -353,9 +287,7 @@ fn cs_emit_hero_tree_wood_splats(@builtin(global_invocation_id) gid: vec3<u32>) 
   if (biome == 0u) {
     let lean = select(select(0.02, -0.04, variant == 1u), 0.075, variant == 2u);
     let wMul = select(select(1.02, 1.24, variant == 1u), 0.90, variant == 2u);
-    let r0 = select(0.056, 0.062, variant == 1u);
     let tP0 = vec3<f32>(0.0, -0.01, 0.0); let tP1 = vec3<f32>(lean * 0.52 + 0.014, 0.48, -0.010); let tP2 = vec3<f32>(lean, 0.96, 0.0);
-    hwEmitBarkShell(ctx, &cursor, tP0, tP1, tP2, r0, 0.008, 14u, 0.32, 0.0, stripN, true);
     for (var tier: u32 = 0u; tier < 5u; tier = tier + 1u) {
       let ty = 0.20 + f32(tier) * 0.132; let tr = (0.22 - f32(tier) * 0.029) * wMul;
       let tC = hwQuadBez(tP0, tP1, tP2, clamp((ty + 0.01) / 0.97, 0.0, 1.0));
@@ -377,18 +309,14 @@ fn cs_emit_hero_tree_wood_splats(@builtin(global_invocation_id) gid: vec3<u32>) 
     }
   } else if (biome == 1u) {
     let forkH = select(select(0.42, 0.46, variant == 1u), 0.34, variant == 2u);
-    let r0 = select(select(0.072, 0.062, variant == 1u), 0.054, variant == 2u);
     let swayX = select(select(0.025, 0.045, variant == 1u), -0.050, variant == 2u);
     let limbN = select(5u, 4u, variant == 2u);
     let spread = select(select(0.31, 0.26, variant == 1u), 0.25, variant == 2u);
     let crownY = select(select(0.68, 0.72, variant == 1u), 0.70, variant == 2u);
-    let forkPt = vec3<f32>(swayX, forkH, 0.0);
-    hwEmitBarkShell(ctx, &cursor, vec3<f32>(0.0, -0.01, 0.0), vec3<f32>(swayX * 0.45 + 0.020, forkH * 0.52, -0.016), forkPt, r0, r0 * 0.56, 14u, 0.32, 0.0, stripN, true);
     for (var li: u32 = 0u; li < limbN; li = li + 1u) {
       let a = rot + (f32(li) / f32(limbN)) * 6.2831853;
       let pMid = vec3<f32>(swayX + cos(a) * spread * 0.52, forkH + (crownY - forkH) * 0.58, sin(a) * spread * 0.52);
       let pEnd = vec3<f32>(swayX + cos(a) * spread, crownY - 0.03 + f32(li % 2u) * 0.06, sin(a) * spread);
-      if (isUltraClose) { hwEmitBarkShell(ctx, &cursor, vec3<f32>(swayX, forkH * 0.92, 0.0), pMid, pEnd, r0 * 0.44, 0.012, 3u, 0.0, 0.0, 4u, false); }
       let s0 = mix(pMid, pEnd, 0.28);
       for (var si: u32 = 0u; si < 2u; si = si + 1u) {
         let a2 = a + select(-0.56, 0.56, si == 0u);
@@ -407,7 +335,6 @@ fn cs_emit_hero_tree_wood_splats(@builtin(global_invocation_id) gid: vec3<u32>) 
   } else if (biome == 2u) {
     if (variant == 1u) {
       let top = vec3<f32>(0.138, 0.80, -0.028);
-      hwEmitBarkShell(ctx, &cursor, vec3<f32>(0.0, -0.01, 0.0), vec3<f32>(0.11, 0.42, -0.008), top, 0.056, 0.026, 14u, 0.26, 0.0, stripN, true);
       for (var fi: u32 = 0u; fi < 10u; fi = fi + 1u) {
         let a = rot + (f32(fi) / 10.0) * 6.2831853; let rise = select(0.05, 0.11, (fi % 2u) == 0u);
         let fEnd = top + vec3<f32>(cos(a) * 0.39, rise * 0.42 - 0.15, sin(a) * 0.39);
@@ -416,13 +343,10 @@ fn cs_emit_hero_tree_wood_splats(@builtin(global_invocation_id) gid: vec3<u32>) 
       }
     } else {
       let leanX = select(0.03, -0.04, variant == 2u); let topY = select(0.70, 0.74, variant == 2u);
-      let r0 = select(0.062, 0.068, variant == 2u); let crownPt = vec3<f32>(leanX, topY, 0.0);
-      hwEmitBarkShell(ctx, &cursor, vec3<f32>(0.0, -0.01, 0.0), vec3<f32>(leanX * 0.55, topY * 0.50, 0.015), crownPt, r0, r0 * 0.46, 14u, 0.34, 0.0, stripN, true);
       for (var bi: u32 = 0u; bi < 5u; bi = bi + 1u) {
         let a = rot + (f32(bi) / 5.0) * 6.2831853; let reach = 0.28 + f32(bi % 2u) * 0.045;
         let bMid = vec3<f32>(leanX + cos(a) * reach * 0.54, topY + 0.055, sin(a) * reach * 0.54);
         let bEnd = vec3<f32>(leanX + cos(a) * reach, topY + 0.05 + f32(bi % 2u) * 0.045, sin(a) * reach);
-        if (isUltraClose) { hwEmitBarkShell(ctx, &cursor, vec3<f32>(leanX, topY - 0.06, 0.0), bMid, bEnd, r0 * 0.38, 0.011, 3u, 0.0, 0.0, 3u, false); }
         for (var ti: u32 = 0u; ti < 2u; ti = ti + 1u) {
           let ta = a + select(-0.48, 0.48, ti == 0u);
           let tEnd = bEnd + vec3<f32>(cos(ta) * 0.088, 0.056, sin(ta) * 0.088);
@@ -439,17 +363,12 @@ fn cs_emit_hero_tree_wood_splats(@builtin(global_invocation_id) gid: vec3<u32>) 
     let isBaobab = variant == 1u;
     let leanX = select(select(-0.03, 0.03, isBaobab), 0.05, variant == 2u);
     let forkY = select(0.45, 0.60, isBaobab);
-    let r0 = select(select(0.052, 0.106, isBaobab), 0.048, variant == 2u);
-    let forkPt = vec3<f32>(leanX, forkY, 0.0);
-    let midPt = select(vec3<f32>(leanX * 0.6 - 0.022, forkY * 0.52, 0.020), vec3<f32>(leanX * 0.5, forkY * 0.5, 0.012), isBaobab);
-    hwEmitBarkShell(ctx, &cursor, vec3<f32>(0.0, -0.01, 0.0), midPt, forkPt, r0, r0 * select(0.58, 0.68, isBaobab), 14u, 0.28, select(0.0, 0.34, isBaobab), stripN, true);
     let rOut = select(select(0.32, 0.24, isBaobab), 0.27, variant == 2u);
     for (var bi: u32 = 0u; bi < 5u; bi = bi + 1u) {
       let a = rot + (f32(bi) / 5.0) * 6.2831853;
       let hOut = select(select(0.69 + f32(bi % 2u) * 0.045, 0.81, variant == 2u && (bi % 2u) == 0u), 0.80 + f32(bi % 2u) * 0.04, isBaobab);
       let bMid = vec3<f32>(leanX + cos(a) * rOut * 0.54, forkY + (hOut - forkY) * select(0.72, 0.55, isBaobab), sin(a) * rOut * 0.54);
       let bEnd = vec3<f32>(leanX + cos(a) * rOut, hOut, sin(a) * rOut);
-      if (isUltraClose) { hwEmitBarkShell(ctx, &cursor, vec3<f32>(leanX, forkY * 0.92, 0.0), bMid, bEnd, r0 * select(0.40, 0.38, isBaobab), 0.011, 3u, 0.0, 0.0, 3u, false); }
       for (var si: u32 = 0u; si < 2u; si = si + 1u) {
         let a2 = a + select(-0.52, 0.52, si == 0u);
         let fEnd = bMid + vec3<f32>(cos(a2) * select(0.155, 0.11, isBaobab), select(0.08, 0.12, isBaobab), sin(a2) * select(0.155, 0.11, isBaobab));
@@ -465,9 +384,7 @@ fn cs_emit_hero_tree_wood_splats(@builtin(global_invocation_id) gid: vec3<u32>) 
     for (var si: u32 = 0u; si < stemN; si = si + 1u) {
       let a = rot + (f32(si) / f32(stemN)) * 6.2831853;
       let sH = 0.32 + f32(variant) * 0.035 + f32(si % 2u) * 0.045;
-      let sMid = vec3<f32>(cos(a + 0.22) * 0.11, sH * 0.56, sin(a + 0.22) * 0.11);
       let sEnd = vec3<f32>(cos(a) * 0.22, sH, sin(a) * 0.22);
-      hwEmitBarkShell(ctx, &cursor, vec3<f32>(0.0, -0.01, 0.0), sMid, sEnd, 0.030, 0.010, 3u, 0.22, 0.0, 3u, si < 2u);
       for (var ti: u32 = 0u; ti < 2u; ti = ti + 1u) {
         let ta = a + select(-0.55, 0.55, ti == 0u);
         let t0 = sEnd + vec3<f32>(cos(ta) * 0.10, 0.105, sin(ta) * 0.10);

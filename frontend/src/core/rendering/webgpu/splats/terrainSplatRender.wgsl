@@ -61,7 +61,6 @@ fn vs_splat_render(
 
   let alpha = ar.x;
   let supportRadius = max(ar.y, 1.0);
-  let kernelPower = max(bk.y, 0.0);
 
   let corner = quadCorners[vid];
   let localSigma = corner * supportRadius;
@@ -71,7 +70,7 @@ fn vs_splat_render(
   out.pos = vec4<f32>(sp.ndcX + ndcOffset.x, sp.ndcY + ndcOffset.y, sp.ndcZ, 1.0);
   out.localSigma = localSigma;
   out.colorRgb = vec3<f32>(rg.x, rg.y, bk.x);
-  out.kernelInfo = vec3<f32>(alpha, kernelPower, supportRadius * supportRadius);
+  out.kernelInfo = vec3<f32>(alpha, bk.y, supportRadius * supportRadius);
   return out;
 }
 
@@ -84,10 +83,33 @@ fn fs_splat_render(in: SplatVSOut) -> @location(0) vec4<f32> {
   }
 
   let baseAlpha = in.kernelInfo.x;
-  let kernelPower = in.kernelInfo.y;
+  let rawKP = in.kernelInfo.y;
+  let isLeaf = rawKP < -0.01;
+  let kernelPower = select(max(rawKP, 0.0), -rawKP, isLeaf);
+  var r2Eval = r2;
+  var shadeMul = 1.0;
+  if (isLeaf) {
+    let supR = sqrt(max(supportRadiusSq, 1.0));
+    let uL = clamp(in.localSigma.x / supR, -1.0, 1.0);
+    let aU = abs(uL);
+    let marginEnv = max(1e-4, 1.0 - aU * aU);
+    // Pointed acuminate leaf tip & tapered petiole base + subtle botanical margin serration
+    let serrate = 1.0 + 0.14 * sin(aU * 18.0) * marginEnv;
+    let taper = clamp(pow(marginEnv, 0.70) * serrate, 0.06, 1.14);
+    let sy = in.localSigma.y / taper;
+    r2Eval = in.localSigma.x * in.localSigma.x + sy * sy;
+    if (r2Eval >= supportRadiusSq) {
+      discard;
+    }
+    // Translucent central midrib + subtle chevron lateral veins + gentle margin depth
+    let vAbs = abs(in.localSigma.y);
+    let midrib = exp(-vAbs * 7.5) * marginEnv;
+    let latVein = pow(max(0.0, sin((uL * 13.0 - vAbs * 4.2) * 3.14159)), 6.0) * (1.0 - aU * 0.85) * smoothstep(0.04, 0.32, vAbs);
+    shadeMul = clamp(0.90 + 0.18 * midrib + 0.08 * latVein - 0.10 * (r2Eval / max(supportRadiusSq, 1.0)), 0.72, 1.24);
+  }
 
   // Exact GSL flat-top super-Gaussian kernel (Metal/Dawn NaN-safe at r2 -> 0)
-  var kW = exp(-0.5 * r2);
+  var kW = exp(-0.5 * r2Eval);
   if (kernelPower > 0.01) {
     if (kW >= 0.999999) {
       kW = 1.0;
@@ -98,7 +120,7 @@ fn fs_splat_render(in: SplatVSOut) -> @location(0) vec4<f32> {
 
   // Rim fade inside outer 18% of supportRadiusSq so quad edges never hard-clip.
   let rimStart = supportRadiusSq * 0.82;
-  let rimT = clamp((r2 - rimStart) / max(supportRadiusSq - rimStart, 1e-4), 0.0, 1.0);
+  let rimT = clamp((r2Eval - rimStart) / max(supportRadiusSq - rimStart, 1e-4), 0.0, 1.0);
   let edgeFade = 1.0 - rimT * rimT * (3.0 - 2.0 * rimT);
 
   let outAlpha = clamp(baseAlpha * kW * edgeFade, 0.0, 1.0);
@@ -108,5 +130,5 @@ fn fs_splat_render(in: SplatVSOut) -> @location(0) vec4<f32> {
   }
 
   // Premultiplied linear HDR output for (one, one-minus-src-alpha) compositing.
-  return vec4<f32>(in.colorRgb * outAlpha, outAlpha);
+  return vec4<f32>(in.colorRgb * shadeMul * outAlpha, outAlpha);
 }

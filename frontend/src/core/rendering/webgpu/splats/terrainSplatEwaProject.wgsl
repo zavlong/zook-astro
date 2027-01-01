@@ -262,6 +262,8 @@ fn cs_ewa_project(
     return;
   }
 
+  let isBotanicalLeaf = bf.y > 1.5;
+  let packedKP = select(kernelPower, -max(kernelPower, 0.08), isBotanicalLeaf);
   projectedSplats[slot] = ProjectedSplat(
     ndcX,
     ndcY,
@@ -269,7 +271,7 @@ fn cs_ewa_project(
     pack2x16float(axis1Ndc),
     pack2x16float(axis2Ndc),
     pack2x16float(clamp(rg, vec2<f32>(0.0), vec2<f32>(65000.0))),
-    pack2x16float(vec2<f32>(clamp(bf.x, 0.0, 65000.0), kernelPower)),
+    pack2x16float(vec2<f32>(clamp(bf.x, 0.0, 65000.0), packedKP)),
     pack2x16float(vec2<f32>(alphaOut, supportRadius))
   );
 

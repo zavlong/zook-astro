@@ -201,8 +201,8 @@ fn tcEmitTreeCanopy(treeIdx: u32, arch: u32, sliceIdx: u32, isLod0Pass: bool) {
   let dNorm = max(1.0, camDist / (18.0 * lodScale));
   let rawCount = f32(heroMax) * pow(budgetScale, 0.22) / pow(dNorm, 1.75);
   let splatCount = clamp(u32(rawCount + 0.5), farMin, heroMax);
-  let lodScaleBoost = clamp(0.96 * pow(16384.0 / max(f32(splatCount), 1.0), 0.39), 0.92, 10.5);
-  let leafShape = mix(0.62, 0.10, smoothstep(22.0 * lodScale, 260.0 * lodScale, camDist));
+  let lodScaleBoost = clamp(0.72 * pow(16384.0 / max(f32(splatCount), 1.0), 0.41), 0.70, 10.5);
+  let leafShape = mix(0.28, 0.08, smoothstep(22.0 * lodScale, 260.0 * lodScale, camDist));
   let farVol = smoothstep(80.0 * lodScale, 320.0 * lodScale, camDist);
 
   let slices = select(4u, 32u, isLod0Pass);
@@ -257,7 +257,7 @@ fn tcEmitTreeCanopy(treeIdx: u32, arch: u32, sliceIdx: u32, isLod0Pass: bool) {
   let sunSlope = vec2<f32>(u.sunDir.x, -u.sunDir.z) * se.shadowOriginSpan.w;
 
   let allowDrift = isLod0Pass && camDist < 22.0 * lodScale && atmo > 0.05 && biome != 0u;
-  let driftMod = select(4u, 2u, windStr > 1.15);
+  let driftMod = select(8u, 5u, windStr > 1.15);
   let tmplBase = arch * TREE_TEMPLATE_SPLATS_PER_ARCH;
   let seedBase = arch * 196613u + treeIdx * 4099u;
   let glossyTropical = biome == 2u && variant != 1u;
@@ -302,7 +302,7 @@ fn tcEmitTreeCanopy(treeIdx: u32, arch: u32, sliceIdx: u32, isLod0Pass: bool) {
     let outPos = anchorPos + tcRotY(lp, cy, sy);
     let sightVec = outPos + u.tileRelCam.xyz;
     if (isDrifting) {
-      driftFade = driftFade * smoothstep(2.6, 4.8, length(sightVec));
+      driftFade = driftFade * smoothstep(3.2, 6.2, length(sightVec));
     }
 
     let leanVec = vec3<f32>(clamp(swayEff.z * leanInv, -0.55, 0.55), 0.0, clamp(-swayEff.x * leanInv, -0.55, 0.55));
@@ -344,7 +344,7 @@ fn tcEmitTreeCanopy(treeIdx: u32, arch: u32, sliceIdx: u32, isLod0Pass: bool) {
       alphaOut = 0.96 * distAlphaFade;
     } else {
       let scRaw = uScale * leafScaleFactor;
-      let sc = vec3<f32>(scRaw.x, mix(scRaw.y, scRaw.x * 0.82, farVol), mix(scRaw.z, scRaw.x * 0.62, farVol));
+      let sc = vec3<f32>(scRaw.x, mix(scRaw.y, scRaw.x * 0.82, farVol), mix(scRaw.z, scRaw.x * 0.62, farVol)) * select(1.0, 0.45, isDrifting);
       outScale = vec3<f32>(max(sc.x, aaFloor * 1.15), max(sc.y, aaFloor * 0.85), max(sc.z, aaFloor * 0.42));
       let crownAO = clamp(mix(0.18, 1.15, radialDepth) * (0.90 + 0.20 * clamp((uPos.y - 0.14) * 1.15, 0.0, 1.0)), 0.18, 1.22);
       let shadeHue = mix(vec3<f32>(0.68, 0.92, 0.86), vec3<f32>(1.26, 1.08, 0.60), clamp(leafHash01 * 0.58 + radialDepth * 0.42, 0.0, 1.0));
@@ -375,10 +375,11 @@ fn tcEmitTreeCanopy(treeIdx: u32, arch: u32, sliceIdx: u32, isLod0Pass: bool) {
 
     lit = clamp(mix(max(lit, vec3<f32>(0.0)), atmoFogColor, expFogT), vec3<f32>(0.0), vec3<f32>(16.0));
     let slot = baseSlot + k;
+    let leafFlag = select(0.0, 2.0, !isWood && camDist < 120.0 * lodScale);
     splatPosShape[slot] = vec4<f32>(outPos, shapeAmt);
     splatAttrs[slot] = SplatAttr(
       vec4<f32>(max(outScale, vec3<f32>(0.002)), clamp(alphaOut, 0.0, 1.0)),
-      vec4<u32>(pack2x16float(qFinal.xy), pack2x16float(qFinal.zw), pack2x16float(lit.rg), pack2x16float(vec2<f32>(lit.b, 0.0)))
+      vec4<u32>(pack2x16float(qFinal.xy), pack2x16float(qFinal.zw), pack2x16float(lit.rg), pack2x16float(vec2<f32>(lit.b, leafFlag)))
     );
   }
 }

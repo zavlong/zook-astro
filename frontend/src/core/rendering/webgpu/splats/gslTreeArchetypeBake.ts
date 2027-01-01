@@ -73,7 +73,7 @@ function createWorkspace() {
     lPos: new Float32Array(LEAF_PER_ARCH * 4), lAttr: new Uint32Array(LEAF_PER_ARCH * 4),
     orderW: new Int32Array(WOOD_PER_ARCH), orderL: new Int32Array(LEAF_PER_ARCH),
     sCnt: new Int32Array(STRATA_COUNT), sOff: new Int32Array(STRATA_COUNT), sCur: new Int32Array(STRATA_COUNT),
-    buckets: new Int32Array(LEAF_PER_ARCH), sIds: new Uint8Array(LEAF_PER_ARCH),
+    buckets: new Int32Array(LEAF_PER_ARCH), uOrder: new Int32Array(LEAF_PER_ARCH), sIds: new Uint8Array(LEAF_PER_ARCH),
     wCnt: new Int32Array(LOD_WAVES), wOff: new Int32Array(LOD_WAVES), wCur: new Int32Array(LOD_WAVES),
     waves: new Uint8Array(LEAF_PER_ARCH),
   };
@@ -405,10 +405,10 @@ function emitPairedLeafFans(ws: BakeWorkspace, rng: FastRng, st: ArchStyle): voi
         const pitch = fanPitch - Math.abs(lOff) * 0.055 + rng.range(-0.08, 0.08);
         let dx = sx * ca + fsx * sa + fux * pitch, dy = sy * ca + fsy * sa + fuy * pitch, dz = sz * ca + fsz * sa + fuz * pitch;
         const dInv = 1 / (Math.hypot(dx, dy, dz) || 1); dx *= dInv; dy *= dInv; dz *= dInv;
-        const reach = baseLen * lm * 1.14, px = bx + dx * reach, py = by + dy * reach, pz = bz + dz * reach;
+        const reach = baseLen * lm * 0.64, px = bx + dx * reach, py = by + dy * reach, pz = bz + dz * reach;
         const depth = evalRadialDepth(st, px, py, pz), accFlag = depth > st.accD && rng.next() < st.accP;
         const scX = clamp(baseLen * lm, 0.007, 0.015);
-        const scY = clamp(baseWid * (0.76 + 0.24 * lm) * (accFlag && st.biome === 4 ? 1.14 : 1.0), 0.0030, 0.0068);
+        const scY = clamp(baseWid * (0.76 + 0.24 * lm) * (accFlag && st.biome === 4 ? 1.14 : 1.0), 0.0030, 0.0050);
         writeSplat(ws.lPos, ws.lAttr, written++, px, py, pz, accFlag ? 2 + depth : depth, dx, dy, dz,
           lOff * st.dihedral + fanTwist, scX, scY, rng.range(st.tMin, st.tMax), clamp(fanHash + rng.range(-0.07, 0.07), 0, 1));
       }
@@ -423,30 +423,42 @@ function shuffleRange(arr: Int32Array, start: number, len: number, rng: FastRng)
   }
 }
 
-/** Proportional 256-wave spatial stratified permutation preserving exact 3D density in every prefix. */
+/** Proportional 256-wave spatial stratified permutation keeping multi-lobe leaf fans indivisible. */
 function buildStratifiedOrder(
-  ws: BakeWorkspace, rng: FastRng, posBuf: Float32Array, count: number, outOrder: Int32Array, cx: number, cz: number
+  ws: BakeWorkspace, rng: FastRng, posBuf: Float32Array, count: number, outOrder: Int32Array, cx: number, cz: number, groupSize = 1
 ): void {
   let yMin = 1, yMax = 0;
   for (let i = 0; i < count; i++) { const y = posBuf[i * 4 + 1]; if (y < yMin) yMin = y; if (y > yMax) yMax = y; }
   const invY = 1 / Math.max(0.02, yMax - yMin);
+  const unitCount = Math.floor(count / groupSize), tailStart = unitCount * groupSize;
   ws.sCnt.fill(0);
-  for (let i = 0; i < count; i++) {
-    const o = i * 4, az = Math.min(STRATA_AZ - 1, Math.floor(((Math.atan2(posBuf[o + 2] - cz, posBuf[o] - cx) + Math.PI) / TAU) * STRATA_AZ));
+  for (let u = 0; u < unitCount; u++) {
+    const o = u * groupSize * 4, az = Math.min(STRATA_AZ - 1, Math.floor(((Math.atan2(posBuf[o + 2] - cz, posBuf[o] - cx) + Math.PI) / TAU) * STRATA_AZ));
     const s = Math.min(STRATA_Y - 1, Math.floor((posBuf[o + 1] - yMin) * invY * STRATA_Y)) * STRATA_AZ + az;
-    ws.sIds[i] = s; ws.sCnt[s]++;
+    ws.sIds[u] = s; ws.sCnt[s]++;
   }
   for (let s = 0, off = 0; s < STRATA_COUNT; s++) { ws.sOff[s] = off; ws.sCur[s] = off; off += ws.sCnt[s]; }
-  for (let i = 0; i < count; i++) ws.buckets[ws.sCur[ws.sIds[i]]++] = i;
+  for (let u = 0; u < unitCount; u++) ws.buckets[ws.sCur[ws.sIds[u]]++] = u;
+  const waves = groupSize > 1 ? Math.max(1, Math.round(unitCount / 220)) : LOD_WAVES;
   ws.wCnt.fill(0);
   for (let s = 0; s < STRATA_COUNT; s++) {
     const start = ws.sOff[s], len = ws.sCnt[s], ph = rng.next();
     shuffleRange(ws.buckets, start, len, rng);
-    for (let k = 0; k < len; k++) { const w = Math.min(LOD_WAVES - 1, Math.floor(((k + ph) / len) * LOD_WAVES)); ws.waves[start + k] = w; ws.wCnt[w]++; }
+    for (let k = 0; k < len; k++) { const w = Math.min(waves - 1, Math.floor(((k + ph) / len) * waves)); ws.waves[start + k] = w; ws.wCnt[w]++; }
   }
-  for (let w = 0, wOff = 0; w < LOD_WAVES; w++) { ws.wOff[w] = wOff; ws.wCur[w] = wOff; wOff += ws.wCnt[w]; }
-  for (let i = 0; i < count; i++) outOrder[ws.wCur[ws.waves[i]]++] = ws.buckets[i];
-  for (let w = 0; w < LOD_WAVES; w++) shuffleRange(outOrder, ws.wOff[w], ws.wCnt[w], rng);
+  for (let w = 0, wOff = 0; w < waves; w++) { ws.wOff[w] = wOff; ws.wCur[w] = wOff; wOff += ws.wCnt[w]; }
+  for (let u = 0; u < unitCount; u++) ws.uOrder[ws.wCur[ws.waves[u]]++] = ws.buckets[u];
+  for (let w = 0; w < waves; w++) shuffleRange(ws.uOrder, ws.wOff[w], ws.wCnt[w], rng);
+  let out = 0;
+  if (groupSize > 1) {
+    const w0Len = ws.wCnt[0], midLobe = Math.floor(groupSize / 2);
+    for (let u = 0; u < w0Len; u++) outOrder[out++] = ws.uOrder[u] * groupSize + midLobe;
+    for (let u = 0; u < w0Len; u++) { const b = ws.uOrder[u] * groupSize; for (let g = 0; g < groupSize; g++) if (g !== midLobe) outOrder[out++] = b + g; }
+    for (let u = w0Len; u < unitCount; u++) { const b = ws.uOrder[u] * groupSize; for (let g = 0; g < groupSize; g++) outOrder[out++] = b + g; }
+  } else {
+    for (let u = 0; u < unitCount; u++) outOrder[out++] = ws.uOrder[u];
+  }
+  for (let i = tailStart; i < count; i++) outOrder[out++] = i;
 }
 
 export function bakeTreeArchetypeTemplates(): TreeArchetypeTemplateData {
@@ -455,16 +467,24 @@ export function bakeTreeArchetypeTemplates(): TreeArchetypeTemplateData {
   for (let arch = 0; arch < ARCH_COUNT; arch++) {
     const rng = new FastRng((arch + 1) * 0x45d9f3b + 0x1337beef);
     const style = buildArchetypeTwigs(ws, rng, Math.floor(arch / 3), arch % 3);
+    const leafGrp = style.biome === 2 && style.variant === 1 ? 4 : 5;
     emitTwigWood(ws, rng);
     emitPairedLeafFans(ws, rng, style);
-    buildStratifiedOrder(ws, rng, ws.wPos, WOOD_PER_ARCH, ws.orderW, style.cx, style.cz);
-    buildStratifiedOrder(ws, rng, ws.lPos, LEAF_PER_ARCH, ws.orderL, style.cx, style.cz);
+    buildStratifiedOrder(ws, rng, ws.wPos, WOOD_PER_ARCH, ws.orderW, style.cx, style.cz, 1);
+    buildStratifiedOrder(ws, rng, ws.lPos, LEAF_PER_ARCH, ws.orderL, style.cx, style.cz, leafGrp);
     const baseSlot = arch * TREE_TEMPLATE_SPLATS_PER_ARCH;
-    for (let i = 0, wi = 0, li = 0; i < TREE_TEMPLATE_SPLATS_PER_ARCH; i++) {
+    for (let i = 0, wi = 0, li = 0; i < TREE_TEMPLATE_SPLATS_PER_ARCH; ) {
       const pickW = wi < WOOD_PER_ARCH && (li >= LEAF_PER_ARCH || wi * TREE_TEMPLATE_SPLATS_PER_ARCH <= i * WOOD_PER_ARCH);
-      const srcP = pickW ? ws.wPos : ws.lPos, srcA = pickW ? ws.wAttr : ws.lAttr;
-      const sOff = (pickW ? ws.orderW[wi++] : ws.orderL[li++]) * 4, dOff = (baseSlot + i) * 4;
-      for (let c = 0; c < 4; c++) { posMeta[dOff + c] = srcP[sOff + c]; attrs[dOff + c] = srcA[sOff + c]; }
+      if (pickW) {
+        const sOff = ws.orderW[wi++] * 4, dOff = (baseSlot + i++) * 4;
+        for (let c = 0; c < 4; c++) { posMeta[dOff + c] = ws.wPos[sOff + c]; attrs[dOff + c] = ws.wAttr[sOff + c]; }
+      } else {
+        const burst = Math.min(i < 256 ? 1 : leafGrp, LEAF_PER_ARCH - li, TREE_TEMPLATE_SPLATS_PER_ARCH - i);
+        for (let b = 0; b < burst; b++) {
+          const sOff = ws.orderL[li++] * 4, dOff = (baseSlot + i++) * 4;
+          for (let c = 0; c < 4; c++) { posMeta[dOff + c] = ws.lPos[sOff + c]; attrs[dOff + c] = ws.lAttr[sOff + c]; }
+        }
+      }
     }
   }
   return { posMeta, attrs, splatsPerArch: TREE_TEMPLATE_SPLATS_PER_ARCH, totalSplats: TREE_TEMPLATE_TOTAL_SPLATS };
