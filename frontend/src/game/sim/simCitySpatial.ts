@@ -250,7 +250,8 @@ export function validateRoadPath(
 export function computeUtilityLineCost(
   points: readonly [number, number, number][],
   kind: SurfaceUtilityKind,
-  resolvedRadiusM: number
+  resolvedRadiusM: number,
+  underground = false
 ): { lengthKm: number; cost: Partial<ResourceMap>; days: number } {
   const R = Math.max(1000, resolvedRadiusM);
   let lenRad = 0;
@@ -262,16 +263,18 @@ export function computeUtilityLineCost(
     kind === 'oxygen_pipe'
       ? { alloys: 1.0, polymers: 1.2, money: 2.4 }
       : { alloys: 0.8, electronics: 0.6, money: 2.0 };
+  const costMult = underground ? 1.45 : 1.0;
   const cost: Partial<ResourceMap> = {};
   for (const [k, v] of Object.entries(perKm)) {
     if (typeof v === 'number' && v > 0) {
-      cost[k as GameResourceKey] = Math.max(1, Math.round(v * lengthKm * 10) / 10);
+      cost[k as GameResourceKey] = Math.max(1, Math.round(v * lengthKm * costMult * 10) / 10);
     }
   }
-  const days =
+  const baseDays =
     kind === 'oxygen_pipe'
-      ? Math.max(4, Math.min(30, Math.round(lengthKm * 4)))
-      : Math.max(3, Math.min(25, Math.round(lengthKm * 3)));
+      ? lengthKm * 4
+      : lengthKm * 3;
+  const days = Math.max(3, Math.min(38, Math.round(baseDays * (underground ? 1.35 : 1.0))));
   return { lengthKm, cost, days };
 }
 

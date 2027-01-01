@@ -40,7 +40,12 @@ import {
 } from './simCitySpatial';
 import { computeTileOverview } from './tileOverview';
 import { buildPlanetParamsForBody } from '../../core/rendering/webgpu/planetGen/planetParamsBuilder';
-import { ROAD_TYPE_CAUSEWAY, ROAD_TYPE_TUNNEL } from '../../core/rendering/webgpu/planetGen/planetCityRoads';
+import {
+  ROAD_TYPE_CAUSEWAY,
+  ROAD_TYPE_OXYGEN_UNDERGROUND,
+  ROAD_TYPE_POWER_UNDERGROUND,
+  ROAD_TYPE_TUNNEL,
+} from '../../core/rendering/webgpu/planetGen/planetCityRoads';
 import {
   buildPregeneratedCityPins,
   buildSurfacePinRoadNetwork,
@@ -942,5 +947,32 @@ describe('SimCity Phase 1 — area-measured districts, escrow, blueprints, const
     expect(oreEval.suitable).toBe(true);
     expect(oreEval.sitingBonusPct).toBeGreaterThanOrEqual(10);
     expect(oreEval.sitingBonusPct).toBeLessThanOrEqual(35);
+
+    // 6. Underground Power & O₂ lines: higher cost, underground road types, still connect & 100% refund
+    const surfCost = pAdd.paidCost?.money ?? 0;
+    const ugPow = placeSimCityUtilityWithEscrow(rAdd.state, player.id, mars.id, marsLand.id, [marsDir, offDir], {
+      kind: 'power_line',
+      resolvedRadiusM: R,
+      underground: true,
+    });
+    expect(ugPow.ok, ugPow.reason).toBe(true);
+    expect((ugPow.paidCost?.money ?? 0)).toBeGreaterThan(surfCost);
+    const ugO2 = placeSimCityUtilityWithEscrow(ugPow.state, player.id, mars.id, marsLand.id, [marsDir, offDir], {
+      kind: 'oxygen_pipe',
+      resolvedRadiusM: R,
+      underground: true,
+    });
+    expect(ugO2.ok, ugO2.reason).toBe(true);
+    const ugBody = ugO2.state.bodies.find((b) => b.id === mars.id)!;
+    const ugCell = ugBody.voronoiCells.find((c) => c.id === marsLand.id)!;
+    const ugConn = evaluateTileSpatialConnectivity(ugCell, ugBody, [], R).byPinId[uniPin.id];
+    expect(ugConn.powerConnected).toBe(true);
+    expect(ugConn.oxygenConnected).toBe(true);
+    const ugNet = buildSurfacePinRoadNetwork(ugBody, ugCell, [], R, 2028, null);
+    expect(ugNet.roadSegments.some((s) => s.roadType === ROAD_TYPE_POWER_UNDERGROUND)).toBe(true);
+    expect(ugNet.roadSegments.some((s) => s.roadType === ROAD_TYPE_OXYGEN_UNDERGROUND)).toBe(true);
+    const ugPowLine = ugCell.surfaceUtilities!.find((u) => u.kind === 'power_line')!;
+    const ugRefunded = bulldozeSimCityUtility(ugPow.state, player.id, mars.id, marsLand.id, ugPowLine.id);
+    expect(ugRefunded.factions.find((f) => f.isPlayer)!.resources.money).toBeCloseTo(pStart, 1);
   });
 });

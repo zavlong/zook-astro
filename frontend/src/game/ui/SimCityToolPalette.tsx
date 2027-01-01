@@ -135,6 +135,7 @@ export interface SimCityToolPaletteProps {
   roadCurveMode: SurfaceRoadCurveMode;
   roadElevationMode: SurfaceRoadElevationMode;
   utilityKind: SurfaceUtilityKind;
+  utilityUnderground: boolean;
   requiresOxygenGrid: boolean;
   isIceTile: boolean;
   subVariant: SurfacePinSubVariant;
@@ -153,6 +154,7 @@ export interface SimCityToolPaletteProps {
   onSetRoadCurveMode: (mode: SurfaceRoadCurveMode) => void;
   onSetRoadElevationMode: (mode: SurfaceRoadElevationMode) => void;
   onSetUtilityKind: (kind: SurfaceUtilityKind) => void;
+  onSetUtilityUnderground: (ug: boolean) => void;
   onSetSubVariant: (v: SurfacePinSubVariant) => void;
   onSetDensityCap: (d: SurfacePinDensityCap) => void;
   onSetArchTheme: (id: number | null) => void;
@@ -179,6 +181,7 @@ export function SimCityToolPalette({
   roadCurveMode,
   roadElevationMode,
   utilityKind,
+  utilityUnderground,
   requiresOxygenGrid,
   isIceTile,
   subVariant,
@@ -197,6 +200,7 @@ export function SimCityToolPalette({
   onSetRoadCurveMode,
   onSetRoadElevationMode,
   onSetUtilityKind,
+  onSetUtilityUnderground,
   onSetSubVariant,
   onSetDensityCap,
   onSetArchTheme,
@@ -326,6 +330,8 @@ export function SimCityToolPalette({
           roadKind={roadKind}
           roadCurveMode={roadCurveMode}
           roadElevationMode={roadElevationMode}
+          utilityKind={utilityKind}
+          utilityUnderground={utilityUnderground}
           openAirFarmLocked={openAirFarmLocked}
           unlockedTechs={unlockedTechs}
           onSelectTool={onSelectTool}
@@ -337,6 +343,8 @@ export function SimCityToolPalette({
           onSetRoadKind={onSetRoadKind}
           onSetRoadCurveMode={onSetRoadCurveMode}
           onSetRoadElevationMode={onSetRoadElevationMode}
+          onSetUtilityKind={onSetUtilityKind}
+          onSetUtilityUnderground={onSetUtilityUnderground}
           onClose={() => onSetCustomizeOpen(false)}
         />
       )}
@@ -699,6 +707,31 @@ export function SimCityToolPalette({
                 </span>
               )}
             </button>
+            <div className="w-px h-5 bg-line mx-0.5" />
+            <div className="inline-flex items-center gap-0.5 shrink-0">
+              {([false, true] as const).map((ug) => (
+                <button
+                  key={ug ? 'ug' : 'surf'}
+                  type="button"
+                  title={
+                    ug
+                      ? 'Bury line underground — no surface pylons/pipes (+45% cost)'
+                      : 'Surface corridor with visible pylons/pipes'
+                  }
+                  onClick={() => onSetUtilityUnderground(ug)}
+                  className={cx(
+                    'h-7 px-2 rounded-xs border font-mono text-[9.5px] cursor-pointer',
+                    utilityUnderground === ug
+                      ? ug
+                        ? 'border-signal/65 bg-signal/20 text-signal'
+                        : 'border-accent/65 bg-accent/20 text-accent'
+                      : 'border-line text-ink-3 hover:text-ink'
+                  )}
+                >
+                  {ug ? 'Underground' : 'Surface'}
+                </button>
+              ))}
+            </div>
             {draftRoadPointCount >= 2 && (
               <Button size="xs" variant="accent" onClick={onFinishRoad}>
                 Finish Line

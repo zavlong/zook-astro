@@ -49,6 +49,8 @@ const ROAD_TYPE_CANAL: u32 = 6u;
 const ROAD_TYPE_TUNNEL: u32 = 7u;
 const ROAD_TYPE_POWER_LINE: u32 = 8u;
 const ROAD_TYPE_OXYGEN_PIPE: u32 = 9u;
+const ROAD_TYPE_POWER_UNDERGROUND: u32 = 10u;
+const ROAD_TYPE_OXYGEN_UNDERGROUND: u32 = 11u;
 
 // 32 bytes (2 × vec4<f32>) per road segment. Element 0 is the metadata header:
 //   roads[0].aAndWidth = (interCityCount, totalSegCount, resolvedRadiusM, 0)
@@ -108,7 +110,13 @@ fn distToRoadSegmentWithAlong(dNorm: vec3<f32>, a: vec3<f32>, b: vec3<f32>) -> v
 }
 
 fn roadSegmentMatchesSurface(rType: u32, isFlatLand: bool, isIce: bool, isOcean: bool) -> bool {
-  if (rType == ROAD_TYPE_TUNNEL || rType == ROAD_TYPE_POWER_LINE || rType == ROAD_TYPE_OXYGEN_PIPE) {
+  if (
+    rType == ROAD_TYPE_TUNNEL ||
+    rType == ROAD_TYPE_POWER_LINE ||
+    rType == ROAD_TYPE_OXYGEN_PIPE ||
+    rType == ROAD_TYPE_POWER_UNDERGROUND ||
+    rType == ROAD_TYPE_OXYGEN_UNDERGROUND
+  ) {
     return true;
   }
   if (rType == ROAD_TYPE_CAUSEWAY) {

@@ -122,7 +122,8 @@ export interface DirectTerrainEditViewProps {
     points: [number, number, number][],
     kind: SurfaceUtilityKind,
     resolvedRadiusM: number,
-    isDraft: boolean
+    isDraft: boolean,
+    underground?: boolean
   ) => void;
   onCommitBlueprints: (bodyId: string, cellId: string, resolvedRadiusM: number) => void;
   onClearBlueprints: (bodyId: string, cellId: string) => void;
@@ -201,6 +202,7 @@ export function DirectTerrainEditView({
   const [roadCurveMode, setRoadCurveMode] = useState<SurfaceRoadCurveMode>('straight');
   const [roadElevationMode, setRoadElevationMode] = useState<SurfaceRoadElevationMode>('ground');
   const [utilityKind, setUtilityKind] = useState<SurfaceUtilityKind>('power_line');
+  const [utilityUnderground, setUtilityUnderground] = useState<boolean>(false);
   const [subVariant, setSubVariant] = useState<SurfacePinSubVariant>('default');
   const [densityCap, setDensityCap] = useState<SurfacePinDensityCap>('mid');
   const [densityCapTouched, setDensityCapTouched] = useState(false);
@@ -408,6 +410,7 @@ export function DirectTerrainEditView({
         ? {
             points: [...draftRoadPoints, snappedCursor.dir],
             kind: utilityKind,
+            underground: utilityUnderground,
           }
         : null;
     if (!previewRoad && !previewUtil) return baseRoadNet;
@@ -436,6 +439,7 @@ export function DirectTerrainEditView({
     roadCurveMode,
     roadElevationMode,
     utilityKind,
+    utilityUnderground,
   ]);
 
   const allBuildings = useMemo(
@@ -524,13 +528,13 @@ export function DirectTerrainEditView({
         return;
       }
       if (isUtilityTool) {
-        onAddUtility(body.id, cell.id, pts, utilityKind, liveResolvedR, isDraft);
+        onAddUtility(body.id, cell.id, pts, utilityKind, liveResolvedR, isDraft, utilityUnderground);
       } else {
         onAddRoad(body.id, cell.id, pts, roadKind, activeRoadSpec.widthM, liveResolvedR, isDraft, roadCurveMode, roadElevationMode);
       }
       setDraftRoadPoints([]);
     },
-    [isOwner, isUtilityTool, onAddUtility, utilityKind, onAddRoad, body.id, cell.id, roadKind, activeRoadSpec.widthM, liveResolvedR, roadCurveMode, roadElevationMode]
+    [isOwner, isUtilityTool, onAddUtility, utilityKind, utilityUnderground, onAddRoad, body.id, cell.id, roadKind, activeRoadSpec.widthM, liveResolvedR, roadCurveMode, roadElevationMode]
   );
 
   // Hotkeys: `Esc` -> close popover -> cancel road draft -> dismiss building tooltip -> Build -> View Mode; `B` -> Build Mode; `X` -> Bulldoze; `Ctrl+Z` -> Undo
@@ -830,9 +834,7 @@ export function DirectTerrainEditView({
                   )}
                 >
                   {isUtilityTool
-                    ? utilityKind === 'oxygen_pipe'
-                      ? 'O₂ Pipeline'
-                      : 'Power Line'
+                    ? `${utilityKind === 'oxygen_pipe' ? 'O₂ Pipeline' : 'Power Line'} · ${utilityUnderground ? 'Underground' : 'Surface'}`
                     : `${activeRoadSpec.label} · ${roadElevationMode === 'bridge' ? 'Bridge' : roadElevationMode === 'tunnel' ? 'Tunnel' : 'Ground'} · ${roadCurveMode === 'curved' ? 'Curved' : 'Straight'}`}
                   {snappedCursor.snappedLabel && <span className="text-accent ml-1.5">· Snap: {snappedCursor.snappedLabel}</span>}
                 </div>
@@ -1106,6 +1108,7 @@ export function DirectTerrainEditView({
           roadCurveMode={roadCurveMode}
           roadElevationMode={roadElevationMode}
           utilityKind={utilityKind}
+          utilityUnderground={utilityUnderground}
           requiresOxygenGrid={requiresOxygenGrid}
           isIceTile={Boolean(cell.isIce)}
           subVariant={subVariant}
@@ -1136,6 +1139,7 @@ export function DirectTerrainEditView({
           onSetRoadCurveMode={setRoadCurveMode}
           onSetRoadElevationMode={setRoadElevationMode}
           onSetUtilityKind={setUtilityKind}
+          onSetUtilityUnderground={setUtilityUnderground}
           onSetSubVariant={setSubVariant}
           onSetDensityCap={(d) => {
             setDensityCap(d);

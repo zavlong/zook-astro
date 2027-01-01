@@ -801,6 +801,7 @@ export function placeSimCityUtilityWithEscrow(
     kind: SurfaceUtilityKind;
     resolvedRadiusM: number;
     isDraft?: boolean;
+    underground?: boolean;
   }
 ): PlaceEscrowResult {
   if (points.length < 2) return { state, ok: false, reason: 'Need at least 2 points' };
@@ -812,7 +813,8 @@ export function placeSimCityUtilityWithEscrow(
   const cIdx = body.voronoiCells.findIndex((c) => c.id === cellId);
   if (cIdx < 0) return { state, ok: false, reason: 'Invalid tile' };
 
-  const { lengthKm, cost, days } = computeUtilityLineCost(points, opts.kind, opts.resolvedRadiusM);
+  const underground = Boolean(opts.underground);
+  const { lengthKm, cost, days } = computeUtilityLineCost(points, opts.kind, opts.resolvedRadiusM, underground);
   const isDraft = Boolean(opts.isDraft);
   if (!isDraft && !canAfford(faction.resources, cost)) {
     return { state, ok: false, reason: 'Insufficient resources' };
@@ -824,6 +826,7 @@ export function placeSimCityUtilityWithEscrow(
     factionId,
     kind: opts.kind,
     points: points.map((pt) => normalizeDir3(pt)),
+    underground,
     lengthKm,
     isDraft,
     constructionDaysTotal: days,
@@ -915,7 +918,7 @@ export function computeDraftBlueprintTotalCost(
   }
   for (const u of cell.surfaceUtilities ?? []) {
     if (!u.isDraft) continue;
-    addCostInto(total, computeUtilityLineCost(u.points, u.kind, resolvedRadiusM).cost);
+    addCostInto(total, computeUtilityLineCost(u.points, u.kind, resolvedRadiusM, u.underground).cost);
   }
   return total;
 }
@@ -984,7 +987,7 @@ export function commitSimCityBlueprints(
             });
             const nextUtils = (c.surfaceUtilities ?? []).map((u) => {
               if (!u.isDraft) return u;
-              const info = computeUtilityLineCost(u.points, u.kind, resolvedRadiusM);
+              const info = computeUtilityLineCost(u.points, u.kind, resolvedRadiusM, u.underground);
               return {
                 ...u,
                 isDraft: false,

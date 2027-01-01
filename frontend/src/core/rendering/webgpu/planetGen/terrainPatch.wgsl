@@ -957,6 +957,22 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
       rGlowCol = vec3<f32>(0.22, 0.86, 0.96);
       paintMask = max(flange * 0.50, pipeEdge * 0.35);
       paintCol = vec3<f32>(0.55, 0.94, 1.0);
+    } else if (roadTypeOut == ROAD_TYPE_POWER_UNDERGROUND) {
+      let ugDash = 1.0 - step(0.42, fract(roadAlongM / 18.0));
+      roadAlb = vec3<f32>(0.96, 0.76, 0.20) * (0.45 + 0.55 * ugDash);
+      rRough = 0.42;
+      rSpec = 0.28;
+      rGlowCol = vec3<f32>(0.96, 0.76, 0.20);
+      paintMask = ugDash * 0.72;
+      paintCol = vec3<f32>(0.98, 0.82, 0.28);
+    } else if (roadTypeOut == ROAD_TYPE_OXYGEN_UNDERGROUND) {
+      let ugDash = 1.0 - step(0.42, fract(roadAlongM / 18.0));
+      roadAlb = vec3<f32>(0.22, 0.86, 0.96) * (0.45 + 0.55 * ugDash);
+      rRough = 0.36;
+      rSpec = 0.36;
+      rGlowCol = vec3<f32>(0.22, 0.86, 0.96);
+      paintMask = ugDash * 0.72;
+      paintCol = vec3<f32>(0.55, 0.94, 1.0);
     } else if (roadTypeOut == ROAD_TYPE_CANAL) {
       let quayWallStart = max(3.0, roadHalfM - 2.4);
       if (roadDistM < quayWallStart) {
@@ -1009,15 +1025,21 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
     N = normalize(N + vec3<f32>(aggGrain * 0.16 + innerLip * 0.22 - outerLip * 0.18, 0.0, nAsph1 * gritFade * 0.12));
 
     let tunnelDash = select(1.0, 0.22 + 0.44 * (1.0 - step(0.48, fract(roadAlongM / 22.0))), roadTypeOut == ROAD_TYPE_TUNNEL);
+    let isUgUtil = roadTypeOut == ROAD_TYPE_POWER_UNDERGROUND || roadTypeOut == ROAD_TYPE_OXYGEN_UNDERGROUND;
+    let ugUtilDash = 0.14 + 0.34 * (1.0 - step(0.42, fract(roadAlongM / 18.0)));
     let rBlend = select(
       select(
         select(
-          select(roadMask * 0.97, roadMask * 0.56, roadTypeOut == ROAD_TYPE_UNDERWATER_TUBE),
-          roadMask * 0.62,
-          roadTypeOut == ROAD_TYPE_POWER_LINE
+          select(
+            select(roadMask * 0.97, roadMask * 0.56, roadTypeOut == ROAD_TYPE_UNDERWATER_TUBE),
+            roadMask * 0.62,
+            roadTypeOut == ROAD_TYPE_POWER_LINE
+          ),
+          roadMask * 0.88,
+          roadTypeOut == ROAD_TYPE_OXYGEN_PIPE
         ),
-        roadMask * 0.88,
-        roadTypeOut == ROAD_TYPE_OXYGEN_PIPE
+        roadMask * ugUtilDash,
+        isUgUtil
       ),
       roadMask * tunnelDash,
       roadTypeOut == ROAD_TYPE_TUNNEL

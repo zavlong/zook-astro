@@ -22,6 +22,7 @@ import type {
   SurfaceRoadCurveMode,
   SurfaceRoadElevationMode,
   SurfaceRoadKind,
+  SurfaceUtilityKind,
 } from '../sim/types';
 import { SIMCITY_ROAD_ELEVATIONS, SIMCITY_ROAD_KINDS, type TerrainEditTool } from './SimCityToolPalette';
 
@@ -55,6 +56,8 @@ export interface SimCityCustomizePopoverProps {
   roadKind: SurfaceRoadKind;
   roadCurveMode: SurfaceRoadCurveMode;
   roadElevationMode: SurfaceRoadElevationMode;
+  utilityKind: SurfaceUtilityKind;
+  utilityUnderground: boolean;
   openAirFarmLocked?: boolean;
   unlockedTechs: readonly string[];
   onSelectTool: (tool: TerrainEditTool) => void;
@@ -66,6 +69,8 @@ export interface SimCityCustomizePopoverProps {
   onSetRoadKind: (k: SurfaceRoadKind) => void;
   onSetRoadCurveMode: (m: SurfaceRoadCurveMode) => void;
   onSetRoadElevationMode: (m: SurfaceRoadElevationMode) => void;
+  onSetUtilityKind: (k: SurfaceUtilityKind) => void;
+  onSetUtilityUnderground: (ug: boolean) => void;
   onClose: () => void;
 }
 
@@ -79,6 +84,8 @@ export function SimCityCustomizePopover({
   roadKind,
   roadCurveMode,
   roadElevationMode,
+  utilityKind,
+  utilityUnderground,
   openAirFarmLocked = false,
   unlockedTechs,
   onSelectTool,
@@ -90,6 +97,8 @@ export function SimCityCustomizePopover({
   onSetRoadKind,
   onSetRoadCurveMode,
   onSetRoadElevationMode,
+  onSetUtilityKind,
+  onSetUtilityUnderground,
   onClose,
 }: SimCityCustomizePopoverProps) {
   const isRoad = activeTool === 'road_tool';
@@ -269,6 +278,51 @@ export function SimCityCustomizePopover({
                 className={chip(roadCurveMode === 'curved')}
               >
                 Curved Spline
+              </button>
+            </div>
+          </div>
+        </>
+      )}
+
+      {/* Utility Grid Placement */}
+      {isUtility && (
+        <>
+          <div className="flex flex-col gap-1">
+            <span className={sectionTitle}>Utility Line</span>
+            <div className="flex flex-wrap gap-1">
+              <button
+                type="button"
+                onClick={() => onSetUtilityKind('power_line')}
+                className={chip(utilityKind === 'power_line')}
+              >
+                Power Line
+              </button>
+              <button
+                type="button"
+                onClick={() => onSetUtilityKind('oxygen_pipe')}
+                className={chip(utilityKind === 'oxygen_pipe')}
+              >
+                O₂ Pipeline
+              </button>
+            </div>
+          </div>
+          <div className="flex flex-col gap-1">
+            <span className={sectionTitle}>Placement</span>
+            <div className="flex flex-wrap gap-1">
+              <button
+                type="button"
+                onClick={() => onSetUtilityUnderground(false)}
+                className={chip(!utilityUnderground)}
+              >
+                Surface (Pylons/Pipes)
+              </button>
+              <button
+                type="button"
+                onClick={() => onSetUtilityUnderground(true)}
+                className={chip(utilityUnderground)}
+                title="No surface pylons or pipes (+45% cost)"
+              >
+                Underground (+45%)
               </button>
             </div>
           </div>

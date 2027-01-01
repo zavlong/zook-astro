@@ -16,7 +16,9 @@ import {
   ROAD_TYPE_DOMED_CORRIDOR,
   ROAD_TYPE_HIGHWAY,
   ROAD_TYPE_OXYGEN_PIPE,
+  ROAD_TYPE_OXYGEN_UNDERGROUND,
   ROAD_TYPE_POWER_LINE,
+  ROAD_TYPE_POWER_UNDERGROUND,
   ROAD_TYPE_TUNNEL,
   type RoadSegment,
 } from '../../core/rendering/webgpu/planetGen/planetCityRoads';
@@ -1556,6 +1558,7 @@ export function buildSurfacePinRoadNetwork(
   previewUtility?: {
     points: readonly [number, number, number][];
     kind: SurfaceUtilityKind;
+    underground?: boolean;
   } | null
 ): {
   citySites: CityPoint[];
@@ -1577,9 +1580,21 @@ export function buildSurfacePinRoadNetwork(
   }
 
   // 1b. Utility grid corridors (power lines & pressurized O₂ pipelines)
-  const pushUtilitySegs = (uLine: { points: readonly [number, number, number][]; kind: SurfaceUtilityKind }) => {
-    const rt = uLine.kind === 'oxygen_pipe' ? ROAD_TYPE_OXYGEN_PIPE : ROAD_TYPE_POWER_LINE;
-    const widthRad = (uLine.kind === 'oxygen_pipe' ? 5 : 6) / R;
+  const pushUtilitySegs = (uLine: {
+    points: readonly [number, number, number][];
+    kind: SurfaceUtilityKind;
+    underground?: boolean;
+  }) => {
+    const ug = Boolean(uLine.underground);
+    const rt =
+      uLine.kind === 'oxygen_pipe'
+        ? ug
+          ? ROAD_TYPE_OXYGEN_UNDERGROUND
+          : ROAD_TYPE_OXYGEN_PIPE
+        : ug
+          ? ROAD_TYPE_POWER_UNDERGROUND
+          : ROAD_TYPE_POWER_LINE;
+    const widthRad = (ug ? 3.5 : uLine.kind === 'oxygen_pipe' ? 5 : 6) / R;
     for (let k = 0; k < uLine.points.length - 1; k++) {
       if (roadSegments.length >= maxUsable) break;
       roadSegments.push({

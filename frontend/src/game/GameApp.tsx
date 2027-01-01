@@ -624,7 +624,8 @@ export function GameApp() {
       points: [number, number, number][],
       kind: SurfaceUtilityKind,
       resolvedRadiusM: number,
-      isDraft: boolean
+      isDraft: boolean,
+      underground?: boolean
     ) => {
       setState((prev) => {
         const player = prev.factions.find((f) => f.isPlayer);
@@ -633,6 +634,7 @@ export function GameApp() {
           kind,
           resolvedRadiusM,
           isDraft,
+          underground,
         });
         if (!res.ok) return prev;
         pushSimCityUndo(prev);

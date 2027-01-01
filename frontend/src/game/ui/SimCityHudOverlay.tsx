@@ -647,6 +647,11 @@ export function SimCitySidebar({
                       <Zap className="size-2.5 text-amber-400 shrink-0" />
                     )}
                     <span className="truncate">{isO2 ? 'O₂ Pipeline' : 'Power Line'}</span>
+                    {u.underground && (
+                      <span className="text-[7px] px-1 rounded-xs border border-signal/45 bg-signal/15 text-signal uppercase shrink-0">
+                        UG
+                      </span>
+                    )}
                     <span className={`text-[8px] uppercase ${statusClass}`}>{statusLabel}</span>
                   </div>
                   <div className="text-[8px] text-ink-3">

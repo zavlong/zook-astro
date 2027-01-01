@@ -35,6 +35,8 @@ export const ROAD_TYPE_CANAL = 6 as const;
 export const ROAD_TYPE_TUNNEL = 7 as const;
 export const ROAD_TYPE_POWER_LINE = 8 as const;
 export const ROAD_TYPE_OXYGEN_PIPE = 9 as const;
+export const ROAD_TYPE_POWER_UNDERGROUND = 10 as const;
+export const ROAD_TYPE_OXYGEN_UNDERGROUND = 11 as const;
 
 export type RoadTypeId =
   | typeof ROAD_TYPE_HIGHWAY
@@ -46,7 +48,9 @@ export type RoadTypeId =
   | typeof ROAD_TYPE_CANAL
   | typeof ROAD_TYPE_TUNNEL
   | typeof ROAD_TYPE_POWER_LINE
-  | typeof ROAD_TYPE_OXYGEN_PIPE;
+  | typeof ROAD_TYPE_OXYGEN_PIPE
+  | typeof ROAD_TYPE_POWER_UNDERGROUND
+  | typeof ROAD_TYPE_OXYGEN_UNDERGROUND;
 
 export interface RoadSegment {
   a: [number, number, number];

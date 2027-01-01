@@ -244,6 +244,7 @@ export interface SurfaceUtilityLine {
   factionId: string;
   kind: SurfaceUtilityKind;
   points: [number, number, number][];
+  underground?: boolean;
   lengthKm?: number;
   isDraft?: boolean;
   isAuto?: boolean;
