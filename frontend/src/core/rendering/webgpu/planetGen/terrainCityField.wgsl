@@ -325,21 +325,30 @@ fn evalAgriVoronoi3D(dNorm: vec3<f32>, freq: f32, seed: u32) -> vec3<f32> {
   return vec3<f32>(id1, clamp(d2 - d1, 0.0, 1.0), id2);
 }
 
-fn evalAgriAlbedo(cellId: f32, edgeDist: f32, cellId2: f32, detailFade: f32) -> vec3<f32> {
-  let cOlive = vec3<f32>(0.54, 0.53, 0.24);
-  let cGold = vec3<f32>(0.68, 0.59, 0.27);
-  let cPasture = vec3<f32>(0.44, 0.50, 0.24);
-  let cFallow = vec3<f32>(0.55, 0.47, 0.30);
-  let meanCol = vec3<f32>(0.55, 0.52, 0.26);
+fn evalAgriAlbedo(
+  cellId: f32,
+  edgeDist: f32,
+  cellId2: f32,
+  detailFade: f32,
+  floraRgb: vec3<f32>,
+  landLowRgb: vec3<f32>
+) -> vec3<f32> {
+  let f = clamp(floraRgb, vec3<f32>(0.03), vec3<f32>(0.90));
+  let soil = clamp(landLowRgb, vec3<f32>(0.06), vec3<f32>(0.85));
+  let cLushCrop = clamp(f * vec3<f32>(1.08, 1.06, 0.88), vec3<f32>(0.02), vec3<f32>(0.88));
+  let cHarvest = clamp(mix(f * vec3<f32>(1.28, 1.12, 0.78), soil * vec3<f32>(1.06, 0.96, 0.72), 0.32), vec3<f32>(0.03), vec3<f32>(0.90));
+  let cPasture = clamp(f * vec3<f32>(0.88, 0.96, 0.90), vec3<f32>(0.02), vec3<f32>(0.86));
+  let cFallow = clamp(mix(soil * 0.82, f * 0.72, 0.30), vec3<f32>(0.03), vec3<f32>(0.82));
+  let meanCol = mix(cLushCrop, cHarvest, 0.42);
 
-  var fieldCol = mix(cOlive, cGold, smoothstep(0.15, 0.85, cellId));
+  var fieldCol = mix(cLushCrop, cHarvest, smoothstep(0.15, 0.85, cellId));
   fieldCol = mix(fieldCol, cPasture, smoothstep(0.62, 0.92, cellId2) * 0.55);
   fieldCol = mix(fieldCol, cFallow, (1.0 - smoothstep(0.05, 0.26, cellId)) * 0.55);
   fieldCol = mix(meanCol, fieldCol, detailFade);
 
   let softBorder = 1.0 - smoothstep(0.0, 0.14, edgeDist);
-  let hedgeCol = vec3<f32>(0.29, 0.35, 0.19);
-  return mix(fieldCol, hedgeCol, softBorder * 0.22 * detailFade);
+  let hedgeCol = clamp(f * 0.62, vec3<f32>(0.015), vec3<f32>(0.65));
+  return mix(fieldCol, hedgeCol, softBorder * 0.28 * detailFade);
 }
 
 fn agriRuralPinpricks(dNorm: vec3<f32>, seed: u32) -> f32 {

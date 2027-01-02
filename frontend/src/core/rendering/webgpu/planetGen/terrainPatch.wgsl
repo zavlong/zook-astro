@@ -622,16 +622,16 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
       let fineFade = (1.0 - smoothstep(1800.0, 12000.0, dist)) * (1.0 - smoothstep(2200.0, 11000.0, camAltPos));
       let macroFade = (1.0 - smoothstep(8000.0, 48000.0, dist)) * (1.0 - smoothstep(9000.0, 38000.0, camAltPos));
       let vFreq = clamp(u.anchorDir.w / 260.0, 600.0, 4800.0);
-      let agriMean = vec3<f32>(0.55, 0.52, 0.26);
+      let agriMean = evalAgriAlbedo(0.5, 0.5, 0.5, 0.0, u.flora.rgb, u.landLow.rgb);
       var cFine = agriMean;
       if (fineFade > 0.01) {
         let vFine = evalAgriVoronoi3D(dCity, vFreq, seed);
-        cFine = evalAgriAlbedo(vFine.x, vFine.y, vFine.z, fineFade);
+        cFine = evalAgriAlbedo(vFine.x, vFine.y, vFine.z, fineFade, u.flora.rgb, u.landLow.rgb);
       }
       var cMacro = agriMean;
       if (macroFade > 0.01) {
         let vMacro = evalAgriVoronoi3D(dCity, vFreq * 0.22, seed ^ 0x243f6a88u);
-        cMacro = evalAgriAlbedo(vMacro.x, vMacro.y, vMacro.z, macroFade);
+        cMacro = evalAgriAlbedo(vMacro.x, vMacro.y, vMacro.z, macroFade, u.flora.rgb, u.landLow.rgb);
       }
       cityUrbCol = mix(cMacro, cFine, 0.55 + 0.30 * fineFade);
       cityGroundMask = agriMask * 0.86;
@@ -1073,8 +1073,14 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
   let isSatLayer = select(0.0, 1.0, displayLayer == 0u);
   var N_eff = N;
   var pbrAO: f32 = 1.0;
-  let pbrFade = (1.0 - smoothstep(26.0, 98.0, dist)) * isSatLayer * (1.0 - cityGroundMask) * (1.0 - submergedMask);
-  let plazaPbrFade = (1.0 - smoothstep(180.0, 680.0, dist)) * isSatLayer * cityGroundMask * (1.0 - roadMask) * (1.0 - submergedMask);
+  let isUrbanPlaza =
+    cityBiomeId == CITY_BIOME_DOWNTOWN ||
+    cityBiomeId == CITY_BIOME_SUBURBS ||
+    cityBiomeId == CITY_BIOME_SPACEPORT ||
+    cityBiomeId == CITY_BIOME_OCEANPORT;
+  let urbanPaverMask = select(0.0, cityGroundMask, isUrbanPlaza);
+  let pbrFade = (1.0 - smoothstep(26.0, 98.0, dist)) * isSatLayer * (1.0 - max(urbanPaverMask, roadMask)) * (1.0 - submergedMask);
+  let plazaPbrFade = (1.0 - smoothstep(180.0, 680.0, dist)) * isSatLayer * urbanPaverMask * (1.0 - roadMask) * (1.0 - submergedMask);
   if (plazaPbrFade > 0.01) {
     let ePosP = dot(lp, u.east.xyz);
     let nPosP = dot(lp, u.north.xyz);
@@ -1124,11 +1130,13 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
     let nHum = textureSampleLevel(pbrNormalTex, pbrSampler, uvA, 2, pbrMip);
     let nRck = textureSampleLevel(pbrNormalTex, pbrSampler, uvA * 0.72, rockL, pbrMip);
     let nSnd = textureSampleLevel(pbrNormalTex, pbrSampler, uvA * 0.85, 6, pbrMip);
+    let isAgriBiome = cityBiomeId == CITY_BIOME_AGRICULTURE;
     let vegSoil = mix(aHum, aLit, clamp(wForest * 0.72 + 0.22, 0.0, 1.0));
-    let vegWeight = clamp(wGrass + wForest + wTundra * 0.5, 0.0, 1.0);
+    let vegWeight = select(clamp(wGrass + wForest + wTundra * 0.5, 0.0, 1.0), 1.0, isAgriBiome);
+    let sandWeight = clamp(wSand, 0.0, 1.0) * select(1.0, 0.0, isAgriBiome);
     let dryBase = mix(aRck, vegSoil, vegWeight);
-    let pbrM = mix(mix(dryBase, aSnd, clamp(wSand, 0.0, 1.0)), aSnw, clamp(wSnow, 0.0, 1.0));
-    let nMix = mix(mix(nRck.xyz, nHum.xyz, vegWeight), nSnd.xyz, clamp(wSand, 0.0, 1.0)) * 2.0 - 1.0;
+    let pbrM = mix(mix(dryBase, aSnd, sandWeight), aSnw, clamp(wSnow, 0.0, 1.0));
+    let nMix = mix(mix(nRck.xyz, nHum.xyz, vegWeight), nSnd.xyz, sandWeight) * 2.0 - 1.0;
     let pbrLin = pow(max(pbrM.rgb, vec3<f32>(0.002)), vec3<f32>(2.2));
     let pbrLuma = max(0.02, dot(pbrLin, vec3<f32>(0.2126, 0.7152, 0.0722)));
     let pbrChroma = clamp(pbrLin / pbrLuma, vec3<f32>(0.72), vec3<f32>(1.32));
@@ -1144,7 +1152,7 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
     matRough = mix(matRough, 0.76, cityGroundMask);
     matSpec = mix(matSpec, 0.16, cityGroundMask);
   }
-  let groundAlb = select(biomeCol, pow(max(biomeCol, vec3<f32>(0.001)), vec3<f32>(1.32)), isSatLayer > 0.5 && cityGroundMask < 0.5);
+  let groundAlb = select(biomeCol, pow(max(biomeCol, vec3<f32>(0.001)), vec3<f32>(1.32)), isSatLayer > 0.5 && urbanPaverMask < 0.5 && roadMask < 0.5);
   let ndlEff = max(0.0, dot(N_eff, L));
   let specPow = mix(112.0, 12.0, matRough);
   let specTerm = pow(max(0.0, dot(N_eff, H)), specPow) * matSpec * sunVis * isSatLayer;

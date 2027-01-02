@@ -573,7 +573,7 @@ fn evaluateLayerColor(
       } else if (u.displayLayer == 0u) {
         let vorFade = 1.0 - smoothstep(1.0, 3.8, lod);
         let vor = evalAgriVoronoi3D(dCity, 95.0, citySeed);
-        let agriCol = evalAgriAlbedo(vor.x, vor.y, vor.z, vorFade);
+        let agriCol = evalAgriAlbedo(vor.x, vor.y, vor.z, vorFade, u.flora.rgb, u.landLow.rgb);
         biomeCol = mix(biomeCol, agriCol, agriMask * 0.86);
       }
     }
