@@ -16,6 +16,7 @@ import terrainMarineFloraWgsl from './terrainMarineFlora.wgsl?raw';
 import terrainShrubsWgsl from './terrainShrubs.wgsl?raw';
 import terrainCityFieldWgsl from './terrainCityField.wgsl?raw';
 import terrainCitiesWgsl from './terrainCities.wgsl?raw';
+import { getOrCreateCityPbr, type CityPbrResources } from './cityPbrTextures';
 import { getOrCreatePlanetaryPbr, type PlanetaryPbrResources } from './planetaryPbrTextures';
 import { buildEnvLightWgsl, getOrCreateSharedEnvLightingResources, type SharedEnvLightingResources } from './terrainSkyIbl';
 import type { SharedPlanetGpuDevice } from './sharedPlanetGpu';
@@ -61,6 +62,7 @@ import {
 
 export interface SharedPropResources {
   pbrMaps: PlanetaryPbrResources;
+  cityPbrMaps: CityPbrResources;
   envLightRes: SharedEnvLightingResources;
   leafAtlasTex: GPUTexture;
   leafAtlasSampler: GPUSampler;
@@ -278,6 +280,7 @@ export async function createSharedPropResources(
     );
 
   const pbrMaps = getOrCreatePlanetaryPbr(device);
+  const cityPbrMaps = getOrCreateCityPbr(device);
   const VF = GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT;
   const V = GPUShaderStage.VERTEX;
   const F = GPUShaderStage.FRAGMENT;
@@ -329,8 +332,8 @@ export async function createSharedPropResources(
   const treeLod2PL = device.createPipelineLayout({ bindGroupLayouts: [treeLod2Group0BGL, pbrMaps.bgl, envLightRes.envLightBGL] });
   const rockRenderPL = device.createPipelineLayout({ bindGroupLayouts: [rockRenderGroup0BGL, pbrMaps.bgl, envLightRes.envLightBGL] });
   const iceRenderPL = device.createPipelineLayout({ bindGroupLayouts: [iceRenderGroup0BGL, pbrMaps.bgl, envLightRes.envLightBGL] });
-  const cityRenderPL = device.createPipelineLayout({ bindGroupLayouts: [cityRenderGroup0BGL, pbrMaps.bgl, envLightRes.envLightBGL] });
-  const domeRenderPL = device.createPipelineLayout({ bindGroupLayouts: [domeRenderGroup0BGL, pbrMaps.bgl, envLightRes.envLightBGL] });
+  const cityRenderPL = device.createPipelineLayout({ bindGroupLayouts: [cityRenderGroup0BGL, cityPbrMaps.bgl, envLightRes.envLightBGL] });
+  const domeRenderPL = device.createPipelineLayout({ bindGroupLayouts: [domeRenderGroup0BGL, cityPbrMaps.bgl, envLightRes.envLightBGL] });
 
   // Batch 1: Leaf atlas & Trees
   const [
@@ -602,6 +605,7 @@ export async function createSharedPropResources(
 
   return {
     pbrMaps,
+    cityPbrMaps,
     envLightRes,
     leafAtlasTex,
     leafAtlasSampler,
@@ -1306,7 +1310,7 @@ export function encodePropDraws(
   // Procedural colony cities (28 m street-block lattice, 8 architectural archetypes)
   if (opts.drawCities) {
     pass.setPipeline(res.cityLod0Pipeline);
-    pass.setBindGroup(1, res.pbrMaps.bindGroup);
+    pass.setBindGroup(1, res.cityPbrMaps.bindGroup);
     if (opts.envLightBG) pass.setBindGroup(2, opts.envLightBG);
     pass.setVertexBuffer(0, res.cityLod0VBuf);
     pass.setIndexBuffer(res.cityLod0IBuf, 'uint32');
@@ -1315,7 +1319,7 @@ export function encodePropDraws(
       pass.drawIndexedIndirect(state.cityIndirectBuf, v * 20);
     }
     pass.setPipeline(res.cityLod1Pipeline);
-    pass.setBindGroup(1, res.pbrMaps.bindGroup);
+    pass.setBindGroup(1, res.cityPbrMaps.bindGroup);
     if (opts.envLightBG) pass.setBindGroup(2, opts.envLightBG);
     pass.setVertexBuffer(0, res.cityLod1VBuf);
     pass.setIndexBuffer(res.cityLod1IBuf, 'uint32');
@@ -1335,7 +1339,7 @@ export function encodeCityDomeDraws(
 ): void {
   if (!drawCities) return;
   pass.setPipeline(res.domeLod0Pipeline);
-  pass.setBindGroup(1, res.pbrMaps.bindGroup);
+  pass.setBindGroup(1, res.cityPbrMaps.bindGroup);
   if (envLightBG) pass.setBindGroup(2, envLightBG);
   pass.setVertexBuffer(0, res.domeLod0VBuf);
   pass.setIndexBuffer(res.domeLod0IBuf, 'uint32');
@@ -1343,7 +1347,7 @@ export function encodeCityDomeDraws(
   pass.drawIndexedIndirect(state.domeIndirectBuf, 0);
 
   pass.setPipeline(res.domeLod1Pipeline);
-  pass.setBindGroup(1, res.pbrMaps.bindGroup);
+  pass.setBindGroup(1, res.cityPbrMaps.bindGroup);
   if (envLightBG) pass.setBindGroup(2, envLightBG);
   pass.setVertexBuffer(0, res.domeLod1VBuf);
   pass.setIndexBuffer(res.domeLod1IBuf, 'uint32');

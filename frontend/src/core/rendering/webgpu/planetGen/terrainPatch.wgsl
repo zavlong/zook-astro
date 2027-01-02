@@ -1071,20 +1071,27 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
   var N_eff = N;
   var pbrAO: f32 = 1.0;
   let pbrFade = (1.0 - smoothstep(26.0, 98.0, dist)) * isSatLayer * (1.0 - cityGroundMask) * (1.0 - submergedMask);
-  let plazaPbrFade = (1.0 - smoothstep(32.0, 130.0, dist)) * isSatLayer * cityGroundMask * (1.0 - roadMask) * (1.0 - submergedMask);
+  let plazaPbrFade = (1.0 - smoothstep(180.0, 680.0, dist)) * isSatLayer * cityGroundMask * (1.0 - roadMask) * (1.0 - submergedMask);
   if (plazaPbrFade > 0.01) {
     let ePosP = dot(lp, u.east.xyz);
     let nPosP = dot(lp, u.north.xyz);
-    let uvPlaza = vec2<f32>(ePosP, nPosP) * 0.14;
-    let plazaMip = clamp(log2(max(1.0, dist * 0.18)), 0.0, 6.0);
-    let aConc = textureSampleLevel(pbrAlbedoTex, pbrSampler, uvPlaza, 12, plazaMip);
-    let nConc = textureSampleLevel(pbrNormalTex, pbrSampler, uvPlaza, 12, plazaMip);
+    let uvPlazaFine = vec2<f32>(ePosP, nPosP) * 0.16;
+    let uvPlazaMacro = vec2<f32>(ePosP, nPosP) * 0.035;
+    let plazaMip = clamp(log2(max(1.0, dist * 0.11)), 0.0, 6.0);
+    let aFine = textureSampleLevel(pbrAlbedoTex, pbrSampler, uvPlazaFine, 12, plazaMip);
+    let aMacro = textureSampleLevel(pbrAlbedoTex, pbrSampler, uvPlazaMacro, 12, plazaMip);
+    let aConc = mix(aMacro, aFine, mix(0.32, 0.72, 1.0 - smoothstep(45.0, 280.0, dist)));
+    let nFine = textureSampleLevel(pbrNormalTex, pbrSampler, uvPlazaFine, 12, plazaMip);
+    let nMacro = textureSampleLevel(pbrNormalTex, pbrSampler, uvPlazaMacro, 12, plazaMip);
+    let nConc = mix(nMacro, nFine, mix(0.32, 0.72, 1.0 - smoothstep(45.0, 280.0, dist)));
     let cLuma = max(0.06, dot(aConc.rgb, vec3<f32>(0.299, 0.587, 0.114)));
-    biomeCol = biomeCol * mix(vec3<f32>(1.0), clamp(aConc.rgb / cLuma, vec3<f32>(0.80), vec3<f32>(1.22)) * mix(0.74, 1.28, cLuma), plazaPbrFade * 0.78);
-    pbrAO = mix(pbrAO, aConc.a, plazaPbrFade * 0.70);
-    let cnT = (nConc.xyz * 2.0 - 1.0) * (0.42 * plazaPbrFade);
+    let paverBase = vec3<f32>(0.54, 0.56, 0.58) * clamp(aConc.rgb / cLuma, vec3<f32>(0.84), vec3<f32>(1.18)) * mix(0.68, 1.30, cLuma);
+    biomeCol = mix(biomeCol, paverBase, plazaPbrFade * 0.86);
+    pbrAO = mix(pbrAO, aConc.a, plazaPbrFade * 0.82);
+    let cnT = (nConc.xyz * 2.0 - 1.0) * (0.62 * plazaPbrFade);
     N_eff = normalize(N_eff + vec3<f32>(cnT.x, 0.0, cnT.y));
-    matRough = mix(matRough, clamp(nConc.a, 0.56, 0.94), plazaPbrFade * 0.65);
+    matRough = mix(matRough, clamp(nConc.a, 0.44, 0.90), plazaPbrFade * 0.82);
+    matSpec = mix(matSpec, 0.34, plazaPbrFade * (1.0 - matRough * 0.65));
   }
   if (pbrFade > 0.01) {
     let ePos = dot(lp, u.east.xyz);
