@@ -357,9 +357,9 @@ export interface DomeShellMeshData {
 function buildDomeShell(slices: number, rings: number): DomeShellMeshData {
   const verts: number[] = [];
   const inds: number[] = [];
+  // Hollow steel/concrete foundation collar sunk below y = 0 so dome rims never float on slopes
+  pushPrism(verts, inds, 0, 0, -0.28, 0.035, 1.018, 1.003, slices, 0, MAT_METAL, MAT_METAL, true, false);
   pushDome(verts, inds, 0, 0, -0.04, 1.0, 1.0, slices, rings, MAT_DOME, false);
-  // Subtle anchor collar skirt sunk below y = 0 so dome rims never float on slopes
-  pushPrism(verts, inds, 0, 0, -0.22, 0.02, 1.01, 1.0, slices, 0, MAT_METAL, MAT_METAL, true);
   return {
     vertices: new Float32Array(verts),
     indices: new Uint32Array(inds),
@@ -374,7 +374,7 @@ export function createTranslucentDomeShellMeshes(): {
   lod1: DomeShellMeshData;
 } {
   return {
-    lod0: buildDomeShell(24, 10),
-    lod1: buildDomeShell(12, 4),
+    lod0: buildDomeShell(36, 12),
+    lod1: buildDomeShell(24, 6),
   };
 }

@@ -1582,29 +1582,73 @@ fn fs_dome(in: DomeVSOut) -> @location(0) vec4<f32> {
   let camDist = length(in.relPos);
   let dayFactor = smoothstep(-0.16, 0.28, L.y);
   let nightFactor = 1.0 - smoothstep(-0.10, 0.22, L.y);
+  let atmo = clamp(u.cameraMeta.y, 0.0, 1.0);
+  let skyAmbient = mix(vec3<f32>(0.05, 0.06, 0.10), mix(u.skyHorizon.rgb, u.atmo.rgb, 0.36), dayFactor * max(0.20, atmo));
+  let starTint = mix(vec3<f32>(1.0), u.starColor.rgb, 0.30);
 
-  // 1024px triplanar geodesic dome hex/tri strut lattice (`city_geodesic_dome` layer 8)
+  let isOutside = dot(baseN, V) >= 0.0;
+  let faceN = select(-baseN, baseN, isOutside);
+
+  let pressureBar = max(0.0, u.cameraMeta.z);
+  let fogDensity = smoothstep(0.005, 0.12, pressureBar) * clamp(atmo * 0.92 + clamp(log2(1.0 + pressureBar) * 0.22, 0.0, 0.55), 0.0, 0.98);
+  let expFogT = clamp((1.0 - exp(-camDist * (2.6 / max(u.extra.x, 1200.0)))) * fogDensity, 0.0, 0.96);
+  let atmoFogColor = mix(vec3<f32>(0.02, 0.032, 0.064), u.skyHorizon.rgb, dayFactor) * (0.35 + 0.65 * dayFactor) + u.auroraLight.rgb * (0.12 * nightFactor);
+
+  // Branch A — Solid architectural concrete/titanium foundation collar (`MAT_METAL = 0.75`)
+  if (in.uv.x > 0.62) {
+    let cScale = select(8.0, 14.0, in.dMeta.y > 0.5);
+    let cMip = clamp(log2(max(1.0, camDist * 0.04)), 0.0, 7.0);
+    let triCollar = citySampleTriplanar(in.objPos, baseN, 5, cScale, cMip);
+    let cAlb = triCollar.albedo;
+    let cNrm = triCollar.normal;
+    let collarN = cityPerturbNormal(faceN, cNrm.xyz, 0.85 * (1.0 - smoothstep(220.0, 1400.0, camDist)));
+    let baseDark = mix(0.68, 1.0, smoothstep(-0.22, 0.02, in.objPos.y));
+    let flangeMask = smoothstep(0.014, 0.032, in.objPos.y);
+    let baseAlbedo = mix(vec3<f32>(0.34, 0.36, 0.39), vec3<f32>(0.48, 0.52, 0.56), techLevel) * (0.45 + 0.55 * cAlb.rgb) * baseDark;
+    let collarAlbedo = mix(baseAlbedo, baseAlbedo * 1.18 + vec3<f32>(0.04, 0.045, 0.05), flangeMask);
+    let collarMetal = mix(0.28, 0.68, flangeMask);
+    let collarRough = mix(clamp(cNrm.a * 0.95 + 0.18, 0.36, 0.86), 0.30, flangeMask * 0.65);
+    let collarF0 = mix(vec3<f32>(0.045), collarAlbedo * 0.85, collarMetal);
+    let csmCollar = envEvalCsmShadow(in.relPos, camDist, collarN, L);
+    let rimCollar = cityEvalRimLighting(collarN, V, L, 0.25, dayFactor, nightFactor, starTint, skyAmbient) * 0.45;
+    let innerTrimGlow = select(flangeMask, 0.0, isOutside) * nightFactor * mix(vec3<f32>(1.0, 0.74, 0.38), u.colonyColor.rgb, 0.45) * 0.22;
+    var collarCol = cityEvalGgxPbr(
+      collarN, V, L, collarAlbedo, collarMetal, collarRough, clamp(cAlb.a, 0.45, 1.0), csmCollar,
+      starTint, skyAmbient, 0.95, collarF0, 0.75, false
+    ) + rimCollar + innerTrimGlow;
+    collarCol = mix(collarCol, atmoFogColor, expFogT);
+    return vec4<f32>(min(collarCol, vec3<f32>(8.0)), clamp(0.98 * in.dMeta.x, 0.0, 1.0));
+  }
+
+  // Branch B — Clear interior-aware geodesic glass hemisphere (`MAT_DOME = 0.50`)
   let dScale = select(6.5, 11.0, in.dMeta.y > 0.5);
-  let dMip = clamp(log2(max(1.0, camDist * 0.035)), 0.0, 7.0);
+  let dMip = clamp(log2(max(1.0, camDist * 0.012)), 0.0, 3.5);
+  let mipFrac = clamp(dMip / 3.5, 0.0, 1.0);
   let triDome = citySampleTriplanar(in.objPos, baseN, 8, dScale, dMip);
   let dAlb = triDome.albedo;
   let dNrm = triDome.normal;
 
-  let N = cityPerturbNormal(baseN, dNrm.xyz, 1.15 * (1.0 - smoothstep(220.0, 1400.0, camDist)));
+  let N = cityPerturbNormal(faceN, dNrm.xyz, 1.15 * (1.0 - smoothstep(220.0, 1400.0, camDist)));
   let H = normalize(L + V);
   let ndv = max(0.001, dot(N, V));
-  let fresnel = pow(1.0 - ndv, 3.0);
-  // Roughness mask cleanly separates dark anodized tubular struts from smooth glass panes
-  let strutMask = smoothstep(0.20, 0.36, dNrm.a);
+  let fresnel = pow(1.0 - ndv, 3.6);
+  // Mip-aware crisp strut mask keeps thin structural ribs readable overhead without fogging glass
+  let distThin = 1.0 - smoothstep(380.0, 1400.0, camDist) * 0.25;
+  let strutMask = smoothstep(mix(0.38, 0.20, mipFrac), mix(0.54, 0.34, mipFrac), dNrm.a) * distThin;
   let glassCol = mix(vec3<f32>(0.16, 0.38, 0.52), u.atmo.rgb * 0.55, 0.25);
-  let strutCol = mix(vec3<f32>(0.22, 0.26, 0.30), vec3<f32>(0.46, 0.54, 0.62), techLevel) * mix(0.45, 1.08, dayFactor) * (dAlb.rgb * 1.65);
+  let strutCol = mix(vec3<f32>(0.10, 0.12, 0.15), vec3<f32>(0.22, 0.26, 0.31), techLevel) * mix(0.35, 0.92, dayFactor) * (0.65 + dAlb.rgb * 0.75);
   let glassRough = mix(0.05, 0.32, strutMask);
   let iblRefl = envSampleSpecularIbl(reflect(-V, N), glassRough) * (0.28 + 1.25 * fresnel) * (1.0 - strutMask * 0.60);
   let sunGlint = pow(max(0.0, dot(N, H)), mix(180.0, 42.0, strutMask)) * mix(2.4, 0.55, strutMask) * dayFactor * u.starColor.rgb;
   let moonRim = cityEvalRimLighting(N, V, L, clamp(in.objPos.y, 0.0, 1.0), dayFactor, nightFactor, u.starColor.rgb, u.skyHorizon.rgb) * (0.65 + 0.45 * (1.0 - strutMask));
   let baseBounce = (1.0 - smoothstep(0.0, 0.42, in.objPos.y)) * nightFactor * mix(vec3<f32>(1.0, 0.74, 0.38), u.colonyColor.rgb, 0.35) * 0.48 * strutMask;
-  let nightGlow = mix(vec3<f32>(0.95, 0.80, 0.48), vec3<f32>(0.42, 0.88, 1.0), techLevel) * nightFactor * 0.32 * (1.0 - strutMask * 0.82);
-  let col = min(mix(glassCol * (0.16 + 0.38 * dayFactor) + iblRefl + sunGlint + moonRim + nightGlow, strutCol + sunGlint * 0.40 + baseBounce + moonRim * 0.55, strutMask), vec3<f32>(10.0));
-  let alpha = clamp((0.14 + fresnel * 0.52 + strutMask * 0.68) * in.dMeta.x, 0.0, 0.92);
-  return vec4<f32>(col, alpha);
+  let nightStrutBounce = nightFactor * mix(vec3<f32>(0.55, 0.58, 0.66), u.colonyColor.rgb, 0.28) * 0.14 * strutMask;
+  let nightGlow = mix(vec3<f32>(0.95, 0.80, 0.48), vec3<f32>(0.42, 0.88, 1.0), techLevel) * nightFactor * 0.14 * (1.0 - strutMask * 0.82);
+  var col = mix(glassCol * (0.16 + 0.38 * dayFactor) + iblRefl + sunGlint + moonRim + nightGlow, strutCol + sunGlint * 0.40 + baseBounce + nightStrutBounce + moonRim * 0.55, strutMask);
+  col = mix(col, atmoFogColor, expFogT * 0.75);
+  let basePaneAlpha = select(0.045, 0.08, isOutside);
+  let fresnelAlpha = select(0.34, 0.52, isOutside) * fresnel;
+  let strutAlpha = select(0.60, 0.72, isOutside) * strutMask;
+  let alpha = clamp((basePaneAlpha + fresnelAlpha + strutAlpha) * in.dMeta.x, 0.0, 0.92);
+  return vec4<f32>(min(col, vec3<f32>(10.0)), alpha);
 }
