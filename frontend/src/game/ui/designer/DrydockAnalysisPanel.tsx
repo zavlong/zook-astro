@@ -13,13 +13,16 @@ import { RESOURCE_META } from '../../sim/catalog';
 import { SHIP_MODULES, STATION_BAY_BY_ID } from '../../sim/designerCatalog';
 import { formatFuelManifestLabel } from '../../sim/propulsionFuel';
 import type {
+  GameResourceKey,
   ResourceMap,
   ShipDesign,
   ShipSlotCategory,
   StationBayId,
   StationDesign,
+  WorldBody,
 } from '../../sim/types';
 import { ResourceCostStrip, ResourceFlowStrip, ResourceIcon, StationRoleIcon } from '../ResourceIcons';
+import { PropulsionReachPanel } from './PropulsionReachPanel';
 import { ShipMobilityReadout } from './ShipMobilityReadout';
 
 function SegmentedBar({
@@ -71,6 +74,7 @@ const SLOT_SHORT: Record<ShipSlotCategory, string> = {
   cargo: 'CARGO',
   sensors: 'SENS',
   weapons: 'DEF',
+  structure: 'STRUC',
 };
 
 export interface DrydockAnalysisPanelProps {
@@ -83,6 +87,12 @@ export interface DrydockAnalysisPanelProps {
   savedShipDesigns: readonly ShipDesign[];
   selectedBodyGravityG?: number;
   selectedBodyName?: string;
+  bodies?: readonly WorldBody[];
+  originBodyId?: string;
+  activeEngineMode?: string | 'auto';
+  onChangeEngineMode?: (modeId: string | 'auto') => void;
+  propellantTanksT?: Partial<Record<GameResourceKey, number>>;
+  onChangePropellantTanks?: (next: Partial<Record<GameResourceKey, number>>) => void;
   onLoadShipDesign: (design: ShipDesign) => void;
   onRemoveShipSlot: (cat: ShipSlotCategory) => void;
   onRemoveThrusterAt?: (idx: number) => void;
@@ -109,6 +119,12 @@ export function DrydockAnalysisPanel({
   savedShipDesigns,
   selectedBodyGravityG,
   selectedBodyName,
+  bodies,
+  originBodyId,
+  activeEngineMode = 'auto',
+  onChangeEngineMode,
+  propellantTanksT,
+  onChangePropellantTanks,
   onLoadShipDesign,
   onRemoveShipSlot,
   onRemoveThrusterAt,
@@ -133,7 +149,11 @@ export function DrydockAnalysisPanel({
     const throttlePctLabel = `${(throttle * 100).toFixed(throttle < 0.1 ? 1 : 0)}%`;
     const rawPowerDrain = Math.round(shipDesign.totalEnergyDrawKw ?? (18 + installedCount * 7));
     const powerDrain = Math.round((shipDesign.effectiveEnergyDrawKw ?? rawPowerDrain) * 10) / 10;
-    const heatPct = Math.min(100, Math.round(32 + installedCount * 6 + shipThrusters.length * 8 * throttle));
+    const heatBonus = shipDesign.heatRejectionBonus ?? 0;
+    const heatPct = Math.max(
+      12,
+      Math.min(100, Math.round(58 + heatBonus * 0.45 - installedCount * 3 - shipThrusters.length * 6 * throttle))
+    );
     const thrustN = shipDesign.totalThrustN ?? shipDesign.propulsion?.thrustN ?? 0;
     const thrustLabel =
       thrustN >= 1_000_000
@@ -174,6 +194,20 @@ export function DrydockAnalysisPanel({
               onChangeFuelMassT={onChangeFuelMassT}
               onToggleOneWay={onToggleOneWay}
               onToggleAsymMass={onToggleAsymMass}
+            />
+          )}
+
+          {bodies && bodies.length > 0 && onChangeEngineMode && onChangePropellantTanks && (
+            <PropulsionReachPanel
+              design={shipDesign}
+              bodies={bodies}
+              originBodyId={originBodyId ?? bodies[0].id}
+              activeEngineMode={activeEngineMode}
+              onChangeEngineMode={onChangeEngineMode}
+              propellantTanksT={propellantTanksT ?? shipDesign.propellantTanksT ?? {}}
+              onChangePropellantTanks={onChangePropellantTanks}
+              oneWayNoBrake={oneWayNoBrake}
+              asymmetricMass={asymmetricMass}
             />
           )}
 

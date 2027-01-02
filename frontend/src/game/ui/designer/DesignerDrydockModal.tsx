@@ -21,7 +21,19 @@ import {
 import { cx } from '../../../core/utils/cx';
 import { SHIP_CLASS_LIST } from '../../sim/catalog';
 import {
-  computeShipDesignStats,
+  DEFAULT_PAINT_LIVERY,
+  addOrReplaceAssemblyNode,
+  buildLegacyShipAssembly,
+  compileShipAssemblyToDesign,
+  computePropellantMixDefaults,
+  createInitialShipAssembly,
+  getShipModuleById,
+  isRadialSocketId,
+  removeAssemblyNode,
+  setAssemblyPaint,
+  updateAssemblyNode,
+} from '../../sim/craftAssembly';
+import {
   computeStationDesignStats,
   getHullBadge,
   HULL_PROPULSION_DEFAULTS,
@@ -29,11 +41,18 @@ import {
   SHIP_SLOT_CATEGORIES,
   STATION_BAYS,
 } from '../../sim/designerCatalog';
+import { buildShipTemplateAssembly } from '../../sim/shipTemplates';
+import { isFleetInTransit } from '../../sim/fleetTransit';
 import { HULL_MAX_THRUSTERS } from '../../sim/propulsionFuel';
 import type {
+  CraftAssemblyNode,
+  CraftAssemblyTree,
+  CraftSymmetryCount,
+  GameResourceKey,
   GameState,
   ShipClassId,
   ShipDesign,
+  ShipRoleTemplateId,
   ShipSlotCategory,
   StationBayId,
   StationChassis,
@@ -41,6 +60,8 @@ import type {
 } from '../../sim/types';
 import type { RailToolId } from '../IconRail';
 import { ResourceFlowStrip, StationRoleIcon } from '../ResourceIcons';
+import { BlueprintLibraryBar } from './BlueprintLibraryBar';
+import { DesignerToolbar } from './DesignerToolbar';
 import { DrydockAnalysisPanel } from './DrydockAnalysisPanel';
 import {
   DrydockBay3D,
@@ -49,6 +70,11 @@ import {
 } from './DrydockBay3D';
 import { getCachedPartThumbnails } from './drydockPartMeshes';
 
+const SHIP_PALETTE_CATEGORIES: readonly ShipSlotCategory[] = [
+  ...SHIP_SLOT_CATEGORIES,
+  'structure',
+];
+
 const CATEGORY_LABEL: Record<ShipSlotCategory, string> = {
   propulsion: 'Sublight Thrusters',
   ftl: 'FTL Drive (Interstellar)',
@@ -56,14 +82,7 @@ const CATEGORY_LABEL: Record<ShipSlotCategory, string> = {
   cargo: 'Cargo & Habitats',
   sensors: 'Sensors & Avionics',
   weapons: 'Armor & Weapons',
-};
-
-const DEFAULT_SHIP_MODULES: Partial<Record<ShipSlotCategory, string>> = {
-  propulsion: 'hydrox_bell',
-  power: 'pv_wing',
-  cargo: 'payload_pod',
-  sensors: 'optical_mast',
-  weapons: 'whipple_plate',
+  structure: 'Structure, Tanks & Fins',
 };
 
 export interface DesignerDrydockModalProps {
@@ -73,6 +92,8 @@ export interface DesignerDrydockModalProps {
   onSwitchTool: (tool: RailToolId) => void;
   onClose: () => void;
   onSaveShipDesign: (design: ShipDesign) => void;
+  onDeleteShipDesign?: (designId: string) => void;
+  onRefitFleetsToDesign?: (design: ShipDesign) => void;
   onSaveStationDesign: (design: StationDesign) => void;
 }
 
@@ -83,6 +104,8 @@ export function DesignerDrydockModal({
   onSwitchTool,
   onClose,
   onSaveShipDesign,
+  onDeleteShipDesign,
+  onRefitFleetsToDesign,
   onSaveStationDesign,
 }: DesignerDrydockModalProps) {
   const player = state.factions.find((f) => f.isPlayer)!;
@@ -92,18 +115,85 @@ export function DesignerDrydockModal({
     state.bodies[0];
   const thumbs = useMemo(() => getCachedPartThumbnails(), []);
 
-  // Ship state (allows empty slots when user strips hull to build from scratch!)
+  // Ship Snap-Tree state (with Undo / Redo, Symmetry, Per-Propellant Tanks & Livery)
   const [hullId, setHullId] = useState<ShipClassId>('shuttle');
   const [shipName, setShipName] = useState('Expedition Mk II');
-  const [shipModules, setShipModules] = useState<Partial<Record<ShipSlotCategory, string>>>(
-    () => ({ ...DEFAULT_SHIP_MODULES })
+  const [activeDesignId, setActiveDesignId] = useState<string>('custom-shuttle-draft');
+  const [activeRoleTemplate, setActiveRoleTemplate] = useState<ShipRoleTemplateId | undefined>(undefined);
+  const [assemblyTree, setAssemblyTree] = useState<CraftAssemblyTree>(() =>
+    createInitialShipAssembly('shuttle', {
+      ...DEFAULT_PAINT_LIVERY,
+      accentHex: player.colorHex || '#38bdf8',
+      emblemId: player.emblem,
+    })
   );
-  const [shipThrusters, setShipThrusters] = useState<string[]>(() => ['hydrox_bell']);
+  const [undoStack, setUndoStack] = useState<CraftAssemblyTree[]>([]);
+  const [redoStack, setRedoStack] = useState<CraftAssemblyTree[]>([]);
+  const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
+  const [activeSymmetry, setActiveSymmetry] = useState<CraftSymmetryCount>(1);
+  const [activeEngineMode, setActiveEngineMode] = useState<string | 'auto'>('auto');
+  const [propellantTanksT, setPropellantTanksT] = useState<Partial<Record<GameResourceKey, number>>>(() =>
+    computePropellantMixDefaults(['gas', 'oxygen'], HULL_PROPULSION_DEFAULTS.shuttle.defaultFuelMassT + 15)
+  );
   const [fuelMassT, setFuelMassT] = useState<number>(
     () => HULL_PROPULSION_DEFAULTS.shuttle.defaultFuelMassT + 15
   );
   const [oneWayNoBrake, setOneWayNoBrake] = useState(false);
   const [asymmetricMass, setAsymmetricMass] = useState(false);
+
+  const commitTree = useCallback((next: CraftAssemblyTree) => {
+    setAssemblyTree((prev) => {
+      setUndoStack((u) => [...u.slice(-29), prev]);
+      setRedoStack([]);
+      return next;
+    });
+  }, []);
+
+  const handleUndo = useCallback(() => {
+    setUndoStack((u) => {
+      if (u.length === 0) return u;
+      const prevTree = u[u.length - 1];
+      setAssemblyTree((cur) => {
+        setRedoStack((r) => [...r.slice(-29), cur]);
+        return prevTree;
+      });
+      setHullId(prevTree.rootHullId);
+      setSelectedNodeId(null);
+      return u.slice(0, -1);
+    });
+  }, []);
+
+  const handleRedo = useCallback(() => {
+    setRedoStack((r) => {
+      if (r.length === 0) return r;
+      const nextTree = r[r.length - 1];
+      setAssemblyTree((cur) => {
+        setUndoStack((u) => [...u.slice(-29), cur]);
+        return nextTree;
+      });
+      setHullId(nextTree.rootHullId);
+      setSelectedNodeId(null);
+      return r.slice(0, -1);
+    });
+  }, []);
+
+  // Ctrl+Z / Ctrl+Y keyboard Undo/Redo
+  useEffect(() => {
+    if (mode !== 'ship') return;
+    const onKey = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !e.shiftKey) {
+        e.preventDefault();
+        handleUndo();
+      } else if ((e.ctrlKey || e.metaKey) && (e.key.toLowerCase() === 'y' || (e.shiftKey && e.key.toLowerCase() === 'z'))) {
+        e.preventDefault();
+        handleRedo();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [mode, handleUndo, handleRedo]);
 
   // Station state (4 radial collars for Orbital, 3 suspended collars for Aerostat)
   const [stationChassis, setStationChassis] = useState<StationChassis>('orbital');
@@ -147,16 +237,47 @@ export function DesignerDrydockModal({
   }, []);
 
   const shipDesign = useMemo(() => {
-    return computeShipDesignStats(
-      hullId,
-      shipModules,
-      shipName,
-      `custom-${hullId}-${shipName.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 16) || 'v1'}`,
-      fuelMassT,
-      shipThrusters,
-      { crewHomeworldGravityG: player.homeworldGravityG ?? 1.0 }
-    );
-  }, [hullId, shipModules, shipThrusters, shipName, fuelMassT, player.homeworldGravityG]);
+    return compileShipAssemblyToDesign({
+      tree: assemblyTree,
+      name: shipName,
+      id: activeDesignId,
+      fuelMassOverrideT: fuelMassT,
+      propellantTanksT,
+      roleTemplate: activeRoleTemplate,
+      crewHomeworldGravityG: player.homeworldGravityG ?? 1.0,
+    });
+  }, [assemblyTree, shipName, activeDesignId, fuelMassT, propellantTanksT, activeRoleTemplate, player.homeworldGravityG]);
+
+  const shipModules = shipDesign.modules;
+  const shipThrusters = shipDesign.thrusters ?? [];
+  const maxThrustersForHull = (HULL_MAX_THRUSTERS[hullId] ?? 3) + (shipDesign.extraThrusterSlots ?? 0);
+
+  const selectedNode: CraftAssemblyNode | null = useMemo(
+    () => (selectedNodeId ? assemblyTree.nodes.find((n) => n.id === selectedNodeId) ?? null : null),
+    [assemblyTree.nodes, selectedNodeId]
+  );
+
+  const eligibleRefitFleets = useMemo(
+    () =>
+      state.fleets.filter(
+        (fl) =>
+          fl.factionId === player.id &&
+          fl.shipClass === shipDesign.hullId &&
+          fl.designId !== shipDesign.id &&
+          !isFleetInTransit(fl) &&
+          Boolean(fl.bodyId) &&
+          !state.pendingOrders.some((o) => o.kind === 'upgrade_ship' && o.fleetId === fl.id)
+      ),
+    [state.fleets, state.pendingOrders, player.id, shipDesign.hullId, shipDesign.id]
+  );
+
+  const refitCostLabel = useMemo(() => {
+    if (eligibleRefitFleets.length === 0) return '';
+    const n = eligibleRefitFleets.length;
+    const alloys = Math.max(4, Math.round((shipDesign.cost.alloys ?? 10) * 0.35)) * n;
+    const elec = Math.max(2, Math.round((shipDesign.cost.electronics ?? 4) * 0.35)) * n;
+    return `${alloys}A ${elec}E`;
+  }, [eligibleRefitFleets.length, shipDesign.cost]);
 
   const stationDesign = useMemo(() => {
     const activeBays = stationBays.filter((b): b is StationBayId => b !== null);
@@ -169,27 +290,52 @@ export function DesignerDrydockModal({
   }, [stationChassis, stationBays, stationName]);
 
   const installShipPart = useCallback(
-    (category: ShipSlotCategory, partId: string, label: string) => {
-      if (category === 'propulsion') {
-        const maxSlots = HULL_MAX_THRUSTERS[hullId] ?? 3;
-        setShipThrusters((prev) => {
-          if (prev.length >= maxSlots) {
-            flashToast(`Max ${maxSlots} thrusters on this hull — remove one first`);
-            return prev;
+    (category: ShipSlotCategory, partId: string, label: string, targetSocketId?: string, parentId?: string | null) => {
+      const mod = getShipModuleById(partId);
+      if (!mod) return;
+      let socketId = targetSocketId;
+      if (!socketId) {
+        if (category === 'structure') {
+          const usedPort = assemblyTree.nodes.some((n) => n.socketId === 'radial_port');
+          const usedAft = assemblyTree.nodes.some((n) => n.socketId === 'radial_aft');
+          const aftHasProp = assemblyTree.nodes.some(
+            (n) => n.socketId === 'radial_aft' && n.category === 'propulsion'
+          );
+          const trussTip = assemblyTree.nodes.find((n) => n.partId === 'truss_extender');
+          if (!usedPort) socketId = 'radial_port';
+          else if (!usedAft) socketId = 'radial_aft';
+          else if (trussTip && !assemblyTree.nodes.some((n) => n.socketId === `${trussTip.id}:tip`)) {
+            socketId = `${trussTip.id}:tip`;
+            parentId = trussTip.id;
+          } else {
+            socketId = aftHasProp ? 'radial_port' : 'radial_aft';
           }
-          const next = [...prev, partId];
-          setShipModules((m) => ({ ...m, propulsion: next[0] }));
-          flashToast(`Stacked ${label} (${next.length}/${maxSlots})`);
-          return next;
-        });
-        setSelectedHardpointId('propulsion');
-        return;
+        } else if (category === 'propulsion') {
+          const hasMain = assemblyTree.nodes.some((n) => n.socketId === 'propulsion');
+          socketId = !hasMain ? 'propulsion' : 'radial_aft';
+        } else {
+          socketId = category;
+        }
       }
-      setShipModules((prev) => ({ ...prev, [category]: partId }));
-      setSelectedHardpointId(category);
-      flashToast(`Installed ${label}`);
+      const isRadial = isRadialSocketId(socketId);
+      const next = addOrReplaceAssemblyNode(assemblyTree, {
+        partId,
+        socketId,
+        parentId: parentId ?? null,
+        symmetry: isRadial ? activeSymmetry : 1,
+        scale: 1,
+      });
+      commitTree(next);
+      setSelectedHardpointId(socketId);
+      const created = next.nodes.find((n) => n.socketId === socketId);
+      if (created) setSelectedNodeId(created.id);
+      flashToast(
+        isRadial && activeSymmetry > 1
+          ? `Mounted ${activeSymmetry}× ${label}`
+          : `Installed ${label}`
+      );
     },
-    [hullId, flashToast]
+    [assemblyTree, activeSymmetry, commitTree, flashToast]
   );
 
   const installStationBay = useCallback(
@@ -259,7 +405,7 @@ export function DesignerDrydockModal({
 
       if (snap) {
         if (dr.kind === 'ship' && dr.category) {
-          installShipPart(dr.category, dr.partId, dr.label);
+          installShipPart(dr.category, dr.partId, dr.label, snap.hardpointId, snap.parentId);
         } else if (dr.kind === 'station') {
           installStationBay(dr.partId as StationBayId, dr.label, snap.hardpointId);
         }
@@ -297,43 +443,97 @@ export function DesignerDrydockModal({
   };
 
   const handleRemoveThrusterAt = useCallback((idx: number) => {
-    setShipThrusters((prev) => {
-      const next = prev.filter((_, i) => i !== idx);
-      setShipModules((m) => {
-        const copy = { ...m };
-        if (next.length > 0) copy.propulsion = next[0];
-        else delete copy.propulsion;
-        return copy;
-      });
-      return next;
-    });
-  }, []);
+    const thrNodes = assemblyTree.nodes.filter((n) => n.category === 'propulsion');
+    let seen = 0;
+    for (const n of thrNodes) {
+      if (idx < seen + n.symmetry) {
+        if (n.symmetry > 1) {
+          const nextSym = (n.symmetry === 6 ? 4 : n.symmetry === 4 ? 2 : 1) as CraftSymmetryCount;
+          commitTree(updateAssemblyNode(assemblyTree, n.id, { symmetry: nextSym }));
+        } else {
+          commitTree(removeAssemblyNode(assemblyTree, n.id));
+        }
+        return;
+      }
+      seen += n.symmetry;
+    }
+  }, [assemblyTree, commitTree]);
 
   const handleRemoveHardpoint = useCallback((id: string) => {
     if (mode === 'ship') {
-      if (id === 'propulsion') {
-        setShipThrusters((prev) => {
-          const next = prev.slice(0, -1);
-          setShipModules((m) => {
-            const copy = { ...m };
-            if (next.length > 0) copy.propulsion = next[0];
-            else delete copy.propulsion;
-            return copy;
-          });
-          return next;
-        });
-        return;
+      const target = assemblyTree.nodes.find((n) => n.socketId === id || n.category === id);
+      if (target) {
+        commitTree(removeAssemblyNode(assemblyTree, target.id));
+        if (selectedNodeId === target.id) setSelectedNodeId(null);
       }
-      setShipModules((prev) => {
-        const next = { ...prev };
-        delete next[id as ShipSlotCategory];
-        return next;
-      });
     } else if (id.startsWith('bay-')) {
       const idx = parseInt(id.slice(4), 10);
       setStationBays((prev) => prev.map((v, i) => (i === idx ? null : v)));
     }
-  }, [mode]);
+  }, [mode, assemblyTree, commitTree, selectedNodeId]);
+
+  const handleApplyTemplate = useCallback((templateId: ShipRoleTemplateId) => {
+    const built = buildShipTemplateAssembly(templateId, player.unlockedTechs, assemblyTree.paint);
+    setHullId(built.hullId);
+    setShipName(built.name);
+    setActiveRoleTemplate(templateId);
+    setActiveDesignId(`custom-${templateId}-${Date.now()}`);
+    commitTree(built.tree);
+    setPropellantTanksT(built.propellantTanksT);
+    const total = Object.values(built.propellantTanksT).reduce((s, v) => s + (v ?? 0), 0);
+    if (total > 0) setFuelMassT(total);
+    setSelectedNodeId(null);
+    setActiveEngineMode('auto');
+    flashToast(`Loaded ${built.template.label} template`);
+  }, [player.unlockedTechs, assemblyTree.paint, commitTree, flashToast]);
+
+  const handleLoadShipDesign = useCallback((d: ShipDesign) => {
+    setHullId(d.hullId);
+    setShipName(d.name);
+    setActiveDesignId(d.id);
+    setActiveRoleTemplate(d.roleTemplate);
+    const loadedTree = d.assembly
+      ? { ...d.assembly, nodes: d.assembly.nodes.map((n) => ({ ...n })), paint: { ...d.assembly.paint } }
+      : buildLegacyShipAssembly(d, { ...DEFAULT_PAINT_LIVERY, accentHex: player.colorHex || '#38bdf8' });
+    commitTree(loadedTree);
+    const loadedFuel = d.propulsion?.fuelMassT ?? HULL_PROPULSION_DEFAULTS[d.hullId].defaultFuelMassT;
+    setFuelMassT(loadedFuel);
+    setPropellantTanksT(
+      d.propellantTanksT && Object.keys(d.propellantTanksT).length > 0
+        ? { ...d.propellantTanksT }
+        : computePropellantMixDefaults(d.fuelManifest ?? ['gas', 'oxygen'], loadedFuel)
+    );
+    setSelectedNodeId(null);
+    setActiveEngineMode('auto');
+  }, [player.colorHex, commitTree]);
+
+  const handleNewBlankShip = useCallback(() => {
+    const fresh = createInitialShipAssembly(hullId, assemblyTree.paint);
+    setActiveDesignId(`custom-${hullId}-${Date.now()}`);
+    setShipName(`New ${hullId} Mk I`);
+    setActiveRoleTemplate(undefined);
+    commitTree(fresh);
+    setSelectedNodeId(null);
+    flashToast('New blank blueprint initialized');
+  }, [hullId, assemblyTree.paint, commitTree, flashToast]);
+
+  const handleCloneShipDesign = useCallback((d: ShipDesign) => {
+    handleLoadShipDesign({ ...d, id: `custom-clone-${Date.now()}`, name: `${d.name} Copy` });
+    flashToast(`Cloned "${d.name}"`);
+  }, [handleLoadShipDesign, flashToast]);
+
+  const handleChangeFuelMassT = useCallback((val: number) => {
+    setFuelMassT(val);
+    setPropellantTanksT(
+      computePropellantMixDefaults(shipDesign.fuelManifest ?? ['gas', 'oxygen'], val)
+    );
+  }, [shipDesign.fuelManifest]);
+
+  const handleChangePropellantTanks = useCallback((next: Partial<Record<GameResourceKey, number>>) => {
+    setPropellantTanksT(next);
+    const sum = Object.values(next).reduce((s, v) => s + Math.max(0, v ?? 0), 0);
+    if (sum > 0) setFuelMassT(sum);
+  }, []);
 
   const handleSwitchChassis = (nextChassis: StationChassis) => {
     setStationChassis(nextChassis);
@@ -349,8 +549,8 @@ export function DesignerDrydockModal({
 
   const handleStrip = () => {
     if (mode === 'ship') {
-      setShipModules({});
-      setShipThrusters([]);
+      commitTree({ ...assemblyTree, nodes: [] });
+      setSelectedNodeId(null);
       flashToast('Hull stripped — drag modules onto collars');
     } else {
       setStationBays(stationChassis === 'aerostat' ? [null, null, null] : [null, null, null, null]);
@@ -360,7 +560,9 @@ export function DesignerDrydockModal({
 
   const handleSave = () => {
     if (mode === 'ship') {
-      onSaveShipDesign({ ...shipDesign, id: `custom-${Date.now()}` });
+      const saveId = activeDesignId.startsWith('custom-') ? activeDesignId : `custom-${Date.now()}`;
+      setActiveDesignId(saveId);
+      onSaveShipDesign({ ...shipDesign, id: saveId });
       flashToast(`Saved "${shipDesign.name}"`);
     } else {
       onSaveStationDesign({ ...stationDesign, id: `stn-${Date.now()}` });
@@ -386,6 +588,16 @@ export function DesignerDrydockModal({
           hullId={hullId}
           shipModules={shipModules}
           shipThrusters={shipThrusters}
+          assemblyTree={mode === 'ship' ? assemblyTree : undefined}
+          paintLivery={mode === 'ship' ? assemblyTree.paint : undefined}
+          activeSymmetry={activeSymmetry}
+          activeEngineMode={activeEngineMode}
+          selectedNodeId={selectedNodeId}
+          onSelectNode={setSelectedNodeId}
+          onRemoveNode={(nodeId) => {
+            commitTree(removeAssemblyNode(assemblyTree, nodeId));
+            if (selectedNodeId === nodeId) setSelectedNodeId(null);
+          }}
           stationChassis={stationChassis}
           stationBays={stationBays}
           testActive={testActive}
@@ -396,6 +608,34 @@ export function DesignerDrydockModal({
           onSnapTargetChange={handleSnapTargetChange}
         />
       </div>
+
+      {/* Floating Interactive Snap-Tree Toolbar (Ship Mode) */}
+      {mode === 'ship' && (
+        <div className="pointer-events-none fixed top-[52px] left-0 right-0 z-30">
+          <DesignerToolbar
+            activeSymmetry={activeSymmetry}
+            onChangeSymmetry={setActiveSymmetry}
+            canUndo={undoStack.length > 0}
+            canRedo={redoStack.length > 0}
+            onUndo={handleUndo}
+            onRedo={handleRedo}
+            paintLivery={assemblyTree.paint}
+            onChangePaint={(patch) => commitTree(setAssemblyPaint(assemblyTree, patch))}
+            testActive={testActive}
+            onToggleTestFire={() => setTestActive((v) => !v)}
+            selectedNode={selectedNode}
+            onUpdateSelectedNode={(patch) => {
+              if (!selectedNode) return;
+              commitTree(updateAssemblyNode(assemblyTree, selectedNode.id, patch));
+            }}
+            onRemoveSelectedNode={() => {
+              if (!selectedNode) return;
+              commitTree(removeAssemblyNode(assemblyTree, selectedNode.id));
+              setSelectedNodeId(null);
+            }}
+          />
+        </div>
+      )}
 
       {/* Floating Emerald SNAP / INSTALL Badge Directly Below Active 3D Collar */}
       {dragPayload && snapTarget && (
@@ -492,8 +732,28 @@ export function DesignerDrydockModal({
         </div>
 
         <div className="flex-1 min-h-0 overflow-y-auto p-2 flex flex-col gap-2">
+          {mode === 'ship' && (
+            <BlueprintLibraryBar
+              savedDesigns={state.shipDesigns}
+              activeDesignId={activeDesignId}
+              onApplyTemplate={handleApplyTemplate}
+              onNewBlank={handleNewBlankShip}
+              onLoadDesign={handleLoadShipDesign}
+              onCloneDesign={handleCloneShipDesign}
+              onDeleteDesign={(id) => {
+                onDeleteShipDesign?.(id);
+                flashToast('Blueprint deleted');
+              }}
+              eligibleRefitCount={eligibleRefitFleets.length}
+              refitCostLabel={refitCostLabel}
+              onRefitEligible={() => {
+                onRefitFleetsToDesign?.(shipDesign);
+                flashToast(`Queued refit for ${eligibleRefitFleets.length} ship(s)`);
+              }}
+            />
+          )}
           {mode === 'ship' ? (
-            SHIP_SLOT_CATEGORIES.map((cat) => {
+            SHIP_PALETTE_CATEGORIES.map((cat) => {
               const isOpen = !collapsed[cat];
               return (
                 <div key={cat} className="flex flex-col gap-1">
@@ -647,31 +907,23 @@ export function DesignerDrydockModal({
           shipDesign={mode === 'ship' ? shipDesign : null}
           shipModules={shipModules}
           shipThrusters={shipThrusters}
-          maxThrusters={HULL_MAX_THRUSTERS[hullId] ?? 3}
+          maxThrusters={maxThrustersForHull}
           savedShipDesigns={state.shipDesigns}
           selectedBodyGravityG={selectedBody?.gravityG}
           selectedBodyName={selectedBody?.name}
-          onLoadShipDesign={(d) => {
-            setHullId(d.hullId);
-            setShipName(d.name);
-            setShipModules({ ...d.modules });
-            setShipThrusters(
-              d.thrusters && d.thrusters.length > 0
-                ? [...d.thrusters]
-                : d.modules.propulsion
-                  ? [d.modules.propulsion]
-                  : []
-            );
-            setFuelMassT(
-              d.propulsion?.fuelMassT ?? HULL_PROPULSION_DEFAULTS[d.hullId].defaultFuelMassT
-            );
-          }}
+          bodies={state.bodies}
+          originBodyId={selectedBody?.id}
+          activeEngineMode={activeEngineMode}
+          onChangeEngineMode={setActiveEngineMode}
+          propellantTanksT={propellantTanksT}
+          onChangePropellantTanks={handleChangePropellantTanks}
+          onLoadShipDesign={handleLoadShipDesign}
           onRemoveShipSlot={(cat) => handleRemoveHardpoint(cat)}
           onRemoveThrusterAt={handleRemoveThrusterAt}
           fuelMassT={fuelMassT}
           oneWayNoBrake={oneWayNoBrake}
           asymmetricMass={asymmetricMass}
-          onChangeFuelMassT={setFuelMassT}
+          onChangeFuelMassT={handleChangeFuelMassT}
           onToggleOneWay={() => setOneWayNoBrake((v) => !v)}
           onToggleAsymMass={() => setAsymmetricMass((v) => !v)}
           stationDesign={mode === 'station' ? stationDesign : null}
@@ -705,7 +957,8 @@ export function DesignerDrydockModal({
                   onClick={() => {
                     setHullId(hull.id);
                     setShipName(`${hull.label} Mk II`);
-                    setFuelMassT(HULL_PROPULSION_DEFAULTS[hull.id].defaultFuelMassT);
+                    commitTree({ ...assemblyTree, rootHullId: hull.id });
+                    handleChangeFuelMassT(HULL_PROPULSION_DEFAULTS[hull.id].defaultFuelMassT);
                   }}
                   title={`${hull.label} (${b})`}
                   className={cx(

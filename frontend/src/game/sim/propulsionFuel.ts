@@ -194,9 +194,10 @@ export function aggregateMultiThrusterPropulsion(
     isCrewed?: boolean;
     crewHomeworldGravityG?: number;
     crewHomeworldGravitiesG?: readonly number[];
+    extraMaxThrusters?: number;
   }
 ): MultiThrusterAggregation {
-  const maxSlots = HULL_MAX_THRUSTERS[hullId] ?? 2;
+  const maxSlots = (HULL_MAX_THRUSTERS[hullId] ?? 2) + Math.max(0, crewOpts?.extraMaxThrusters ?? 0);
   const resolvedThrusterDefs: ShipModuleDef[] = [];
   const resolvedIds: string[] = [];
 

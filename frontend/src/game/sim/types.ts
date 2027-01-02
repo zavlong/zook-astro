@@ -647,7 +647,43 @@ export type EmpireTraitId =
   | 'closed_loop_agronomy'
   | 'cryo_engineering';
 
-export type ShipSlotCategory = 'propulsion' | 'ftl' | 'power' | 'cargo' | 'sensors' | 'weapons';
+export type ShipSlotCategory = 'propulsion' | 'ftl' | 'power' | 'cargo' | 'sensors' | 'weapons' | 'structure';
+
+export type CraftSymmetryCount = 1 | 2 | 4 | 6;
+
+export interface CraftPaintLivery {
+  primaryHex: string;
+  accentHex: string;
+  showEmblem: boolean;
+  emblemId?: EmpireEmblemId;
+}
+
+export interface CraftAssemblyNode {
+  id: string;
+  partId: string;
+  category: ShipSlotCategory;
+  parentId: string | null;
+  socketId: string;
+  symmetry: CraftSymmetryCount;
+  scale: number;
+  rotationDeg?: number;
+  tankPropellant?: GameResourceKey;
+  tankMassT?: number;
+}
+
+export interface CraftAssemblyTree {
+  rootHullId: ShipClassId;
+  nodes: CraftAssemblyNode[];
+  paint: CraftPaintLivery;
+}
+
+export type ShipRoleTemplateId =
+  | 'shuttle'
+  | 'colony_lander'
+  | 'bulk_freighter'
+  | 'propellant_tanker'
+  | 'escort_corvette'
+  | 'deep_probe';
 
 export interface ShipModuleDef {
   id: string;
@@ -676,6 +712,12 @@ export interface ShipModuleDef {
   habCapacity?: number;
   /** Prefab surface pins carried for initial outpost auto-deployment. */
   prefabModules?: SurfacePinKind[];
+  /** Waste-heat dissipation percentage bonus (e.g. from radiator fins). */
+  heatRejectionBonus?: number;
+  /** Default propellant tank capacity in metric tonnes (scaled by node symmetry/scale). */
+  tankCapacityT?: number;
+  /** True if this part exposes axial & radial child snap sockets (structural trusses). */
+  childSockets?: boolean;
 }
 
 export interface ShipDesign {
@@ -721,6 +763,18 @@ export interface ShipDesign {
   kinematics?: DerivedKinematics;
   passengerCapacity?: number;
   prefabModules?: SurfacePinKind[];
+  /** Modular Snap-Tree assembly blueprint for interactive 3D drydock & live rendering. */
+  assembly?: CraftAssemblyTree;
+  /** Custom primary/accent hull livery & emblem visibility. */
+  paint?: CraftPaintLivery;
+  /** Per-propellant tank tonnage allocation summing to `propulsion.fuelMassT`. */
+  propellantTanksT?: Partial<Record<GameResourceKey, number>>;
+  /** Role template identifier if created from an auto-fill template. */
+  roleTemplate?: ShipRoleTemplateId;
+  /** Total waste-heat rejection bonus percentage from installed radiator modules. */
+  heatRejectionBonus?: number;
+  /** Extra thruster mounts unlocked by structural truss extenders. */
+  extraThrusterSlots?: number;
 }
 
 export type StationChassis = 'orbital' | 'aerostat';
@@ -756,6 +810,8 @@ export interface StationDesign {
   outputs: Partial<ResourceMap>;
   research: Partial<ResearchMap>;
   mappedModule: OrbitalModuleType | AerostatModuleType;
+  /** Optional hull livery for Phase 2+ modular stations. */
+  paint?: CraftPaintLivery;
 }
 
 export interface EmpirePresetDef {

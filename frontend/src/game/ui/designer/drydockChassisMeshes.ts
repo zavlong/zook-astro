@@ -49,7 +49,48 @@ function addTrussSpine(parent: THREE.Object3D, length: number, r: number, mats: 
   }
 }
 
+const RADIAL_HP_BY_HULL: Record<ShipClassId, [HardpointSpec, HardpointSpec]> = {
+  probe: [
+    { id: 'radial_port', label: 'Radial Mid', position: [0.48, 0, 0.02], rotation: [0, 0, 0], attachDir: [1, 0, 0], ringRadius: 0.24 },
+    { id: 'radial_aft', label: 'Radial Aft', position: [0.48, 0, -0.22], rotation: [0, 0, 0], attachDir: [1, 0, 0], ringRadius: 0.24 },
+  ],
+  lander: [
+    { id: 'radial_port', label: 'Radial Mid', position: [0.66, 0, 0.1], rotation: [0, 0, 0], attachDir: [1, 0, 0], ringRadius: 0.28 },
+    { id: 'radial_aft', label: 'Radial Aft', position: [0.66, 0, -0.35], rotation: [0, 0, 0], attachDir: [1, 0, 0], ringRadius: 0.28 },
+  ],
+  shuttle: [
+    { id: 'radial_port', label: 'Radial Mid', position: [0.68, 0, 0.12], rotation: [0, 0, 0], attachDir: [1, 0, 0], ringRadius: 0.3 },
+    { id: 'radial_aft', label: 'Radial Aft', position: [0.68, 0, -0.68], rotation: [0, 0, 0], attachDir: [1, 0, 0], ringRadius: 0.3 },
+  ],
+  corvette: [
+    { id: 'radial_port', label: 'Radial Mid', position: [0.72, 0, 0.22], rotation: [0, 0, 0], attachDir: [1, 0, 0], ringRadius: 0.3 },
+    { id: 'radial_aft', label: 'Radial Aft', position: [0.72, 0, -0.78], rotation: [0, 0, 0], attachDir: [1, 0, 0], ringRadius: 0.3 },
+  ],
+  freighter: [
+    { id: 'radial_port', label: 'Radial Mid', position: [0.88, 0, 0.35], rotation: [0, 0, 0], attachDir: [1, 0, 0], ringRadius: 0.34 },
+    { id: 'radial_aft', label: 'Radial Aft', position: [0.88, 0, -1.05], rotation: [0, 0, 0], attachDir: [1, 0, 0], ringRadius: 0.34 },
+  ],
+  frigate: [
+    { id: 'radial_port', label: 'Radial Mid', position: [0.86, 0, 0.35], rotation: [0, 0, 0], attachDir: [1, 0, 0], ringRadius: 0.34 },
+    { id: 'radial_aft', label: 'Radial Aft', position: [0.86, 0, -1.12], rotation: [0, 0, 0], attachDir: [1, 0, 0], ringRadius: 0.34 },
+  ],
+  colony_ark: [
+    { id: 'radial_port', label: 'Radial Mid', position: [1.15, 0, 0.45], rotation: [0, 0, 0], attachDir: [1, 0, 0], ringRadius: 0.36 },
+    { id: 'radial_aft', label: 'Radial Aft', position: [1.15, 0, -1.35], rotation: [0, 0, 0], attachDir: [1, 0, 0], ringRadius: 0.36 },
+  ],
+  ftl_vessel: [
+    { id: 'radial_port', label: 'Radial Mid', position: [1.12, 0, 0.55], rotation: [0, 0, 0], attachDir: [1, 0, 0], ringRadius: 0.36 },
+    { id: 'radial_aft', label: 'Radial Aft', position: [1.12, 0, -1.45], rotation: [0, 0, 0], attachDir: [1, 0, 0], ringRadius: 0.36 },
+  ],
+};
+
 export function getShipHardpoints(hullId: ShipClassId): HardpointSpec[] {
+  const rads = RADIAL_HP_BY_HULL[hullId] ?? RADIAL_HP_BY_HULL.shuttle;
+  const base = getBaseShipHardpoints(hullId);
+  return [...base, ...rads];
+}
+
+function getBaseShipHardpoints(hullId: ShipClassId): HardpointSpec[] {
   switch (hullId) {
     case 'probe':
       return [

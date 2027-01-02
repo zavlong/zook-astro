@@ -22,6 +22,8 @@ export interface DrydockMaterials {
   cyanGlowMat: THREE.MeshBasicMaterial;
   amberGlowMat: THREE.MeshBasicMaterial;
   greenReactorMat: THREE.MeshBasicMaterial;
+  violetGlowMat: THREE.MeshBasicMaterial;
+  propTankMats: Record<string, THREE.MeshStandardMaterial>;
   accentMat: THREE.MeshStandardMaterial;
   accentGlowMat: THREE.MeshBasicMaterial;
   snapRingIdleMat: THREE.MeshBasicMaterial;
@@ -33,14 +35,22 @@ export interface DrydockMaterials {
   disposeAll: () => void;
 }
 
-export function createDrydockMaterials(empireColor = '#4fa8ff'): DrydockMaterials {
+export function createDrydockMaterials(
+  empireColor = '#4fa8ff',
+  primaryHullHex = '#d4dde8'
+): DrydockMaterials {
+  const hullColor = new THREE.Color(primaryHullHex || '#d4dde8');
+  const darkHullColor = primaryHullHex && primaryHullHex.toLowerCase() !== '#d4dde8'
+    ? hullColor.clone().multiplyScalar(0.32)
+    : new THREE.Color('#3b4b5f');
+
   const hullMat = new THREE.MeshStandardMaterial({
-    color: '#d4dde8',
+    color: hullColor,
     metalness: 0.58,
     roughness: 0.34,
   });
   const hullDarkMat = new THREE.MeshStandardMaterial({
-    color: '#3b4b5f',
+    color: darkHullColor,
     metalness: 0.78,
     roughness: 0.32,
   });
@@ -121,6 +131,18 @@ export function createDrydockMaterials(empireColor = '#4fa8ff'): DrydockMaterial
     transparent: true,
     opacity: 0.95,
   });
+  const violetGlowMat = new THREE.MeshBasicMaterial({
+    color: '#c084fc',
+    transparent: true,
+    opacity: 0.94,
+  });
+  const propTankMats: Record<string, THREE.MeshStandardMaterial> = {
+    gas: new THREE.MeshStandardMaterial({ color: '#38bdf8', emissive: '#0284c7', emissiveIntensity: 0.28, metalness: 0.45, roughness: 0.28 }),
+    oxygen: new THREE.MeshStandardMaterial({ color: '#7dd3fc', emissive: '#0369a1', emissiveIntensity: 0.25, metalness: 0.42, roughness: 0.28 }),
+    organics: new THREE.MeshStandardMaterial({ color: '#f59e0b', emissive: '#b45309', emissiveIntensity: 0.24, metalness: 0.45, roughness: 0.3 }),
+    nobleGases: new THREE.MeshStandardMaterial({ color: '#eab308', emissive: '#a16207', emissiveIntensity: 0.28, metalness: 0.5, roughness: 0.26 }),
+    antimatter: new THREE.MeshStandardMaterial({ color: '#c084fc', emissive: '#7e22ce', emissiveIntensity: 0.48, metalness: 0.52, roughness: 0.22 }),
+  };
   const accentMat = new THREE.MeshStandardMaterial({
     color: empireColor,
     emissive: empireColor,
@@ -188,6 +210,8 @@ export function createDrydockMaterials(empireColor = '#4fa8ff'): DrydockMaterial
     cyanGlowMat,
     amberGlowMat,
     greenReactorMat,
+    violetGlowMat,
+    ...Object.values(propTankMats),
     accentMat,
     accentGlowMat,
     snapRingIdleMat,
@@ -213,6 +237,8 @@ export function createDrydockMaterials(empireColor = '#4fa8ff'): DrydockMaterial
     cyanGlowMat,
     amberGlowMat,
     greenReactorMat,
+    violetGlowMat,
+    propTankMats,
     accentMat,
     accentGlowMat,
     snapRingIdleMat,

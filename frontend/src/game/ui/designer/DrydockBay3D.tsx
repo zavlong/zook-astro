@@ -11,7 +11,20 @@ import { useEffect, useMemo, useRef } from 'react';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { OrbitControls } from '@react-three/drei';
 import * as THREE from 'three';
-import type { ShipClassId, ShipSlotCategory, StationBayId, StationChassis } from '../../sim/types';
+import type {
+  CraftAssemblyTree,
+  CraftPaintLivery,
+  CraftSymmetryCount,
+  ShipClassId,
+  ShipSlotCategory,
+  StationBayId,
+  StationChassis,
+} from '../../sim/types';
+import {
+  DrydockAssemblyNodes,
+  resolveAssemblyNodeSockets,
+  symmetryAnglesFor,
+} from './DrydockAssemblyNodes';
 import {
   buildShipChassisGroup,
   buildStationChassisGroup,
@@ -37,6 +50,7 @@ export interface ActiveDragPayload {
 
 export interface SnapBadgeState {
   hardpointId: string;
+  parentId?: string | null;
   label: string;
   x: number;
   y: number;
@@ -48,6 +62,13 @@ export interface DrydockBay3DProps {
   hullId: ShipClassId;
   shipModules: Partial<Record<ShipSlotCategory, string>>;
   shipThrusters?: readonly string[];
+  assemblyTree?: CraftAssemblyTree;
+  paintLivery?: CraftPaintLivery;
+  activeSymmetry?: CraftSymmetryCount;
+  activeEngineMode?: string | 'auto';
+  selectedNodeId?: string | null;
+  onSelectNode?: (nodeId: string | null) => void;
+  onRemoveNode?: (nodeId: string) => void;
   stationChassis: StationChassis;
   stationBays: Array<StationBayId | null>;
   testActive: boolean;
@@ -324,6 +345,13 @@ function DrydockScene({
   hullId,
   shipModules,
   shipThrusters,
+  assemblyTree,
+  paintLivery,
+  activeSymmetry = 1,
+  activeEngineMode = 'auto',
+  selectedNodeId = null,
+  onSelectNode,
+  onRemoveNode,
   stationChassis,
   stationBays,
   testActive,
@@ -337,13 +365,39 @@ function DrydockScene({
   const rootRef = useRef<THREE.Group | null>(null);
   const ringRefs = useRef<Record<string, THREE.Mesh | null>>({});
   const lastSnapKeyRef = useRef<string>('');
-  const mats = useMemo(() => createDrydockMaterials(empireColor), [empireColor]);
+  const effectiveAccent = mode === 'ship' && paintLivery?.accentHex ? paintLivery.accentHex : empireColor;
+  const effectivePrimary = mode === 'ship' && paintLivery?.primaryHex ? paintLivery.primaryHex : '#d4dde8';
+  const mats = useMemo(
+    () => createDrydockMaterials(effectiveAccent, effectivePrimary),
+    [effectiveAccent, effectivePrimary]
+  );
   useEffect(() => () => mats.disposeAll(), [mats]);
 
-  const hardpoints = useMemo(
-    () => (mode === 'ship' ? getShipHardpoints(hullId) : getStationHardpoints(stationChassis)),
-    [mode, hullId, stationChassis]
-  );
+  const resolvedAssembly = useMemo(() => {
+    if (mode !== 'ship' || !assemblyTree) return null;
+    return resolveAssemblyNodeSockets(assemblyTree);
+  }, [mode, assemblyTree]);
+
+  const hardpoints = useMemo<Array<HardpointSpec & { parentId?: string | null; radial?: boolean; acceptedCategories?: readonly ShipSlotCategory[] }>>(() => {
+    if (mode === 'station') return getStationHardpoints(stationChassis);
+    if (resolvedAssembly) {
+      return resolvedAssembly.sockets.map((s) => {
+        const w = resolvedAssembly.socketWorldMap.get(s.socketId);
+        return {
+          id: s.socketId,
+          parentId: s.parentId,
+          radial: s.radial,
+          acceptedCategories: s.acceptedCategories,
+          label: s.label,
+          position: w?.pos ?? s.offsetLocal,
+          rotation: [0, 0, 0] as [number, number, number],
+          attachDir: s.attachDir,
+          ringRadius: s.ringRadius,
+        };
+      });
+    }
+    return getShipHardpoints(hullId);
+  }, [mode, hullId, stationChassis, resolvedAssembly]);
 
   const chassisGroup = useMemo(() => {
     return mode === 'ship'
@@ -369,14 +423,15 @@ function DrydockScene({
     camera.updateProjectionMatrix();
   }, [mode, hullId, stationChassis, camDist, camera]);
 
-  // Determine active compatible snap target while dragging
+  // Determine active compatible snap target while dragging (supports closest compatible socket in Snap-Tree mode)
   const activeSnapId = useMemo(() => {
     if (!dragPayload) return null;
     if (mode === 'ship' && dragPayload.kind === 'ship' && dragPayload.category) {
+      if (resolvedAssembly) return null; // resolved dynamically to nearest compatible socket in useFrame
       return dragPayload.category;
     }
     return null;
-  }, [dragPayload, mode]);
+  }, [dragPayload, mode, resolvedAssembly]);
 
   const stationSnapIdRef = useRef<string | null>(null);
 
@@ -431,11 +486,30 @@ function DrydockScene({
       return;
     }
 
-    let chosen: HardpointSpec | null = null;
+    let chosen: (HardpointSpec & { parentId?: string | null }) | null = null;
     let chosenPx = 0;
     let chosenPy = 0;
 
-    if (mode === 'ship' && activeSnapId) {
+    if (mode === 'ship' && resolvedAssembly && dragPayload.category) {
+      let bestDist = Infinity;
+      const cat = dragPayload.category;
+      for (const hp of hardpoints) {
+        if (hp.acceptedCategories && !hp.acceptedCategories.includes(cat)) continue;
+        const wp = new THREE.Vector3(...hp.position);
+        rootRef.current?.localToWorld(wp);
+        wp.project(camera);
+        const px = (wp.x * 0.5 + 0.5) * size.width;
+        const py = (-wp.y * 0.5 + 0.5) * size.height;
+        const d = Math.hypot(px - (dragPayload.clientX - rect.left), py - (dragPayload.clientY - rect.top));
+        if (d < bestDist) {
+          bestDist = d;
+          chosen = hp;
+          chosenPx = px;
+          chosenPy = py;
+        }
+      }
+      stationSnapIdRef.current = chosen?.id ?? null;
+    } else if (mode === 'ship' && activeSnapId) {
       const hp = hardpoints.find((h) => h.id === activeSnapId) ?? null;
       if (hp) {
         const wp = new THREE.Vector3(...hp.position);
@@ -470,6 +544,7 @@ function DrydockScene({
         lastSnapKeyRef.current = key;
         onSnapTargetChange({
           hardpointId: chosen.id,
+          parentId: chosen.parentId ?? null,
           label: chosen.label,
           x: chosenPx,
           y: chosenPy,
@@ -478,7 +553,7 @@ function DrydockScene({
     }
   });
 
-  const activeDragHpId = mode === 'ship' ? activeSnapId : stationSnapIdRef.current;
+  const activeDragHpId = mode === 'ship' && !resolvedAssembly ? activeSnapId : stationSnapIdRef.current;
 
   return (
     <>
@@ -494,8 +569,21 @@ function DrydockScene({
       <group ref={rootRef}>
         <primitive object={chassisGroup} />
 
-        {/* Installed Modular 3D Parts (with multi-thruster aft cluster stacking) */}
-        {mode === 'ship'
+        {/* Installed Modular 3D Parts (Snap-Tree in Ship mode, legacy bays in Station mode) */}
+        {mode === 'ship' && assemblyTree ? (
+          <DrydockAssemblyNodes
+            tree={assemblyTree}
+            mats={mats}
+            testActive={testActive}
+            activeEngineMode={activeEngineMode}
+            selectedNodeId={selectedNodeId}
+            onSelectNode={(nId) => {
+              onSelectNode?.(nId);
+              onSelectHardpoint(null);
+            }}
+            onRemoveNode={(nId) => onRemoveNode?.(nId)}
+          />
+        ) : mode === 'ship'
           ? hardpoints.flatMap((hp) => {
               if (hp.id === 'propulsion') {
                 const list =
@@ -563,10 +651,22 @@ function DrydockScene({
               );
             })}
 
+        {/* Optional Empire Emblem Accent Badge on Dorsal Spine */}
+        {mode === 'ship' && paintLivery?.showEmblem && (
+          <mesh position={[0, 0.36, 0.25]} rotation={[-Math.PI / 2, 0, 0]} material={mats.accentGlowMat}>
+            <circleGeometry args={[0.095, 6]} />
+          </mesh>
+        )}
+
         {/* Interactive Glowing 3D Docking Collar Rings */}
         {hardpoints.map((hp) => {
           const isCompat = Boolean(
-            dragPayload && (mode === 'station' || dragPayload.category === hp.id)
+            dragPayload &&
+              (mode === 'station' ||
+                (dragPayload.category &&
+                  (hp.acceptedCategories
+                    ? hp.acceptedCategories.includes(dragPayload.category)
+                    : dragPayload.category === hp.id)))
           );
           const isActive = activeDragHpId === hp.id || selectedHardpointId === hp.id;
           const mat = isActive
@@ -600,20 +700,26 @@ function DrydockScene({
           );
         })}
 
-        {/* Holographic 3D Ghost + Dashed Alignment Rails during Drag */}
+        {/* Holographic 3D Ghost + Dashed Alignment Rails during Drag (symmetric preview on radial sockets) */}
         {dragPayload &&
           activeDragHpId &&
           (() => {
             const hp = hardpoints.find((h) => h.id === activeDragHpId);
             if (!hp) return null;
-            return (
-              <SnapGhostPreview
-                mode={mode}
-                partId={dragPayload.partId}
-                hp={hp}
-                mats={mats}
-              />
-            );
+            const angles =
+              mode === 'ship' && hp.radial && activeSymmetry > 1
+                ? symmetryAnglesFor(activeSymmetry)
+                : [0];
+            return angles.map((ang, i) => (
+              <group key={`ghost-${hp.id}-${i}`} rotation={[0, 0, ang]}>
+                <SnapGhostPreview
+                  mode={mode}
+                  partId={dragPayload.partId}
+                  hp={hp}
+                  mats={mats}
+                />
+              </group>
+            ));
           })()}
       </group>
 

@@ -10,6 +10,8 @@ import { RESEARCH_FIELDS, SHIP_CLASSES } from './catalog';
 import { aggregateMultiThrusterPropulsion, isShipHullCrewed } from './propulsionFuel';
 import type {
   AerostatModuleType,
+  CraftAssemblyTree,
+  CraftPaintLivery,
   EmpirePresetDef,
   EmpireTraitDef,
   GameResourceKey,
@@ -19,6 +21,7 @@ import type {
   ShipClassId,
   ShipDesign,
   ShipModuleDef,
+  ShipRoleTemplateId,
   ShipSlotCategory,
   StationBayDef,
   StationBayId,
@@ -307,6 +310,53 @@ export const SHIP_MODULES: readonly ShipModuleDef[] = [
   { id: 'whipple_plate', category: 'weapons', label: 'Whipple Shield', cost: { alloys: 4, polymers: 2 }, upkeep: {}, hullBonus: 12, attackBonus: 0, defenseBonus: 3, speedBonus: 0, dryMassT: 6 },
   { id: 'ciws_turret', category: 'weapons', label: 'Railgun CIWS', cost: { alloys: 8, electronics: 5 }, upkeep: { metals: 0.3 }, hullBonus: 6, attackBonus: 9, defenseBonus: 4, speedBonus: 0, dryMassT: 9, powerDrawKw: 14 },
   { id: 'torpedo_rack', category: 'weapons', label: 'Kinetic Missiles', cost: { alloys: 12, electronics: 6, actinides: 3 }, upkeep: { metals: 0.5 }, hullBonus: 8, attackBonus: 18, defenseBonus: 3, speedBonus: -0.05, dryMassT: 14, powerDrawKw: 6 },
+  // Structure, Modular Tanks & Thermal Radiators (Snap-Tree Parts)
+  {
+    id: 'truss_extender',
+    category: 'structure',
+    label: 'Structural Truss Pod',
+    tierLabel: 'Starting',
+    roleNote: 'Extends chassis with axial & radial snap sockets for extra thrusters or tanks.',
+    cost: { alloys: 3, money: 4 },
+    upkeep: { money: 0.1 },
+    hullBonus: 4,
+    attackBonus: 0,
+    defenseBonus: 0,
+    speedBonus: 0,
+    dryMassT: 3,
+    childSockets: true,
+  },
+  {
+    id: 'prop_tank_module',
+    category: 'structure',
+    label: 'Modular Propellant Tank',
+    tierLabel: 'Starting',
+    roleNote: 'Resizable cryo/pressurized tank pod for per-propellant storage.',
+    cost: { alloys: 3, polymers: 2, money: 3 },
+    upkeep: { money: 0.05 },
+    hullBonus: 2,
+    attackBonus: 0,
+    defenseBonus: 0,
+    speedBonus: 0,
+    dryMassT: 2,
+    fuelMassT: 28,
+    tankCapacityT: 28,
+  },
+  {
+    id: 'radiator_fin',
+    category: 'structure',
+    label: 'Thermal Radiator Fin',
+    tierLabel: 'Starting',
+    roleNote: 'Radiates waste heat from reactors and high-thrust drives (+18% dissipation).',
+    cost: { alloys: 2, electronics: 1, money: 4 },
+    upkeep: { money: 0.08 },
+    hullBonus: 1,
+    attackBonus: 0,
+    defenseBonus: 0,
+    speedBonus: 0,
+    dryMassT: 2.5,
+    heatRejectionBonus: 18,
+  },
 ];
 
 export const SHIP_MODULES_BY_CATEGORY: Record<ShipSlotCategory, ShipModuleDef[]> = {
@@ -316,6 +366,7 @@ export const SHIP_MODULES_BY_CATEGORY: Record<ShipSlotCategory, ShipModuleDef[]>
   cargo: SHIP_MODULES.filter((m) => m.category === 'cargo'),
   sensors: SHIP_MODULES.filter((m) => m.category === 'sensors'),
   weapons: SHIP_MODULES.filter((m) => m.category === 'weapons'),
+  structure: SHIP_MODULES.filter((m) => m.category === 'structure'),
 };
 
 export const STATION_BAYS: readonly StationBayDef[] = [
@@ -460,6 +511,21 @@ export function computeShipPassengerCapacity(
   };
 }
 
+export interface ShipDesignExtraOpts {
+  crewHomeworldGravityG?: number;
+  crewHomeworldGravitiesG?: readonly number[];
+  assembly?: CraftAssemblyTree;
+  propellantTanksT?: Partial<Record<GameResourceKey, number>>;
+  paint?: CraftPaintLivery;
+  roleTemplate?: ShipRoleTemplateId;
+  extraDryMassT?: number;
+  extraCost?: Partial<ResourceMap>;
+  extraUpkeep?: Partial<ResourceMap>;
+  extraHullBonus?: number;
+  heatRejectionBonus?: number;
+  extraThrusterSlots?: number;
+}
+
 export function computeShipDesignStats(
   hullId: ShipClassId,
   modules: Partial<Record<ShipSlotCategory, string>>,
@@ -467,7 +533,7 @@ export function computeShipDesignStats(
   id = `ship-${hullId}`,
   fuelMassOverrideT?: number,
   thrustersOverride?: readonly string[],
-  crewOpts?: { crewHomeworldGravityG?: number; crewHomeworldGravitiesG?: readonly number[] }
+  crewOpts?: ShipDesignExtraOpts
 ): ShipDesign {
   const hull = SHIP_CLASSES[hullId];
   const hullProp = HULL_PROPULSION_DEFAULTS[hullId];
@@ -492,9 +558,10 @@ export function computeShipDesignStats(
     : null;
 
   const isCrewed = isShipHullCrewed(hullId, modules);
+  const effectiveBaseDryMassT = hullProp.baseDryMassT + Math.max(0, crewOpts?.extraDryMassT ?? 0);
   const agg = aggregateMultiThrusterPropulsion(
     hullId,
-    hullProp.baseDryMassT,
+    effectiveBaseDryMassT,
     hullProp.defaultFuelMassT,
     hullProp.thrustScale,
     thrusterIds,
@@ -506,12 +573,15 @@ export function computeShipDesignStats(
       isCrewed,
       crewHomeworldGravityG: crewOpts?.crewHomeworldGravityG,
       crewHomeworldGravitiesG: crewOpts?.crewHomeworldGravitiesG,
+      extraMaxThrusters: crewOpts?.extraThrusterSlots,
     }
   );
   addCostMap(cost, agg.addedCost);
   addCostMap(upkeep, agg.addedUpkeep);
+  if (crewOpts?.extraCost) addCostMap(cost, crewOpts.extraCost);
+  if (crewOpts?.extraUpkeep) addCostMap(upkeep, crewOpts.extraUpkeep);
 
-  const maxHull = hull.maxHull + agg.hullBonus;
+  const maxHull = hull.maxHull + agg.hullBonus + (crewOpts?.extraHullBonus ?? 0);
   const attack = hull.attack + agg.attackBonus;
   const defense = hull.defense + agg.defenseBonus;
   const speed = hull.transitSpeedTiersPerMonth + agg.speedBonus;
@@ -560,6 +630,12 @@ export function computeShipDesignStats(
     kinematics,
     passengerCapacity,
     prefabModules,
+    ...(crewOpts?.assembly ? { assembly: crewOpts.assembly } : {}),
+    ...(crewOpts?.paint ? { paint: crewOpts.paint } : {}),
+    ...(crewOpts?.propellantTanksT ? { propellantTanksT: crewOpts.propellantTanksT } : {}),
+    ...(crewOpts?.roleTemplate ? { roleTemplate: crewOpts.roleTemplate } : {}),
+    ...(crewOpts?.heatRejectionBonus ? { heatRejectionBonus: crewOpts.heatRejectionBonus } : {}),
+    ...(crewOpts?.extraThrusterSlots ? { extraThrusterSlots: crewOpts.extraThrusterSlots } : {}),
   };
 }
 

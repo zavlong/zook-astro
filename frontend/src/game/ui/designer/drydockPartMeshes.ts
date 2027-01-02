@@ -68,7 +68,7 @@ export function disposeGroupGeometries(root: THREE.Object3D): void {
 export function buildShipPartGroup(
   partId: string,
   mats: DrydockMaterials,
-  opts?: { burn?: boolean; ghost?: boolean }
+  opts?: { burn?: boolean; ghost?: boolean; tankPropellant?: string }
 ): THREE.Group {
   const g = new THREE.Group();
   const burn = Boolean(opts?.burn);
@@ -116,7 +116,8 @@ export function buildShipPartGroup(
         addMesh(g, new THREE.BoxGeometry(0.028, 0.34, 0.56), mats.radiatorMat, [Math.cos(a) * 0.36, Math.sin(a) * 0.36, -0.46], [0, 0, a + Math.PI / 2]);
       }
       if (burn && !opts?.ghost) {
-        addMesh(g, new THREE.ConeGeometry(0.28, 1.35 * plumeLen, 16), mats.accentGlowMat, [0, 0, -1.06 - 0.65 * plumeLen], [-Math.PI / 2, 0, 0]);
+        addMesh(g, new THREE.ConeGeometry(0.28, 1.35 * plumeLen, 16), mats.violetGlowMat, [0, 0, -1.06 - 0.65 * plumeLen], [-Math.PI / 2, 0, 0]);
+        addMesh(g, new THREE.ConeGeometry(0.14, 0.95 * plumeLen, 12), mats.cyanGlowMat, [0, 0, -1.06 - 0.45 * plumeLen], [-Math.PI / 2, 0, 0]);
       }
       break;
     }
@@ -366,6 +367,47 @@ export function buildShipPartGroup(
           addMesh(g, new THREE.SphereGeometry(0.03, 8, 8), mats.amberGlowMat, [side * 0.26 + ox, oy, 0.27]);
         }
       }
+      break;
+    }
+    case 'truss_extender': {
+      // Open 4-rail structural spaceframe truss girder extending along +X with end docking collars
+      const len = 0.72;
+      const half = 0.11;
+      for (const [oy, oz] of [[-half, -half], [half, -half], [-half, half], [half, half]]) {
+        addMesh(g, new THREE.BoxGeometry(len, 0.036, 0.036), mats.trussMat, [len / 2, oy, oz]);
+      }
+      for (const x of [0.12, 0.36, 0.6]) {
+        addMesh(g, new THREE.BoxGeometry(0.032, half * 2 + 0.04, 0.032), mats.hullDarkMat, [x, 0, half]);
+        addMesh(g, new THREE.BoxGeometry(0.032, half * 2 + 0.04, 0.032), mats.hullDarkMat, [x, 0, -half]);
+        addMesh(g, new THREE.BoxGeometry(0.032, 0.032, half * 2 + 0.04), mats.hullDarkMat, [x, half, 0]);
+        addMesh(g, new THREE.BoxGeometry(0.032, 0.032, half * 2 + 0.04), mats.hullDarkMat, [x, -half, 0]);
+      }
+      addMesh(g, new THREE.TorusGeometry(0.17, 0.024, 8, 18), mats.hullMat, [0.02, 0, 0], [0, Math.PI / 2, 0]);
+      addMesh(g, new THREE.TorusGeometry(0.17, 0.024, 8, 18), mats.accentMat, [len, 0, 0], [0, Math.PI / 2, 0]);
+      break;
+    }
+    case 'prop_tank_module': {
+      // Insulated pressurized cryo/propellant tank pod with color-coded propellant bands & manifold
+      const bandMat = mats.propTankMats[opts?.tankPropellant ?? 'gas'] ?? mats.accentMat;
+      addMesh(g, new THREE.BoxGeometry(0.24, 0.06, 0.08), mats.trussMat, [0.12, 0, 0]);
+      addMesh(g, new THREE.CylinderGeometry(0.17, 0.17, 0.62, 16), mats.cryoMat, [0.24, 0, 0], [Math.PI / 2, 0, 0]);
+      addMesh(g, new THREE.SphereGeometry(0.17, 14, 12), mats.cryoMat, [0.24, 0, 0.31]);
+      addMesh(g, new THREE.SphereGeometry(0.17, 14, 12), mats.cryoMat, [0.24, 0, -0.31]);
+      addMesh(g, new THREE.TorusGeometry(0.178, 0.024, 8, 22), bandMat, [0.24, 0, 0.15]);
+      addMesh(g, new THREE.TorusGeometry(0.178, 0.024, 8, 22), bandMat, [0.24, 0, -0.15]);
+      addMesh(g, new THREE.TorusGeometry(0.176, 0.018, 8, 22), mats.hullDarkMat, [0.24, 0, 0]);
+      addMesh(g, new THREE.CylinderGeometry(0.03, 0.03, 0.72, 8), mats.hullDarkMat, [0.09, 0.09, 0], [Math.PI / 2, 0, 0]);
+      break;
+    }
+    case 'radiator_fin': {
+      // Central thermal manifold boom + dual louvered heat-rejection wings + edge stiffeners
+      addMesh(g, new THREE.BoxGeometry(0.86, 0.06, 0.06), mats.hullDarkMat, [0.43, 0, 0]);
+      addMesh(g, new THREE.BoxGeometry(0.76, 0.022, 0.38), mats.radiatorMat, [0.48, 0, 0.22]);
+      addMesh(g, new THREE.BoxGeometry(0.76, 0.022, 0.38), mats.radiatorMat, [0.48, 0, -0.22]);
+      addMesh(g, new THREE.BoxGeometry(0.78, 0.034, 0.03), mats.trussMat, [0.48, 0, 0.42]);
+      addMesh(g, new THREE.BoxGeometry(0.78, 0.034, 0.03), mats.trussMat, [0.48, 0, -0.42]);
+      addMesh(g, new THREE.TorusGeometry(0.11, 0.02, 8, 16), mats.hullMat, [0.02, 0, 0], [0, Math.PI / 2, 0]);
+      addMesh(g, new THREE.BoxGeometry(0.03, 0.038, 0.84), mats.hullDarkMat, [0.85, 0, 0]);
       break;
     }
     default: {

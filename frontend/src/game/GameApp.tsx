@@ -113,6 +113,7 @@ import {
   type SaveGameMetadata,
   type SaveGamePayload,
 } from './sim/saveGame';
+import { isFleetInTransit } from './sim/fleetTransit';
 import { formatSimDateWithDay } from './sim/tickEngine';
 import { BottomOrbitalStrip } from './ui/BottomOrbitalStrip';
 import { DesignerDrydockModal } from './ui/designer/DesignerDrydockModal';
@@ -1014,8 +1015,51 @@ export function GameApp() {
   const handleSaveShipDesign = useCallback((design: ShipDesign) => {
     setState((prev) => ({
       ...prev,
-      shipDesigns: [...prev.shipDesigns.filter((d) => d.name !== design.name), design],
+      shipDesigns: [...prev.shipDesigns.filter((d) => d.id !== design.id && d.name !== design.name), design],
     }));
+  }, []);
+
+  const handleDeleteShipDesign = useCallback((designId: string) => {
+    setState((prev) => {
+      if (prev.shipDesigns.length <= 1) return prev;
+      return {
+        ...prev,
+        shipDesigns: prev.shipDesigns.filter((d) => d.id !== designId),
+      };
+    });
+  }, []);
+
+  const handleRefitFleetsToDesign = useCallback((design: ShipDesign) => {
+    setState((prev) => {
+      const player = prev.factions.find((f) => f.isPlayer);
+      if (!player) return prev;
+      const savedDesigns = [
+        ...prev.shipDesigns.filter((d) => d.id !== design.id && d.name !== design.name),
+        design,
+      ];
+      const eligible = prev.fleets.filter(
+        (fl) =>
+          fl.factionId === player.id &&
+          fl.shipClass === design.hullId &&
+          fl.designId !== design.id &&
+          !isFleetInTransit(fl) &&
+          Boolean(fl.bodyId) &&
+          !prev.pendingOrders.some((o) => o.kind === 'upgrade_ship' && o.fleetId === fl.id)
+      );
+      if (eligible.length === 0) return { ...prev, shipDesigns: savedDesigns };
+      const newOrders = eligible.map((fl, idx) => ({
+        id: `ord-refit-${Date.now()}-${idx}`,
+        kind: 'upgrade_ship' as const,
+        factionId: player.id,
+        fleetId: fl.id,
+        targetDesignId: design.id,
+      }));
+      return {
+        ...prev,
+        shipDesigns: savedDesigns,
+        pendingOrders: [...prev.pendingOrders, ...newOrders],
+      };
+    });
   }, []);
 
   const handleSaveStationDesign = useCallback((design: StationDesign) => {
@@ -1884,6 +1928,8 @@ export function GameApp() {
           onSwitchTool={setActiveTool}
           onClose={() => setActiveTool(null)}
           onSaveShipDesign={handleSaveShipDesign}
+          onDeleteShipDesign={handleDeleteShipDesign}
+          onRefitFleetsToDesign={handleRefitFleetsToDesign}
           onSaveStationDesign={handleSaveStationDesign}
         />
       )}
