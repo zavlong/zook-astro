@@ -6,8 +6,10 @@ import {
   DOME_CLEARANCE_M,
   DOME_LOD_CHORD_FACTOR,
   DOME_MIN_BUILDING_H_M,
+  DOME_MIN_SEPARATION_M,
   clampBuildingHeightToDomeEnvelopes,
   computeDomeCeilingY,
+  doesDomeOverlapAny,
   type DomeEnvelope,
 } from './terrainDomeContainment';
 
@@ -80,5 +82,15 @@ describe('terrainDomeContainment', () => {
     expect(10 + hOverlap * BLDG_MAX_Y_NORM).toBeLessThan(
       smoothDomeSurfaceY(sideDome, 70 + 18 * BLDG_CORNER_RADIUS_FACTOR)
     );
+  });
+
+  it('rejects overlapping or too-close dome shells while allowing cleanly separated domes', () => {
+    const placed = [{ eastM: 38, northM: 168, radiusM: 264 }];
+    // Old overlapping satCity center (-270, 290, R=220) -> dist 331 < 512
+    expect(doesDomeOverlapAny(-270, 290, 220, placed, DOME_MIN_SEPARATION_M)).toBe(true);
+    // Cleanly separated satCity (-440, 460, R=220) -> dist 560 > 512
+    expect(doesDomeOverlapAny(-440, 460, 220, placed, DOME_MIN_SEPARATION_M)).toBe(false);
+    // Touching dome within minimum gap is also rejected
+    expect(doesDomeOverlapAny(38 + 264 + 120 + 10, 168, 120, placed, DOME_MIN_SEPARATION_M)).toBe(true);
   });
 });

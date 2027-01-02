@@ -399,15 +399,109 @@ fn sampleCoarseRingSlope(posE: f32, posN: f32, fallbackSlope: f32) -> f32 {
 
 // Exact shared constants matching `terrainDomeContainment.ts`
 const DOME_BASE_Y_OFFSET_NORM: f32 = -0.04;
-const DOME_LOD_CHORD_FACTOR: f32 = 0.945;
-const DOME_HEIGHT_SAFETY_SCALE: f32 = 0.93;
-const DOME_CLEARANCE_M: f32 = 10.0;
+const DOME_LOD_CHORD_FACTOR: f32 = 0.92;
+const DOME_HEIGHT_SAFETY_SCALE: f32 = 0.90;
+const DOME_CLEARANCE_M: f32 = 16.0;
 const DOME_MIN_BUILDING_H_M: f32 = 7.5;
 const BLDG_MAX_Y_NORM: f32 = 1.05;
-const BLDG_CORNER_RADIUS_FACTOR: f32 = 0.68;
+const BLDG_CORNER_RADIUS_FACTOR: f32 = 0.78;
 const DOME_MAIN_H_RATIO: f32 = 0.50;
 const DOME_MAIN_H_MIN_M: f32 = 155.0;
 const DOME_SUB_H_RATIO: f32 = 0.48;
+const DOME_MIN_SEPARATION_M: f32 = 28.0;
+
+fn cityCenterLocalEN(cp: CityPoint, R: f32) -> vec2<f32> {
+  let diffDir = cp.dirAndCore.xyz - u.anchorDir.xyz;
+  return vec2<f32>(dot(diffDir, u.east.xyz) * R, dot(diffDir, u.north.xyz) * R);
+}
+
+// Non-recursive main dome radius guaranteed not to overlap earlier domed cities `0..ci-1`.
+fn resolveCityMainDomeRadius(ci: u32, R: f32) -> f32 {
+  let cp = settlement.cities[ci];
+  if ((cityPointFlags(cp) & CITY_FLAG_DOMED) == 0u) {
+    return 0.0;
+  }
+  let cEN = cityCenterLocalEN(cp, R);
+  var domeR = clamp(cp.dirAndCore.w * R * 1.10, 220.0, 580.0);
+  for (var cj: u32 = 0u; cj < ci; cj = cj + 1u) {
+    let other = settlement.cities[cj];
+    if ((cityPointFlags(other) & CITY_FLAG_DOMED) == 0u) { continue; }
+    let oEN = cityCenterLocalEN(other, R);
+    let otherR = clamp(other.dirAndCore.w * R * 1.10, 220.0, 580.0);
+    let d = length(cEN - oEN);
+    if (d < domeR + otherR + DOME_MIN_SEPARATION_M) {
+      domeR = min(domeR, d - otherR - DOME_MIN_SEPARATION_M);
+    }
+  }
+  if (domeR < 110.0) {
+    return 0.0;
+  }
+  return domeR;
+}
+
+// Checks whether a candidate dome overlaps any city main dome (`0..maxCityIdx-1`), excluding `skipCityIdx`.
+fn isDomeCenterClearOfEarlierMainDomes(
+  posE: f32,
+  posN: f32,
+  candR: f32,
+  skipCityIdx: u32,
+  maxCityIdx: u32,
+  R: f32
+) -> bool {
+  let p = vec2<f32>(posE, posN);
+  for (var cj: u32 = 0u; cj < maxCityIdx; cj = cj + 1u) {
+    if (cj == skipCityIdx) { continue; }
+    let other = settlement.cities[cj];
+    if ((cityPointFlags(other) & CITY_FLAG_DOMED) == 0u) { continue; }
+    let otherR = clamp(other.dirAndCore.w * R * 1.10, 220.0, 580.0);
+    let oEN = cityCenterLocalEN(other, R);
+    if (length(p - oEN) < candR + otherR + DOME_MIN_SEPARATION_M) {
+      return false;
+    }
+  }
+  return true;
+}
+
+// Checks whether a satellite dome `(sE, sN, subR)` for `(ci, k)` clears all main domes, Spaceport, & earlier satellites.
+fn isSatelliteDomeClear(
+  sE: f32,
+  sN: f32,
+  subR: f32,
+  ci: u32,
+  k: u32,
+  cityCount: u32,
+  R: f32
+) -> bool {
+  let cp = settlement.cities[ci];
+  let spPos = cp.spaceport.xyz;
+  let spR = cp.spaceport.w;
+  let sDir = normalize(u.anchorDir.xyz + (u.east.xyz * sE + u.north.xyz * sN) / R);
+  if (spR > 0.0001 && length(sDir - spPos) < spR * 1.65 + (subR + 24.0) / R) {
+    return false;
+  }
+  if (!isDomeCenterClearOfEarlierMainDomes(sE, sN, subR, ci, cityCount, R)) {
+    return false;
+  }
+  let sEN = vec2<f32>(sE, sN);
+  // Avoid overlapping earlier satellite domes from earlier cities `cj < ci` or earlier `pk < k`
+  for (var cj: u32 = 0u; cj <= ci; cj = cj + 1u) {
+    let ocp = settlement.cities[cj];
+    if ((cityPointFlags(ocp) & CITY_FLAG_DOMED) == 0u) { continue; }
+    let oDomeR = resolveCityMainDomeRadius(cj, R);
+    if (oDomeR <= 0.0) { continue; }
+    let oSubR = clamp(oDomeR * 0.36, 95.0, 190.0);
+    let oEN = cityCenterLocalEN(ocp, R);
+    let maxK = select(2u, k, cj == ci);
+    for (var pk: u32 = 0u; pk < maxK; pk = pk + 1u) {
+      let ang = ocp.radiiAndMeta.y * 6.2831853 + f32(pk) * 2.399963 + 0.7;
+      let pEN = oEN + vec2<f32>(cos(ang), sin(ang)) * oDomeR * 1.48;
+      if (length(sEN - pEN) < subR + oSubR + DOME_MIN_SEPARATION_M) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
 
 // Returns vec2(baseY, validFlag) identical between `cs_place_domes` and `clampBuildingHeightToDomes`
 fn evalDomeCenterBaseY(domeE: f32, domeN: f32, cFlags: u32, R: f32) -> vec2<f32> {
@@ -477,16 +571,16 @@ fn clampBuildingHeightToDomes(
     let cp = settlement.cities[ci];
     let cFlags = cityPointFlags(cp);
     if ((cFlags & CITY_FLAG_DOMED) == 0u) { continue; }
-    let diffDir = cp.dirAndCore.xyz - u.anchorDir.xyz;
-    let cE = dot(diffDir, u.east.xyz) * R;
-    let cN = dot(diffDir, u.north.xyz) * R;
+    let cEN = cityCenterLocalEN(cp, R);
+    let cE = cEN.x;
+    let cN = cEN.y;
     if (length(vec2<f32>(cE - camE, cN - camN)) > 1650.0) { continue; }
 
+    let domeR = resolveCityMainDomeRadius(ci, R);
+    if (domeR <= 0.0) { continue; }
     let baseRes = evalDomeCenterBaseY(cE, cN, cFlags, R);
     if (baseRes.y < 0.5) { continue; }
     let baseY = baseRes.x;
-    let coreRM = cp.dirAndCore.w * R;
-    let domeR = clamp(coreRM * 1.10, 220.0, 580.0);
     let domeH = max(DOME_MAIN_H_MIN_M, domeR * DOME_MAIN_H_RATIO);
 
     let mainCeil = evalSingleDomeCeilingY(posE, posN, footM, cE, cN, baseY - 2.5, domeR, domeH);
@@ -497,14 +591,11 @@ fn clampBuildingHeightToDomes(
 
     let subR = clamp(domeR * 0.36, 95.0, 190.0);
     let subH = domeH * DOME_SUB_H_RATIO;
-    let spPos = cp.spaceport.xyz;
-    let spR = cp.spaceport.w;
     for (var k: u32 = 0u; k < 2u; k = k + 1u) {
       let ang = cp.radiiAndMeta.y * 6.2831853 + f32(k) * 2.399963 + 0.7;
       let sE = cE + cos(ang) * domeR * 1.48;
       let sN = cN + sin(ang) * domeR * 1.48;
-      let sDir = normalize(u.anchorDir.xyz + (u.east.xyz * sE + u.north.xyz * sN) / R);
-      if (spR > 0.0001 && length(sDir - spPos) < spR * 1.65) { continue; }
+      if (!isSatelliteDomeClear(sE, sN, subR, ci, k, cityCount, R)) { continue; }
       let sBaseRes = evalDomeCenterBaseY(sE, sN, cFlags, R);
       if (sBaseRes.y < 0.5) { continue; }
       let sCeil = evalSingleDomeCeilingY(posE, posN, footM, sE, sN, sBaseRes.x - 2.0, subR, subH);
@@ -578,8 +669,51 @@ fn cs_place_cities(@builtin(global_invocation_id) gid: vec3<u32>) {
       let scp = settlement.cities[sci];
       if (scp.spaceport.w <= 0.00005) { continue; }
       let sDiff = scp.spaceport.xyz - u.anchorDir.xyz;
-      let sPosE = dot(sDiff, u.east.xyz) * Rsp;
-      let sPosN = dot(sDiff, u.north.xyz) * Rsp;
+      var sPosE = dot(sDiff, u.east.xyz) * Rsp;
+      var sPosN = dot(sDiff, u.north.xyz) * Rsp;
+      let sFootM = mix(195.0, 260.0, spTech);
+      let sHeightM = mix(115.0, 195.0, spTech);
+      let spRadM = sFootM * BLDG_CORNER_RADIUS_FACTOR;
+
+      // Push Spaceport radially outside every active domed city's main dome & satellite domes
+      for (var dci: u32 = 0u; dci < cityCount; dci = dci + 1u) {
+        let dcp = settlement.cities[dci];
+        let dDomeR = resolveCityMainDomeRadius(dci, Rsp);
+        if (dDomeR <= 0.0) { continue; }
+        let dEN = cityCenterLocalEN(dcp, Rsp);
+        let dVec = vec2<f32>(sPosE - dEN.x, sPosN - dEN.y);
+        let dLen = length(dVec);
+        let minSep = dDomeR + spRadM + 24.0;
+        if (dLen < minSep) {
+          let pushDir = select(vec2<f32>(1.0, 0.0), dVec / max(dLen, 1e-4), dLen > 1.0);
+          sPosE = dEN.x + pushDir.x * (dDomeR + spRadM + 28.0);
+          sPosN = dEN.y + pushDir.y * (dDomeR + spRadM + 28.0);
+        }
+        let dSubR = clamp(dDomeR * 0.36, 95.0, 190.0);
+        for (var dk: u32 = 0u; dk < 2u; dk = dk + 1u) {
+          let ang = dcp.radiiAndMeta.y * 6.2831853 + f32(dk) * 2.399963 + 0.7;
+          let sdEN = dEN + vec2<f32>(cos(ang), sin(ang)) * dDomeR * 1.48;
+          if (!isSatelliteDomeClear(sdEN.x, sdEN.y, dSubR, dci, dk, cityCount, Rsp)) { continue; }
+          let sv = vec2<f32>(sPosE - sdEN.x, sPosN - sdEN.y);
+          let sl = length(sv);
+          if (sl < dSubR + spRadM + 24.0) {
+            let pDir = select(vec2<f32>(1.0, 0.0), sv / max(sl, 1e-4), sl > 1.0);
+            sPosE = sdEN.x + pDir.x * (dSubR + spRadM + 28.0);
+            sPosN = sdEN.y + pDir.y * (dSubR + spRadM + 28.0);
+          }
+        }
+      }
+      // Verify pushed-out Spaceport does not intersect ANY main dome before emitting
+      var spClearOfDomes = true;
+      for (var dci2: u32 = 0u; dci2 < cityCount; dci2 = dci2 + 1u) {
+        let dDomeR2 = resolveCityMainDomeRadius(dci2, Rsp);
+        if (dDomeR2 <= 0.0) { continue; }
+        let dEN2 = cityCenterLocalEN(settlement.cities[dci2], Rsp);
+        if (length(vec2<f32>(sPosE - dEN2.x, sPosN - dEN2.y)) < dDomeR2 + spRadM + 12.0) {
+          spClearOfDomes = false;
+        }
+      }
+      if (!spClearOfDomes) { continue; }
       if (length(vec2<f32>(sPosE - camE, sPosN - camN)) > CITY_SCATTER_RADIUS_M) { continue; }
       let sRing = findClipmapRing(sPosE, sPosN);
       if (sRing.x < 0.0) { continue; }
@@ -614,8 +748,6 @@ fn cs_place_cities(@builtin(global_invocation_id) gid: vec3<u32>) {
       let avgCornerH = sumCornerH / cornerCount;
       let groundedH = min(sSample.w, mix(minCornerH, avgCornerH, 0.55) + 4.0);
       let sBaseY = select(groundedH, select(3.0 - sCurDrop, 240.0 - sCurDrop, floatingMode >= 1.5), sFloat);
-      let sFootM = mix(195.0, 260.0, spTech);
-      let sHeightM = mix(115.0, 195.0, spTech);
       let sSinkM = select(max(3.0, sSlope * 28.0), 0.0, sFloat || floatingMode >= 1.5);
       let sYaw = scp.radiiAndMeta.y * 6.2831853;
       emitCityInst(19u, sPosE, sBaseY - sSinkM, sPosN, sHeightM, sFootM, sYaw, scp.radiiAndMeta.y);
@@ -805,23 +937,22 @@ fn cs_place_cities(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (roadBlocked) { return; }
     if (lf.x >= 0.08) { return; }
 
-    // Keep domed cities strictly enclosed inside their ~1 km main dome or 2 satellite domes
+    // Keep domed cities strictly enclosed inside their resolved non-overlapping main dome or satellite domes
     if (hitDomed && !hitFloat && floatingMode < 1.5) {
       let dcp = settlement.cities[hitCityIdx];
       let dR = 1.0 / invR;
-      let dCoreM = dcp.dirAndCore.w * dR;
-      let dMainR = clamp(dCoreM * 1.10, 220.0, 580.0);
+      let dMainR = resolveCityMainDomeRadius(hitCityIdx, dR);
+      if (dMainR <= 0.0) { return; }
       let dSubR = clamp(dMainR * 0.36, 95.0, 190.0);
-      let cDiff = dcp.dirAndCore.xyz - u.anchorDir.xyz;
-      let cE = dot(cDiff, u.east.xyz) * dR;
-      let cN = dot(cDiff, u.north.xyz) * dR;
-      var inAnyDome = length(vec2<f32>(posE - cE, posN - cN)) < dMainR * 0.94;
+      let cEN = cityCenterLocalEN(dcp, dR);
+      var inAnyDome = length(vec2<f32>(posE - cEN.x, posN - cEN.y)) < dMainR * 0.86;
       if (!inAnyDome) {
         for (var dk: u32 = 0u; dk < 2u; dk = dk + 1u) {
           let sAng = dcp.radiiAndMeta.y * 6.2831853 + f32(dk) * 2.399963 + 0.7;
-          let sE = cE + cos(sAng) * dMainR * 1.48;
-          let sN = cN + sin(sAng) * dMainR * 1.48;
-          if (length(vec2<f32>(posE - sE, posN - sN)) < dSubR * 0.90) {
+          let sE = cEN.x + cos(sAng) * dMainR * 1.48;
+          let sN = cEN.y + sin(sAng) * dMainR * 1.48;
+          if (!isSatelliteDomeClear(sE, sN, dSubR, hitCityIdx, dk, cityCount, dR)) { continue; }
+          if (length(vec2<f32>(posE - sE, posN - sN)) < dSubR * 0.84) {
             inAnyDome = true;
           }
         }
@@ -999,26 +1130,23 @@ fn cs_place_domes(@builtin(global_invocation_id) gid: vec3<u32>) {
   if (length(vec2<f32>(posE - camE, posN - camN)) > 1650.0) { return; }
 
   let cFlags = cityPointFlags(cp);
+  let domeR = resolveCityMainDomeRadius(ci, R);
+  if (domeR <= 0.0) { return; }
   let baseRes = evalDomeCenterBaseY(posE, posN, cFlags, R);
   if (baseRes.y < 0.5) { return; }
   let baseY = baseRes.x;
 
-  let coreRM = cp.dirAndCore.w * R;
-  let domeR = clamp(coreRM * 1.10, 220.0, 580.0);
   let domeH = max(DOME_MAIN_H_MIN_M, domeR * DOME_MAIN_H_RATIO);
   emitDome(posE, baseY - 2.5, posN, domeH, domeR, 1.0, cp.radiiAndMeta.y);
 
-  // Two smaller suburban cluster domes, strictly avoiding any Spaceport launch pad!
+  // Two smaller suburban cluster domes, strictly non-overlapping with any main dome, satellite dome, or Spaceport!
   let subR = clamp(domeR * 0.36, 95.0, 190.0);
   let subH = domeH * DOME_SUB_H_RATIO;
-  let spPos = cp.spaceport.xyz;
-  let spR = cp.spaceport.w;
   for (var k: u32 = 0u; k < 2u; k = k + 1u) {
     let ang = cp.radiiAndMeta.y * 6.2831853 + f32(k) * 2.399963 + 0.7;
     let sE = posE + cos(ang) * domeR * 1.48;
     let sN = posN + sin(ang) * domeR * 1.48;
-    let sDir = normalize(u.anchorDir.xyz + (u.east.xyz * sE + u.north.xyz * sN) / R);
-    if (spR > 0.0001 && length(sDir - spPos) < spR * 1.65) { continue; }
+    if (!isSatelliteDomeClear(sE, sN, subR, ci, k, cityCount, R)) { continue; }
     let sBaseRes = evalDomeCenterBaseY(sE, sN, cFlags, R);
     if (sBaseRes.y < 0.5) { continue; }
     emitDome(sE, sBaseRes.x - 2.0, sN, subH, subR, 0.0, fract(cp.radiiAndMeta.y + f32(k) * 0.37));

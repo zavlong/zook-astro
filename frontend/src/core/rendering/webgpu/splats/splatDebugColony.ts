@@ -115,9 +115,10 @@ export function buildSplatboxColonyOverlay(
   const suburbRadius = 520 / r;
 
   // Main city positioned ~155 m north-northeast so First-Person & Overview immediately frame it.
+  // Keep Spaceport & satellite city strictly clear of mainCity's geodesic dome (264 m radius).
   const mainDir = stepDir(spawnDir, east, north, 38, 168, r);
   const mainLL = dirToLatLonDeg(mainDir);
-  const spDir = stepDir(spawnDir, east, north, 235, 225, r);
+  const spDir = stepDir(spawnDir, east, north, 470, 310, r);
   const mainCity: CityPoint = {
     dir: mainDir,
     lat: mainLL.lat,
@@ -125,7 +126,7 @@ export function buildSplatboxColonyOverlay(
     coreRadius,
     suburbRadius,
     radiusRad: suburbRadius,
-    seed: (planetSeed >>> 0) ^ 0x51a7c010,
+    seed: (((planetSeed >>> 0) ^ 0x51a7c010) >>> 0) / 4294967296,
     isDomed,
     hasSpaceport: true,
     spaceportPos: spDir,
@@ -134,8 +135,8 @@ export function buildSplatboxColonyOverlay(
     roadCount: 0,
   };
 
-  // Secondary satellite cluster ~390 m northwest for skyline depth.
-  const satDir = stepDir(spawnDir, east, north, -270, 290, r);
+  // Secondary satellite cluster strictly outside mainCity's dome (~560 m away > 264 + 220 + 60 m).
+  const satDir = stepDir(spawnDir, east, north, -440, 460, r);
   const satLL = dirToLatLonDeg(satDir);
   const satCity: CityPoint = {
     dir: satDir,
@@ -144,7 +145,7 @@ export function buildSplatboxColonyOverlay(
     coreRadius: 165 / r,
     suburbRadius: 340 / r,
     radiusRad: 340 / r,
-    seed: (planetSeed >>> 0) ^ 0x2c83b149,
+    seed: (((planetSeed >>> 0) ^ 0x2c83b149) >>> 0) / 4294967296,
     isDomed,
     hasSpaceport: false,
     roadOffset: 0,

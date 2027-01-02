@@ -7,15 +7,16 @@
  */
 
 export const DOME_BASE_Y_OFFSET_NORM = -0.04;
-export const DOME_LOD_CHORD_FACTOR = 0.945; // conservative inward chord sag of LOD1 12-slice / 4-ring shell
-export const DOME_HEIGHT_SAFETY_SCALE = 0.93; // vertical faceting margin
-export const DOME_CLEARANCE_M = 10.0; // minimum air gap between highest spire tip and inner glass
+export const DOME_LOD_CHORD_FACTOR = 0.92; // conservative inward chord sag of LOD1 12-slice / 4-ring shell
+export const DOME_HEIGHT_SAFETY_SCALE = 0.9; // vertical faceting margin
+export const DOME_CLEARANCE_M = 16.0; // generous air gap between highest spire tip and inner glass
 export const DOME_MIN_BUILDING_H_M = 7.5; // cull buildings too close to the dome perimeter skirt
 export const BLDG_MAX_Y_NORM = 1.05; // max normalized vertex Y verified in terrainCityMesh.test.ts
-export const BLDG_CORNER_RADIUS_FACTOR = 0.68; // outermost corner horizontal radius (0.48 * sqrt(2))
+export const BLDG_CORNER_RADIUS_FACTOR = 0.78; // outermost corner horizontal radius + safety pad
 export const DOME_MAIN_H_RATIO = 0.5;
 export const DOME_MAIN_H_MIN_M = 155.0;
 export const DOME_SUB_H_RATIO = 0.48;
+export const DOME_MIN_SEPARATION_M = 28.0; // minimum ground clearance between separate dome shells
 
 export interface DomeEnvelope {
   eastM: number;
@@ -79,4 +80,22 @@ export function clampBuildingHeightToDomeEnvelopes(
   const maxAllowedH = (minCeilY - bldgBaseY) / BLDG_MAX_Y_NORM;
   if (maxAllowedH < DOME_MIN_BUILDING_H_M) return 0;
   return Math.min(desiredH, maxAllowedH);
+}
+
+/**
+ * Returns true if a candidate dome at `(eastM, northM, radiusM)` would overlap or sit closer
+ * than `minGapM` to any already-placed dome in `existingDomes`.
+ */
+export function doesDomeOverlapAny(
+  eastM: number,
+  northM: number,
+  radiusM: number,
+  existingDomes: ReadonlyArray<Pick<DomeEnvelope, 'eastM' | 'northM' | 'radiusM'>>,
+  minGapM = DOME_MIN_SEPARATION_M
+): boolean {
+  for (const d of existingDomes) {
+    const dist = Math.hypot(eastM - d.eastM, northM - d.northM);
+    if (dist < radiusM + d.radiusM + minGapM) return true;
+  }
+  return false;
 }
