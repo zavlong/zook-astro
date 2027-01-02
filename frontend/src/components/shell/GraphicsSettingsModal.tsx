@@ -170,7 +170,7 @@ function SplatBudgetHint({ settings }: { settings: ReturnType<typeof useGraphics
       <p>
         {gpu.backend === 'webgl2' ? 'WebGL2 cap' : 'WebGPU'}:{' '}
         <span className="text-signal">{formatSplatCount(capped ? (tel.deviceMaxSplats ?? 0) : budget.surfaceSplatBudget)}</span> surface ·{' '}
-        <span className="text-signal">{formatSplatCount(budget.groundSkyCloudSplats)}</span> sky ·{' '}
+        <span className="text-signal">3D Vol</span> clouds ·{' '}
         <span className="text-signal">{formatSplatCount(budget.globeSurfaceSplats)}</span> globe ·{' '}
         <span className="text-ink-2">~{budget.vramEstimateMb} MB</span>
       </p>

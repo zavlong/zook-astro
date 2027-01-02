@@ -167,6 +167,15 @@ export {
 } from './tslPlanetCloudLayerMaterial';
 
 export {
+  VOLUMETRIC_CLOUD_R_INNER,
+  VOLUMETRIC_CLOUD_R_OUTER,
+  VOLUMETRIC_CLOUD_THICKNESS,
+  createTSLVolumetricGlobeCloudsMaterial,
+  type TSLVolumetricGlobeCloudsOptions,
+  type TSLVolumetricGlobeCloudsHandle,
+} from './tslVolumetricGlobeClouds';
+
+export {
   MAX_VORONOI_SITES,
   createTSLVoronoiOverlayMaterial,
   type GlobeVoronoiSiteData,

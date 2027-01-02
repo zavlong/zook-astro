@@ -260,7 +260,8 @@ export function dispatchGroundSplats(
   const nearCanopyCap = Math.min(Math.floor(maxSplats * 0.56), Math.max(baseNearCap, heroWoodCap + shrubSplatCap));
   const grassBladeBudget = Math.min(1_500_000, extBudget.grassBladeBudget ?? Math.min(262_144, Math.floor((maxSplats * 0.28) / 64) * 64));
   const atmoDustSplats = args.isNoSurface ? 0 : (extBudget.atmoDustSplats ?? Math.min(16_384, Math.max(4_096, Math.floor((maxSplats * 0.015) / 64) * 64)));
-  const skyCloudSplats = args.cloudQualityInt > 0 && args.cloudCoverage > 0.02 ? args.budget.groundSkyCloudSplats : 0;
+  // Sky clouds are now rendered via True 3D Perlin-Worley volumetric raymarching (`terrainSkyClouds.wgsl`).
+  const skyCloudSplats = 0;
 
   const windStrength = args.windStrength ?? 1.0;
   const gustTimes = args.gustTimes ?? [-99, -99, -99, -99];

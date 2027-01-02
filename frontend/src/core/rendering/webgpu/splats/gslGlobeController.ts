@@ -1,12 +1,15 @@
 /**
  * Zook Astro — `gaussian-splat-lite` Orbital Globe Controller
  *
- * Owns `GaussianSplatRenderer` + terrestrial surface & 5-deck cloud `SplatMesh`es +
+ * Owns `GaussianSplatRenderer` + terrestrial 2DGS surface `SplatMesh` (`'full'`) +
  * animated 5-deck Gas Giant `SplatMesh` (`isNoSurface`, up to `450k` splats) +
  * dual-pole magnetospheric Polar Aurora `SplatMesh` (`48k` WebGPU / `12k` WebGL2).
  *
- * Runs identically on native WebGPU and WebGL2 fallback inside R3F `<WebGPUCanvas>`,
- * updating uniforms in-place (`< 0.1 ms`) with zero worker rebuild on planet switches.
+ * Orbital clouds are rendered separately via True 3D Volumetric Raymarching
+ * (`tslVolumetricGlobeClouds.ts`, 0 ms startup, ~0 MB VRAM, zero sorting).
+ * Render order adapts automatically so in Hybrid mode polar auroras shine above
+ * volumetric clouds (`renderOrder = 3`), while in Full mode 2DGS surface renders
+ * behind volumetric clouds (`renderOrder = 1`).
  */
 
 import * as THREE from 'three';
@@ -15,8 +18,8 @@ import type { VolumetricSplatsMode } from '../../graphicsSettings';
 import type { PlanetParams } from '../planetGen/planetParams';
 import type { PlanetVisualPalette } from '../planetGen/planetParamsBuilder';
 import {
-  createGslGlobeCloudModifier, createGslGlobeSurfaceModifier,
-  type GslGlobeCloudModifier, type GslGlobeSurfaceModifier,
+  createGslGlobeSurfaceModifier,
+  type GslGlobeSurfaceModifier,
 } from './gslGlobeModifiers';
 import {
   createGslGasGiantModifier, createGslGlobeAuroraModifier,
@@ -41,21 +44,17 @@ export class GslGlobeController {
   private readonly isWebGpu: boolean;
   private readonly radius: number;
   private readonly onSurfaceReadyChange?: (ready: boolean) => void;
-  private readonly onCloudReadyChange?: (ready: boolean) => void;
   private readonly onGasGiantReadyChange?: (ready: boolean) => void;
 
   private surfaceModifier: GslGlobeSurfaceModifier;
-  private cloudModifier: GslGlobeCloudModifier;
   private readonly gasGiantModifier: GslGasGiantModifier;
   private readonly auroraModifier: GslGlobeAuroraModifier;
   private atlasTexture: THREE.DataArrayTexture | null;
 
   private readonly surfaceLayer: ManagedSplatLayer = { mesh: null, count: 0 };
-  private readonly cloudLayer: ManagedSplatLayer = { mesh: null, count: 0 };
   private readonly gasGiantLayer: ManagedSplatLayer = { mesh: null, count: 0 };
   private readonly auroraLayer: ManagedSplatLayer = { mesh: null, count: 0 };
   private surfaceReady = false;
-  private cloudReady = false;
   private gasGiantReady = false;
   private disposed = false;
 
@@ -64,7 +63,6 @@ export class GslGlobeController {
   private readonly cameraWorldPos = new THREE.Vector3();
   private readonly surfInvRot = new THREE.Matrix3();
   private readonly surfFwdRot = new THREE.Matrix3();
-  private readonly cloudInvRot = new THREE.Matrix3();
   private readonly gasInvRot = new THREE.Matrix3();
   private readonly gasFwdRot = new THREE.Matrix3();
   private readonly auroraInvRot = new THREE.Matrix3();
@@ -85,14 +83,11 @@ export class GslGlobeController {
   private readonly flora = new THREE.Color('#2f6e3c');
   private readonly ice = new THREE.Color('#dce9f7');
   private readonly atmo = new THREE.Color('#60a5fa');
-  private readonly cloudColor = new THREE.Color('#f1f5f9');
   private readonly cityColor = new THREE.Color('#ffcf75');
   private readonly physA = new THREE.Vector4(0.48, 273.15, 0.35, 1.0);
   private readonly flagsA = new THREE.Vector4(1.0, 1.0, 0.0, 0.0);
   private readonly tuningA = new THREE.Vector4(1.0, 42.0, 0.0, 0.0);
   private readonly cloudShadowA = new THREE.Vector4(0.45, 0.12, 0.0, 1.0);
-  private readonly cloudParams = new THREE.Vector4(0.45, 1.0, 1.0, 0.0);
-  private readonly motionParams = new THREE.Vector4(1.0, 42.0, 0.12, 0.0);
   private readonly gasParams = new THREE.Vector4(1.0, 0.0, 42.0, 0.0);
   private readonly gasStyle = new THREE.Vector4(1.0, 1.0, 0.55, 125.0);
   private readonly auroraParams = new THREE.Vector4(1.0, 0.0, 0.0, 0.0);
@@ -103,6 +98,7 @@ export class GslGlobeController {
   private readonly auroraUpperCol = new THREE.Color(1.12, 0.16, 0.32);
 
   private hasAtlas = false;
+  private isLocked = 0;
   private timeSec = 0;
   private dofEnabled = false;
   private currentMode: VolumetricSplatsMode = 'off';
@@ -116,16 +112,13 @@ export class GslGlobeController {
     this.radius = opts.radius ?? 1.0;
     this.atlasTexture = opts.atlasTexture;
     this.onSurfaceReadyChange = opts.onSurfaceReadyChange;
-    this.onCloudReadyChange = opts.onCloudReadyChange;
     this.onGasGiantReadyChange = opts.onGasGiantReadyChange;
 
     this.physA.w = this.radius;
-    this.motionParams.x = this.radius;
     this.gasParams.x = this.radius;
     this.auroraParams.x = this.radius;
 
     this.surfaceModifier = createGslGlobeSurfaceModifier(this.atlasTexture);
-    this.cloudModifier = createGslGlobeCloudModifier(this.atlasTexture);
     this.gasGiantModifier = createGslGasGiantModifier();
     this.auroraModifier = createGslGlobeAuroraModifier();
 
@@ -149,14 +142,9 @@ export class GslGlobeController {
     if (this.disposed || this.atlasTexture === atlasTexture) return;
     this.atlasTexture = atlasTexture;
     this.surfaceModifier = createGslGlobeSurfaceModifier(atlasTexture);
-    this.cloudModifier = createGslGlobeCloudModifier(atlasTexture);
     if (this.surfaceLayer.mesh) {
       this.surfaceLayer.mesh.setShaderModifiers([this.surfaceModifier]);
       this.pushSurfaceParameters();
-    }
-    if (this.cloudLayer.mesh) {
-      this.cloudLayer.mesh.setShaderModifiers([this.cloudModifier]);
-      this.pushCloudParameters();
     }
   }
 
@@ -180,22 +168,19 @@ export class GslGlobeController {
       this.auroraIntensityOverride = cfg.auroraConfig.intensity;
     }
 
+    const wantSurface = cfg.splatMode === 'full' && !isNoSurf && cfg.globeSurfaceSplats > 0;
     this.syncLayer(
-      this.surfaceLayer, cfg.splatMode === 'full' && !isNoSurf && cfg.globeSurfaceSplats > 0,
+      this.surfaceLayer, wantSurface,
       Math.max(10_000, Math.floor(cfg.globeSurfaceSplats)),
       'surface', 1337, 'gsl-globe-surface-splats', this.surfaceModifier, isBase,
       (ready) => this.setSurfaceReady(ready)
     );
 
-    const cloudCount = Math.min(450_000, Math.max(1000, Math.floor(cfg.globeCloudSplats)));
-    this.syncLayer(
-      this.cloudLayer, splatsOn && !isNoSurf && cfg.globeCloudSplats > 0,
-      cloudCount, 'clouds', 42, 'gsl-globe-cloud-splats', this.cloudModifier,
-      isBase && cfg.cloudCoverage > 0.005, (ready) => this.setCloudReady(ready)
-    );
-    this.cloudParams.y = cloudCount < 220_000 ? Math.min(1.85, Math.sqrt(260_000 / Math.max(12_000, cloudCount))) : 1.0;
+    // Hybrid mode renders auroras above volumetric clouds (renderOrder 2);
+    // Full mode renders 2DGS surface behind volumetric clouds (renderOrder 2).
+    this.splatRenderer.renderOrder = wantSurface ? 1 : 3;
 
-    const gasBudget = Math.max(cfg.globeCloudSplats, cfg.globeSurfaceSplats) || (this.isWebGpu ? 240_000 : 48_000);
+    const gasBudget = cfg.globeSurfaceSplats || (this.isWebGpu ? 240_000 : 48_000);
     const gasCount = Math.min(450_000, Math.max(12_000, Math.floor(gasBudget)));
     this.syncLayer(
       this.gasGiantLayer, splatsOn && isNoSurf, gasCount,
@@ -211,16 +196,14 @@ export class GslGlobeController {
     this.auroraStyle.y = this.isWebGpu ? 1.0 : 1.55;
 
     const anyVisible = Boolean(
-      this.surfaceLayer.mesh?.visible || this.cloudLayer.mesh?.visible ||
+      this.surfaceLayer.mesh?.visible ||
       this.gasGiantLayer.mesh?.visible || this.auroraLayer.mesh?.visible
     );
     this.splatRenderer.visible = anyVisible;
     if (!anyVisible) this.splatRenderer.clearSplats();
 
     this.tuningA.x = cfg.splatSizeScale;
-    this.cloudParams.x = isNoSurf ? 0.0 : cfg.cloudCoverage;
-    this.cloudParams.z = cfg.splatSizeScale;
-    this.cloudShadowA.x = this.cloudParams.x;
+    this.cloudShadowA.x = isNoSurf ? 0.0 : cfg.cloudCoverage;
     this.cloudShadowA.w = isBase && !isNoSurf && cfg.cloudCoverage > 0.005 ? 1.0 : 0.0;
     this.gasStyle.x = cfg.splatSizeScale;
     this.auroraStyle.x = cfg.splatSizeScale;
@@ -244,7 +227,6 @@ export class GslGlobeController {
     this.hasAtlas = Boolean(this.atlasTexture);
     this.applyBody(params, palette);
     this.surfaceModifier.invalidate();
-    this.cloudModifier.invalidate();
   }
 
   applyBody(params: PlanetParams, palette: PlanetVisualPalette): void {
@@ -256,18 +238,16 @@ export class GslGlobeController {
     this.flora.set(palette.floraHex);
     this.ice.set(palette.iceHex);
     this.atmo.set(palette.atmoHex);
-    this.cloudColor.set(palette.cloudHex);
     this.starColor.set(palette.starColorHex);
 
     const seedLow = params.planetSeed & 0xffff;
     const bandFactor = Math.min(1, Math.max(0, (params.rotationBands - 1) / 8));
+    this.isLocked = params.rotationBands <= 0.25 ? 1.0 : 0.0;
     this.physA.set(params.seaLevel, palette.freezingPointK, palette.atmosphereOpacity, this.radius);
     this.flagsA.set(palette.hasBiosphere ? 1 : 0, palette.hasLiquid ? 1 : 0, palette.isMolten ? 1 : 0, this.flagsA.w);
     this.tuningA.y = seedLow;
     this.tuningA.z = palette.isNoSurface ? 1.0 : 0.0;
     this.cloudShadowA.y = bandFactor;
-    this.cloudParams.w = this.hasAtlas && this.atlasTexture ? 1.0 : 0.0;
-    this.motionParams.set(this.radius, seedLow, bandFactor, this.timeSec);
 
     const gasStyleId = resolveGasGiantStyle(params, palette, this.gasGiantStyleOverride);
     this.gasParams.set(this.radius, gasStyleId, seedLow, this.timeSec);
@@ -279,7 +259,6 @@ export class GslGlobeController {
     this.auroraStyle.z = seedLow;
 
     this.pushSurfaceParameters();
-    this.pushCloudParameters();
     this.pushGasGiantParameters();
     this.pushAuroraParameters();
   }
@@ -296,7 +275,6 @@ export class GslGlobeController {
     if (this.disposed) return;
     this.lightDir.copy(dir);
     this.surfaceLayer.mesh?.setParameter('lightDir', this.lightDir);
-    this.cloudLayer.mesh?.setParameter('lightDir', this.lightDir);
     this.gasGiantLayer.mesh?.setParameter('lightDir', this.lightDir);
     this.auroraLayer.mesh?.setParameter('lightDir', this.lightDir);
   }
@@ -312,32 +290,26 @@ export class GslGlobeController {
     this.starColor2.copy(color2);
     if (ringParams) this.ringShadowParams.copy(ringParams);
     if (ringAxis) this.ringAxis.copy(ringAxis);
-    for (const m of [this.surfaceLayer.mesh, this.cloudLayer.mesh]) {
-      if (!m) continue;
-      m.setParameter('lightDir2', this.lightDir2);
-      m.setParameter('starColor2', this.starColor2);
-      m.setParameter('ringShadowParams', this.ringShadowParams);
-      m.setParameter('ringAxis', this.ringAxis);
-    }
+    const m = this.surfaceLayer.mesh;
+    if (!m) return;
+    m.setParameter('lightDir2', this.lightDir2);
+    m.setParameter('starColor2', this.starColor2);
+    m.setParameter('ringShadowParams', this.ringShadowParams);
+    m.setParameter('ringAxis', this.ringAxis);
   }
 
   resetCloudDrift(): void {
-    if (this.cloudLayer.mesh) this.cloudLayer.mesh.rotation.y = 0;
+    this.cloudShadowA.z = 0;
   }
 
-  /** Advances time, cloud drift, rotation matrices, camera anchors, and optional DOF before R3F draws. */
+  /** Advances time, rotation matrices, synchronized cloud shadow drift, camera anchors, and optional DOF. */
   syncFrame(
     camera: THREE.Camera, dt: number,
-    options: { autoSpin: boolean; isTidallyLocked: boolean; cloudCoverage: number; lightDir?: THREE.Vector3 }
+    options: { autoSpin: boolean; isTidallyLocked: boolean; cloudCoverage: number; cloudDriftY?: number; lightDir?: THREE.Vector3 }
   ): void {
     if (this.disposed || this.currentMode === 'off') return;
     this.timeSec += dt;
     if (options.lightDir) this.lightDir.copy(options.lightDir);
-
-    const cloudMesh = this.cloudLayer.mesh;
-    if (options.autoSpin && !options.isTidallyLocked && cloudMesh) {
-      cloudMesh.rotation.y += dt * (options.cloudCoverage > 0.88 ? 0.11 : 0.045);
-    }
 
     this.spinGroup.updateMatrixWorld(true);
     this.planetOrigin.setFromMatrixPosition(this.spinGroup.matrixWorld);
@@ -354,20 +326,13 @@ export class GslGlobeController {
     const surfMesh = this.surfaceLayer.mesh;
     if (surfMesh?.visible) {
       this.tuningA.w = this.timeSec;
-      this.cloudShadowA.x = this.cloudParams.x;
-      this.cloudShadowA.z = cloudMesh ? cloudMesh.rotation.y : 0;
+      this.cloudShadowA.x = options.cloudCoverage;
+      this.cloudShadowA.z = options.cloudDriftY ?? 0;
       this.extractRotations(surfMesh.matrixWorld, this.surfInvRot, this.surfFwdRot);
       surfMesh.setParameter('planetOrigin', this.planetOrigin); surfMesh.setParameter('cameraPos', this.cameraWorldPos);
       surfMesh.setParameter('invMeshRot', this.surfInvRot); surfMesh.setParameter('fwdMeshRot', this.surfFwdRot);
       surfMesh.setParameter('lightDir', this.lightDir);
       surfMesh.setParameter('tuningA', this.tuningA); surfMesh.setParameter('cloudShadowA', this.cloudShadowA);
-    }
-    if (cloudMesh?.visible) {
-      this.motionParams.w = this.timeSec;
-      this.extractRotations(cloudMesh.matrixWorld, this.cloudInvRot);
-      cloudMesh.setParameter('planetOrigin', this.planetOrigin); cloudMesh.setParameter('cameraPos', this.cameraWorldPos);
-      cloudMesh.setParameter('invMeshRot', this.cloudInvRot); cloudMesh.setParameter('lightDir', this.lightDir);
-      cloudMesh.setParameter('motionParams', this.motionParams);
     }
     const gasMesh = this.gasGiantLayer.mesh;
     if (gasMesh?.visible) {
@@ -391,7 +356,6 @@ export class GslGlobeController {
     if (this.disposed) return;
     this.disposed = true;
     disposeLayer(this.surfaceLayer); this.setSurfaceReady(false);
-    disposeLayer(this.cloudLayer); this.setCloudReady(false);
     disposeLayer(this.gasGiantLayer); this.setGasGiantReady(false);
     disposeLayer(this.auroraLayer);
     this.splatRenderer.removeFromParent();
@@ -437,7 +401,6 @@ export class GslGlobeController {
   }
 
   private setSurfaceReady(ready: boolean): void { if (this.surfaceReady !== ready) { this.surfaceReady = ready; this.onSurfaceReadyChange?.(ready); } }
-  private setCloudReady(ready: boolean): void { if (this.cloudReady !== ready) { this.cloudReady = ready; this.onCloudReadyChange?.(ready); } }
   private setGasGiantReady(ready: boolean): void { if (this.gasGiantReady !== ready) { this.gasGiantReady = ready; this.onGasGiantReadyChange?.(ready); } }
 
   private pushSurfaceParameters(): void {
@@ -445,6 +408,7 @@ export class GslGlobeController {
     if (!m) return;
     m.setParameter('layers0', this.layers0); m.setParameter('layers1', this.layers1);
     m.setParameter('hasAtlas', this.hasAtlas && this.atlasTexture ? 1.0 : 0.0);
+    m.setParameter('isLocked', this.isLocked);
     m.setParameter('lightDir', this.lightDir); m.setParameter('starColor', this.starColor);
     m.setParameter('lightDir2', this.lightDir2); m.setParameter('starColor2', this.starColor2);
     m.setParameter('ringShadowParams', this.ringShadowParams); m.setParameter('ringAxis', this.ringAxis);
@@ -455,17 +419,6 @@ export class GslGlobeController {
     m.setParameter('physA', this.physA); m.setParameter('flagsA', this.flagsA);
     m.setParameter('tuningA', this.tuningA); m.setParameter('cloudShadowA', this.cloudShadowA);
     m.setParameter('fwdMeshRot', this.surfFwdRot);
-  }
-
-  private pushCloudParameters(): void {
-    const m = this.cloudLayer.mesh;
-    if (!m) return;
-    m.setParameter('layers0', this.layers0); m.setParameter('layers1', this.layers1);
-    m.setParameter('lightDir', this.lightDir); m.setParameter('starColor', this.starColor);
-    m.setParameter('lightDir2', this.lightDir2); m.setParameter('starColor2', this.starColor2);
-    m.setParameter('ringShadowParams', this.ringShadowParams); m.setParameter('ringAxis', this.ringAxis);
-    m.setParameter('cloudColor', this.cloudColor); m.setParameter('atmoColor', this.atmo);
-    m.setParameter('cloudParams', this.cloudParams); m.setParameter('motionParams', this.motionParams);
   }
 
   private pushGasGiantParameters(): void {

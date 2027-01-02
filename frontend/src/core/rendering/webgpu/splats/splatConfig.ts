@@ -89,9 +89,9 @@ export interface SplatTierBudget {
   canopySplatsPerTree: number;
   /** Backwards-compatible sort capacity (reflects unified SoA sort capacity). */
   groundSortCapacity: number;
-  /** Ultra-soft wispy cloud-edge fringe splats over raymarched clouds (`8_192..32_768`; `0` when `'off'`). */
+  /** Retired (`0`): sky clouds now render via True 3D Perlin-Worley volumetric raymarching. */
   groundSkyCloudSplats: number;
-  /** Orbital Hero Globe silky 5-deck volumetric cloud splats (`80k..450k` WebGPU, `12k..48k` WebGL2). */
+  /** Retired (`0`): orbital globe clouds now render via True 3D Perlin-Worley volumetric raymarching. */
   globeCloudSplats: number;
   /** Orbital Hero Globe 2DGS relief-displaced surface surfels for `'full'` mode. */
   globeSurfaceSplats: number;
@@ -128,13 +128,6 @@ export interface GlobeSurfaceSplatAttributes {
   /** `(radius, aspect, angle, jitter)` per surfel (`count * 4`). */
   surfelMeta: Float32Array;
 }
-
-const SKY_CLOUDS_BY_TIER: Readonly<Record<TerrainDetailTierName, number>> = {
-  low: 12_288,
-  medium: 16_384,
-  high: 24_576,
-  ultra: 32_768,
-};
 
 function clamp(v: number, lo: number, hi: number): number {
   return Math.max(lo, Math.min(hi, v));
@@ -186,19 +179,10 @@ export function resolveSplatBudget(
     clamp(8_192 + (isWebGL2 ? tLogGl2 * 8_192 : tLog * (65_536 - 8_192)), 8_192, maxDust)
   );
 
-  // Subtle wispy cloud-edge fringes over raymarched volumetric clouds (`8_192..32_768`).
-  const tierSky = SKY_CLOUDS_BY_TIER[settings.terrainDetail] ?? 24_576;
-  const skyScale = 0.65 + tLog * 0.45;
-  const skyQualMul = settings.cloudsQuality === 'low' ? 0.70 : 1.0;
-  const skyMax = Math.min(isWebGL2 ? 16_384 : 32_768, GROUND_CLOUD_SORT_MAX_CAPACITY);
-  const groundSkyCloudSplats = cloudsOff
-    ? 0
-    : floorMultiple64(clamp(tierSky * skyScale * skyQualMul, 8_192, skyMax));
+  // Both ground sky clouds and orbital globe clouds now render via True 3D Perlin-Worley
+  // volumetric raymarching (`0` splats, `0 ms` startup, `~0 MB` VRAM).
+  const groundSkyCloudSplats = 0;
 
-  // Silky 5-deck orbital volumetric clouds (`80k..450k` WebGPU, `12k..48k` WebGL2).
-  const globeCloudTarget = isWebGL2
-    ? Math.round(12_000 + tLogGl2 * 36_000)
-    : Math.round(80_000 + tLog * (GLOBE_CLOUD_MAX_CAPACITY - 80_000));
   const globeSurfaceTarget = isWebGL2
     ? Math.round(30_000 + tLogGl2 * 90_000)
     : Math.round(120_000 + tLog * (GLOBE_SURFACE_MAX_CAPACITY - 120_000));
@@ -219,7 +203,7 @@ export function resolveSplatBudget(
     canopySplatsPerTree: lod0PuffsPerTree,
     groundSortCapacity: Math.max(4096, surfaceSplatBudget),
     groundSkyCloudSplats,
-    globeCloudSplats: cloudsOff ? 0 : Math.min(isWebGL2 ? 48_000 : GLOBE_CLOUD_MAX_CAPACITY, globeCloudTarget),
+    globeCloudSplats: 0,
     globeSurfaceSplats: Math.min(isWebGL2 ? 120_000 : GLOBE_SURFACE_MAX_CAPACITY, globeSurfaceTarget),
     orreryCloudSplats: cloudsOff ? 0 : isWebGL2 ? 2000 : 6000,
     vramEstimateMb: Math.max(1, Math.round((surfaceSplatBudget * SOA_BYTES_PER_SPLAT) / (1024 * 1024))),

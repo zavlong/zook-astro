@@ -389,8 +389,8 @@ export const SurfaceTopToolbar: React.FC<SurfaceTopToolbarProps> = ({
               <div className="border-t border-line pt-1.5 font-mono text-[9.5px] text-ink-3 flex flex-col gap-1">
                 <div className="flex justify-between gap-1.5">
                   <span>Globe {formatSplatCount(splatBudget.globeSurfaceSplats)}</span>
-                  <span>Clouds {formatSplatCount(splatBudget.globeCloudSplats)}</span>
-                  <span>Sky {formatSplatCount(splatBudget.groundSkyCloudSplats)}</span>
+                  <span>Clouds 3D Vol</span>
+                  <span>Sky 3D Vol</span>
                 </div>
                 {gpuCapped && (
                   <span className="text-amber-300/90 leading-tight whitespace-normal">

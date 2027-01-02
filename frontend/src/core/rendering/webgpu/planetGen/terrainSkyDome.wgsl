@@ -1,12 +1,7 @@
-// Zook Astro — Stage 5 Atmospheric Sky, Continuous Volumetric Clouds, Crepuscular Sun Shafts & Underwater Backdrop (WGSL)
+// Zook Astro — Stage 5 Atmospheric Sky, Volumetric Clouds & Underwater Backdrop (WGSL)
 //
-// Concatenated after `samplePlanet.wgsl` at shader compile time so it reuses
-// `fbm3D`, `ridgedFbm3D`, `hash3f`, `hash3vec`, and `samplePlanetCloudField` directly.
-// - AAA continuous 3D volumetric cloud raymarcher (20 adaptive steps through a 2.0–4.4 km
-//   curl-warped cumulus/stratus volume + crisp 7.2 km streaky cirrus deck).
-// - 5-step sun-marching Beer-Lambert + powder self-shadowing, dual-lobe Henyey-Greenstein
-//   silver-lining forward scatter, warm golden-crimson sunset under-lighting, subtle
-//   crepuscular god-ray sun shafts, and true linear HDR radiance (for ACES + HDR bloom).
+// Concatenated after `samplePlanet.wgsl`, `terrainSkyAurora.wgsl`, `buildEnvLightWgsl(1)`,
+// `terrainSkyCelestials.wgsl`, and `terrainSkyClouds.wgsl` at shader compile time.
 
 struct SkyDomeUniforms {
   // 0..63
@@ -72,87 +67,9 @@ fn vs_main(@builtin(vertex_index) vid: u32) -> SkyVSOut {
   return out;
 }
 
-// Positive ray intersection distance (km) from (0, R, 0) to curved shell of radius `R + hKm`.
-fn intersectCloudShell(rayY: f32, rKm: f32, hKm: f32) -> f32 {
-  let rShell = rKm + hKm;
-  let b = rKm * rayY;
-  let disc = max(0.0, b * b + rShell * rShell - rKm * rKm);
-  return max(0.0, -b + sqrt(disc));
-}
-
-// Screen-space interleaved gradient noise for band-free volumetric raymarch jitter.
-fn skyIgn(pix: vec2<f32>) -> f32 {
-  return fract(52.9829189 * fract(dot(pix, vec2<f32>(0.06711056, 0.00583715))));
-}
-
-// Henyey-Greenstein phase function normalized so isotropic = 1.0.
-fn skyHgPhase(cosTheta: f32, g: f32) -> f32 {
-  let g2 = g * g;
-  let denom = max(0.04, 1.0 + g2 - 2.0 * g * cosTheta);
-  return (1.0 - g2) / pow(denom, 1.5);
-}
-
-// Multi-octave curl-warped volumetric cumulus/stratus density in [2.0..4.4 km] shell.
-fn sampleCumulusDensity(pKm: vec3<f32>, hFrac: f32, cov: f32, seed: u32, detailed: bool) -> f32 {
-  // Low-frequency convective curl warp for sweeping organic cloud banks
-  let wPos = pKm * vec3<f32>(0.072, 0.095, 0.072);
-  let wx = fbm3D(wPos, seed + 17u, 2) - 0.5;
-  let wz = fbm3D(wPos + vec3<f32>(4.3, 1.1, -5.7), seed + 53u, 2) - 0.5;
-  let wy = (wx - wz) * 0.35;
-  let curlAmp = mix(1.4, 2.8, hFrac);
-  let q = pKm + vec3<f32>(wx, wy, wz) * curlAmp;
-
-  // Macro cloud deck envelope + variable tower heights (flat stratus shelves + towering cumulus)
-  let baseOct = select(2, 4, detailed);
-  let macroShape = fbm3D(q * vec3<f32>(0.088, 0.14, 0.088), seed, baseOct);
-  let towerGate = clamp((macroShape - 0.36) * 2.1, 0.0, 1.0);
-  let topCap = mix(0.46, 1.0, towerGate);
-
-  // Flat condensation base, billowing mid-belly, sculpted cauliflower top taper
-  let baseProfile = smoothstep(0.0, 0.14, hFrac);
-  let topProfile = 1.0 - smoothstep(topCap * 0.42, topCap, hFrac);
-  let profile = baseProfile * topProfile;
-  if (profile <= 0.002) {
-    return 0.0;
-  }
-
-  let thresh = mix(0.64, 0.37, cov);
-  var baseDens = clamp((macroShape - thresh) / max(0.16, 1.0 - thresh), 0.0, 1.0);
-  if (baseDens <= 0.002) {
-    return 0.0;
-  }
-
-  if (detailed) {
-    // Billowing cauliflower turrets + fine curling edge erosion
-    let billow = fbm3D(q * vec3<f32>(0.24, 0.29, 0.24) + vec3<f32>(1.7, 3.1, -2.3), seed + 293u, 3);
-    let turret = ridgedFbm3D(q * vec3<f32>(0.42, 0.48, 0.42) + vec3<f32>(-2.9, 1.4, 4.1), seed + 613u, 2);
-    let cauliflower = mix(billow, turret, 0.35 + 0.35 * hFrac);
-    let erosion = (1.0 - cauliflower) * mix(0.32, 0.56, hFrac) * (1.0 - baseDens * 0.45);
-    baseDens = clamp(baseDens - erosion + cauliflower * 0.16 * hFrac, 0.0, 1.0);
-  } else {
-    let coarseBillow = fbm3D(q * vec3<f32>(0.22, 0.26, 0.22) + vec3<f32>(1.7, 3.1, -2.3), seed + 293u, 2);
-    baseDens = clamp(baseDens - (1.0 - coarseBillow) * 0.24, 0.0, 1.0);
-  }
-
-  return baseDens * profile * mix(1.35, 2.05, cov);
-}
-
-// Fast 5-step sun-march through the cumulus shell (2.0..4.4 km) for Beer-Lambert optical depth.
-fn marchCloudSunTau(samplePos: vec3<f32>, hFrac: f32, L: vec3<f32>, localCov: f32, seed: u32) -> f32 {
-  var stepKm = array<f32, 5>(0.22, 0.55, 1.15, 2.05, 3.35);
-  var stepW = array<f32, 5>(0.28, 0.42, 0.62, 0.85, 1.10);
-  let invThick = 1.0 / 2.4;
-  var tau: f32 = 0.0;
-  for (var j: i32 = 0; j < 5; j = j + 1) {
-    let distKm = stepKm[j];
-    let shH = hFrac + L.y * distKm * invThick;
-    if (shH > 1.05 || shH < -0.05) {
-      break;
-    }
-    let shDens = sampleCumulusDensity(samplePos + L * distKm, clamp(shH, 0.0, 1.0), localCov, seed, false);
-    tau = tau + shDens * stepW[j];
-  }
-  return tau;
+fn boostSkyChroma(c: vec3<f32>, sat: f32) -> vec3<f32> {
+  let luma = dot(c, vec3<f32>(0.2126, 0.7152, 0.0722));
+  return max(mix(vec3<f32>(luma), c, sat), vec3<f32>(0.0));
 }
 
 @fragment
@@ -161,6 +78,12 @@ fn fs_main(in: SkyVSOut) -> @location(0) vec4<f32> {
   let pNear = s.invViewProj * vec4<f32>(in.ndc, 1.0, 1.0);
   let pMid = s.invViewProj * vec4<f32>(in.ndc, 0.5, 1.0);
   let ray = normalize((pMid.xyz / pMid.w) - (pNear.xyz / pNear.w));
+
+  let zenLin = boostSkyChroma(pow(max(s.skyZenith.rgb, vec3<f32>(0.0)), vec3<f32>(2.2)), 1.45) * 1.18;
+  let horLin = boostSkyChroma(pow(max(s.skyHorizon.rgb, vec3<f32>(0.0)), vec3<f32>(2.2)), 1.24);
+  let atmoLin = boostSkyChroma(pow(max(s.atmoColor.rgb, vec3<f32>(0.0)), vec3<f32>(2.2)), 1.25);
+  let cloudLin = pow(max(s.cloudColor.rgb, vec3<f32>(0.0)), vec3<f32>(2.2));
+  let starLin = pow(max(s.starColor.rgb, vec3<f32>(0.0)), vec3<f32>(2.2));
 
   let L = normalize(s.sunDir.xyz);
   let elev = ray.y;
@@ -242,21 +165,21 @@ fn fs_main(in: SkyVSOut) -> @location(0) vec4<f32> {
     }
   }
 
-  let starSoft = mix(vec3<f32>(1.0), s.starColor.rgb, 0.40);
+  let starSoft = mix(vec3<f32>(1.0), starLin, 0.40);
   let sunTrans = envSunTransmittance();
   let cosAng = dot(ray, L);
   let mu = max(0.0, cosAng);
 
-  // Atmospheric Rayleigh zenith/horizon gradient scaled by density (`pressureBar`) + twilight Mie band
+  // Atmospheric Rayleigh zenith/horizon gradient in true linear HDR space + twilight Mie band
   if (atmo > 0.01) {
-    let hazePow = mix(2.7, 1.15, atmoDensity);
+    let hazePow = mix(3.4, 1.65, atmoDensity);
     let hT = pow(clamp(1.0 - max(0.0, elev), 0.0, 1.0), hazePow);
-    let dayZenith = mix(s.skyZenith.rgb, s.atmoColor.rgb, 0.16 + 0.12 * atmoDensity);
-    let dayHorizon = mix(s.skyHorizon.rgb, s.atmoColor.rgb, 0.14 + 0.12 * atmoDensity);
-    let duskHorizon = mix(s.skyHorizon.rgb * vec3<f32>(1.28, 0.72, 0.44), vec3<f32>(1.22, 0.48, 0.24) * starSoft, 0.42);
-    let curZenith = mix(vec3<f32>(0.016, 0.028, 0.064), dayZenith, dayFactor);
+    let dayZenith = mix(zenLin, atmoLin, 0.14 + 0.10 * atmoDensity);
+    let dayHorizon = mix(horLin, atmoLin, 0.20 + 0.10 * atmoDensity);
+    let duskHorizon = mix(horLin * vec3<f32>(1.32, 0.62, 0.30), vec3<f32>(1.22, 0.42, 0.18) * starSoft, 0.44);
+    let curZenith = mix(vec3<f32>(0.008, 0.016, 0.042), dayZenith, dayFactor);
     let curHorizon = mix(
-      mix(vec3<f32>(0.040, 0.062, 0.115), duskHorizon, twilight * 0.85),
+      mix(vec3<f32>(0.018, 0.032, 0.072), duskHorizon, twilight * 0.85),
       dayHorizon,
       dayFactor
     );
@@ -264,10 +187,10 @@ fn fs_main(in: SkyVSOut) -> @location(0) vec4<f32> {
     let atmoBlend = clamp(atmo * (0.28 + 0.72 * max(dayFactor, twilight * 0.75)), 0.0, 0.992);
     sky = mix(sky, atmoSky, atmoBlend);
 
-    // Forward Mie aureole — true linear HDR solar halo that blooms organically
-    let mieTight = pow(mu, mix(11.0, 3.4, atmoDensity));
-    let mieWide = pow(mu, 2.2) * 0.18;
-    let mie = (mieTight * (0.38 + twilight * 0.85 + atmoDensity * 0.42) + mieWide) * atmo * (0.35 + 0.65 * dayFactor) * sunTrans;
+    // Focused Mie solar aureole so the rest of the daytime sky stays vivid azure blue.
+    let mieTight = pow(mu, mix(20.0, 7.5, atmoDensity));
+    let mieWide = pow(mu, 4.2) * 0.048;
+    let mie = (mieTight * (0.34 + twilight * 0.78 + atmoDensity * 0.28) + mieWide) * atmo * (0.35 + 0.65 * dayFactor) * sunTrans;
     let mieTint = mix(starSoft, vec3<f32>(1.45, 0.78, 0.36) * starSoft, twilight * 0.72);
     sky = sky + mieTint * mie;
   }
@@ -310,181 +233,35 @@ fn fs_main(in: SkyVSOut) -> @location(0) vec4<f32> {
     sky = sky + auroraRgb;
   }
 
-  // Continuous 3D volumetric cloud raymarcher: 20 adaptive steps through 2.0–4.4 km cumulus/stratus
-  // + 7.2 km high streaky cirrus deck + subtle crepuscular sun shafts in linear HDR
+  // True 3D Perlin-Worley volumetric raymarched clouds (24 high / 10 low) + cirrus + god-rays
   let cloudCov = clamp(s.cloudColor.w, 0.0, 1.0);
   let isNoSurf = s.cloudShellParams.y > 0.5;
-  let cloudQual = s.cloudShellParams.z; // 0=off, 1=low (8-step), 2=high (20-step + cirrus + shafts)
+  let cloudQual = s.cloudShellParams.z;
   if (!isNoSurf && cloudQual > 0.5 && cloudCov > 0.01 && atmo > 0.02 && elev > 0.008) {
-    let seed = u32(s.anchorDir.w) + 991u;
-    let rShellKm = max(120.0, s.cloudShellParams.x);
-    let skyWindRaw = vec2<f32>(s.auroraLowerCol.w, s.auroraCoreCol.w);
-    let skyWindLen = length(skyWindRaw);
-    let skyWindEN = select(vec2<f32>(0.91, 0.41), skyWindRaw / max(skyWindLen, 1e-4), skyWindLen > 0.05);
-    let skyWindSpeed = 0.03 + clamp(s.auroraUpperCol.w, 0.0, 2.0) * 0.14;
-    let windDriftKm = skyWindEN * (s.sunDir.w * skyWindSpeed);
-    let camOff = vec3<f32>(s.east.w * 0.15 - windDriftKm.x, 0.0, s.north.w * 0.15 + windDriftKm.y);
-
-    // Dual-lobe Henyey-Greenstein forward scattering + subtle back-scatter for luminous rims
-    let hgTight = skyHgPhase(cosAng, 0.80);
-    let hgWide = skyHgPhase(cosAng, 0.34);
-    let hgBack = skyHgPhase(cosAng, -0.22);
-    let dualPhase = hgTight * 0.30 + hgWide * 0.52 + hgBack * 0.18;
-    let silverRimPhase = pow(mu, 14.0) * 1.65 + hgTight * 0.42;
-
-    let sunLitCol = mix(
-      vec3<f32>(0.18, 0.22, 0.32),
-      mix(vec3<f32>(1.85, 0.82, 0.38) * starSoft, starSoft * 1.65, dayFactor),
-      max(dayFactor, twilight * 0.90)
-    ) * sunTrans;
-    let sunsetUnderCol = mix(vec3<f32>(1.45, 0.34, 0.26), vec3<f32>(2.15, 0.94, 0.36), smoothstep(0.0, 0.85, mu)) * starSoft;
-    let shadowBaseCol = mix(
-      vec3<f32>(0.045, 0.062, 0.110),
-      mix(s.skyZenith.rgb * 0.48, vec3<f32>(0.24, 0.32, 0.46), 0.48),
-      max(dayFactor, twilight * 0.50)
+    let cRes = evalVolumetricSkyClouds(
+      ray, L, in.pos.xy, starSoft, zenLin, horLin,
+      atmoLin, cloudLin, cloudCov, cloudQual, atmo, atmoDensity,
+      dayFactor, twilight, sunTrans, max(120.0, s.cloudShellParams.x), s.sunDir.w,
+      s.east.w, s.north.w, s.anchorDir.xyz, s.east.xyz, s.north.xyz,
+      vec2<f32>(s.auroraLowerCol.w, s.auroraCoreCol.w), s.auroraUpperCol.w,
+      u32(s.anchorDir.w) + 991u, s.planet
     );
-
-    // Layer 1: 20 adaptive raymarch steps through towering 2.0–4.4 km cumulus/stratus volume
-    let hBottomKm: f32 = 2.0;
-    let hTopKm: f32 = 4.4;
-    let tEnter = intersectCloudShell(elev, rShellKm, hBottomKm);
-    let tExit = intersectCloudShell(elev, rShellKm, hTopKm);
-    let marchLen = min(46.0, max(0.25, tExit - tEnter));
-    let dMid = tEnter + 0.42 * marchLen;
-    let pMid = ray * dMid;
-    let cloudDir = normalize(s.anchorDir.xyz * rShellKm + s.east.xyz * pMid.x - s.north.xyz * pMid.z);
-    let fieldVal = samplePlanetCloudField(cloudDir, s.planet);
-    let shroudW = smoothstep(0.90, 0.98, cloudCov);
-    let localCov = clamp(mix(cloudCov * 0.52, fieldVal * 1.15 * cloudCov, 0.68), 0.0, mix(0.84, 1.0, shroudW));
-    let covFade = smoothstep(0.010, 0.15, localCov);
-
-    var trans: f32 = 1.0;
-    var accLight = vec3<f32>(0.0);
-    let jitter = skyIgn(in.pos.xy);
-    let isHighQual = cloudQual >= 1.5;
-
-    if (localCov > 0.010) {
-      let maxSteps: i32 = select(8, 20, isHighQual);
-      let baseDt = marchLen / f32(maxSteps);
-      var tCur: f32 = tEnter + jitter * baseDt;
-      let tEnd: f32 = tEnter + marchLen;
-
-      for (var i: i32 = 0; i < 20; i = i + 1) {
-        if (i >= maxSteps || tCur >= tEnd || trans < 0.015) {
-          break;
-        }
-        let frac = clamp((tCur - tEnter) / marchLen, 0.0, 1.0);
-        let samplePos = ray * tCur + camOff;
-        // Fast coarse probe first for adaptive empty-space acceleration
-        let coarseDens = sampleCumulusDensity(samplePos, frac, localCov, seed, false);
-        if (coarseDens > 0.004) {
-          let dens = select(coarseDens, sampleCumulusDensity(samplePos, frac, localCov, seed, true), isHighQual);
-          if (dens > 0.005) {
-            let tau = marchCloudSunTau(samplePos, frac, L, localCov, seed);
-            let directBeer = exp(-tau * 1.45);
-            let multiScatter = exp(-tau * 0.36) * 0.44;
-            let powder = 1.0 - exp(-tau * 2.40) * 0.46;
-            let energy = (directBeer * 0.84 + multiScatter) * powder;
-
-            // Vertical height ambient lift + cool shadowed cloud undersides
-            let vAmbient = mix(0.42, 1.24, smoothstep(0.0, 0.85, frac));
-            let baseLit = mix(
-              shadowBaseCol * mix(0.68, 1.12, frac),
-              s.cloudColor.rgb * sunLitCol * vAmbient,
-              clamp(energy * (0.68 + 0.32 * dualPhase), 0.0, 1.45)
-            );
-
-            // Warm golden-crimson sunset under-lighting along undersides & sunward edges
-            let underMask = (1.0 - smoothstep(0.18, 0.82, frac)) * 0.65 + directBeer * 0.55;
-            var stepCol = mix(baseLit, sunsetUnderCol * s.cloudColor.rgb, twilight * clamp(underMask * 0.82, 0.0, 0.85));
-
-            // Vivid HDR silver-lining rim around sunward cloud breaks (1.5..4.2 linear radiance)
-            let edgeTrans = exp(-tau * 0.62) * (0.45 + 0.55 * (1.0 - dens * 0.55));
-            let rimTint = mix(starSoft * 1.35, vec3<f32>(1.95, 0.92, 0.40) * starSoft, twilight * 0.78);
-            stepCol = stepCol + rimTint * silverRimPhase * edgeTrans * (dayFactor * 0.65 + twilight * 1.05) * sunTrans;
-            stepCol = stepCol + evalCompanionCloudBoost(ray, envU.star2Dir, envU.star2Col, edgeTrans);
-            stepCol = stepCol + evalCompanionCloudBoost(ray, envU.star3Dir, envU.star3Col, edgeTrans);
-
-            let stepAlpha = 1.0 - exp(-dens * baseDt * 0.48 * (0.58 + localCov * 0.62) * covFade);
-            accLight = accLight + stepCol * trans * stepAlpha;
-            trans = trans * (1.0 - stepAlpha);
-          }
-          tCur = tCur + baseDt;
-        } else {
-          // Adaptive empty-space skip outside cloud body
-          tCur = tCur + baseDt * 1.35;
-        }
-      }
+    if (cRes.alpha > 0.001) {
+      sky = mix(sky, cRes.rgb, cRes.alpha);
     }
-
-    // Layer 2: Crisp high streaky cirrus deck at 7.2 km coupled to planetary cloud field
-    if (isHighQual && trans > 0.02) {
-      let tCirrus = intersectCloudShell(elev, rShellKm, 7.2);
-      let pCir = ray * tCirrus;
-      let cirDir = normalize(s.anchorDir.xyz * rShellKm + s.east.xyz * pCir.x - s.north.xyz * pCir.z);
-      let cirField = samplePlanetCloudField(cirDir, s.planet);
-      let cirCov = clamp(cirField * 1.45 * cloudCov, 0.0, 1.0);
-      if (cirCov > 0.015) {
-        let cirPos = pCir + camOff * 0.45 + vec3<f32>(-windDriftKm.x * 1.25, 0.0, windDriftKm.y * 1.25);
-        let cWarp = fbm3D(cirPos * vec3<f32>(0.048, 0.06, 0.135), seed + 4409u, 2);
-        let cWarp2 = fbm3D(cirPos * vec3<f32>(0.11, 0.08, 0.24) + vec3<f32>(cWarp * 2.1, 0.0, -cWarp * 1.2), seed + 4729u, 3);
-        let streaks = ridgedFbm3D(cirPos * vec3<f32>(0.18, 0.08, 0.042) + vec3<f32>(cWarp * 2.4, 0.0, cWarp2 * 0.9), seed + 5119u, 2);
-        let cirSignal = cWarp2 * 0.62 + streaks * 0.38;
-        let cirThresh = mix(0.70, 0.32, cirCov);
-        let cirAlpha = smoothstep(cirThresh, cirThresh + 0.20, cirSignal) * (0.24 + 0.32 * cirCov) * smoothstep(0.015, 0.18, cirCov) * trans;
-        var cirCol = mix(s.cloudColor.rgb * shadowBaseCol * 1.4, sunLitCol * s.cloudColor.rgb * 1.15, 0.78);
-        cirCol = mix(cirCol, sunsetUnderCol * s.cloudColor.rgb, twilight * 0.72);
-        cirCol = cirCol + starSoft * silverRimPhase * 0.45 * (dayFactor + twilight) * sunTrans;
-        cirCol = cirCol + evalCompanionCloudBoost(ray, envU.star2Dir, envU.star2Col, 0.72);
-        cirCol = cirCol + evalCompanionCloudBoost(ray, envU.star3Dir, envU.star3Col, 0.72);
-        accLight = accLight + cirCol * cirAlpha;
-        trans = trans * (1.0 - cirAlpha);
-      }
-    }
-
-    // Subtle crepuscular god-ray sun shafts piercing cloud breaks toward the viewer
-    var godRays = vec3<f32>(0.0);
-    if (isHighQual && mu > 0.32 && (dayFactor + twilight) > 0.05 && cloudCov > 0.06 && elev > 0.015 && elev < 0.72) {
-      let shaftMask = pow(max(1e-5, smoothstep(0.32, 0.985, mu)), 3.4) * smoothstep(0.015, 0.14, elev) * (1.0 - smoothstep(0.42, 0.72, elev));
-      let tShaftBase = intersectCloudShell(max(0.06, elev), rShellKm, 2.35);
-      var openSum: f32 = 0.0;
-      for (var k: i32 = 0; k < 5; k = k + 1) {
-        let kt = (f32(k) + jitter) / 5.0;
-        let shaftDir = normalize(mix(ray, L, kt * 0.58));
-        let pShaft = shaftDir * min(38.0, tShaftBase * (0.65 + kt * 0.55)) + camOff;
-        let occ = sampleCumulusDensity(pShaft, 0.26 + kt * 0.32, localCov, seed, false);
-        openSum = openSum + exp(-occ * 2.6);
-      }
-      let shaftTrans = openSum * 0.20;
-      // Peak when clouds partially break the sun (contrast between lit shafts and dark breaks)
-      let breakContrast = smoothstep(0.10, 0.58, localCov) * (1.0 - smoothstep(0.84, 1.0, localCov) * 0.65);
-      let shaftTint = mix(starSoft * vec3<f32>(1.15, 1.05, 0.92), vec3<f32>(1.85, 0.88, 0.42) * starSoft, twilight * 0.82);
-      godRays = shaftTint * shaftMask * shaftTrans * breakContrast * (0.26 + 0.34 * atmoDensity) * (dayFactor * 0.85 + twilight * 1.15);
-    }
-
-    let horizonCloudFade = smoothstep(0.008, 0.14, elev);
-    let finalCloudAlpha = clamp((1.0 - trans) * horizonCloudFade, 0.0, 0.98);
-    if (finalCloudAlpha > 0.001) {
-      let cRgb = accLight / max(1.0 - trans, 1e-4);
-      // Softly blend distant cloud deck into horizon aerial perspective
-      let cloudHaze = pow(1.0 - clamp(elev, 0.0, 1.0), 3.2) * (0.22 + 0.52 * atmoDensity);
-      let hazyHorizon = mix(s.skyHorizon.rgb, s.atmoColor.rgb, 0.28) * (0.22 + 0.78 * dayFactor) + vec3<f32>(0.65, 0.28, 0.14) * twilight * 0.45;
-      let hazyCloud = mix(cRgb, hazyHorizon, cloudHaze);
-      sky = mix(sky, hazyCloud, finalCloudAlpha);
-    }
-    sky = sky + godRays * (0.35 + 0.65 * trans);
+    sky = sky + cRes.godRays * (0.35 + 0.65 * cRes.trans);
   }
 
   // Ground-hemisphere subtle fallback tint if looking below horizon
   if (elev < 0.0) {
     let belowT = smoothstep(0.0, -0.25, elev);
-    sky = mix(sky, s.skyHorizon.rgb * (0.14 + 0.36 * dayFactor), belowT * 0.85);
+    sky = mix(sky, horLin * (0.14 + 0.36 * dayFactor), belowT * 0.85);
   }
 
   // Underwater deep solvent backdrop outside Snell's window (never shows dry sky below horizon)
   if (s.underwaterColor.w > 0.0) {
     let subDepth = clamp(s.underwaterColor.w / 180.0, 0.0, 1.0);
-    let deepCol = s.underwaterColor.rgb * (0.20 + 0.80 * dayFactor);
+    let deepCol = pow(max(s.underwaterColor.rgb, vec3<f32>(0.0)), vec3<f32>(2.2)) * (0.20 + 0.80 * dayFactor);
     let skyThroughWindow = mix(sky, deepCol, smoothstep(0.0, 0.95, subDepth) * 0.65);
     let outsideWindow = 1.0 - smoothstep(0.46, 0.66, elev);
     sky = mix(skyThroughWindow, deepCol, outsideWindow);

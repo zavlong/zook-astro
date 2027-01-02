@@ -38,9 +38,7 @@ export {
 
 export {
   createGslGlobeSurfaceModifier,
-  createGslGlobeCloudModifier,
   type GslGlobeSurfaceModifier,
-  type GslGlobeCloudModifier,
 } from './gslGlobeModifiers';
 
 export {

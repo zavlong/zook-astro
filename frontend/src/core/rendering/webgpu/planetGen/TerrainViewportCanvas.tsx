@@ -25,6 +25,7 @@ import terrainPatchComputeWgsl from './terrainPatchCompute.wgsl?raw';
 import terrainPatchWgsl from './terrainPatch.wgsl?raw';
 import terrainSkyAuroraWgsl from './terrainSkyAurora.wgsl?raw';
 import terrainSkyCelestialsWgsl from './terrainSkyCelestials.wgsl?raw';
+import terrainSkyCloudsWgsl from './terrainSkyClouds.wgsl?raw';
 import terrainSkyDomeWgsl from './terrainSkyDome.wgsl?raw';
 import terrainWaterWgsl from './terrainWater.wgsl?raw';
 import terrainStormMapsWgsl from '../splats/terrainStormMaps.wgsl?raw';
@@ -277,7 +278,7 @@ function getOrCreateSharedTerrainCoreResources(
       compileShaderOrThrow(
         ctx.device,
         'terrainSkyDomeModule',
-        `${samplePlanetWgsl}\n${terrainSkyAuroraWgsl}\n${buildEnvLightWgsl(1)}\n${terrainSkyCelestialsWgsl}\n${terrainSkyDomeWgsl}`
+        `${samplePlanetWgsl}\n${terrainSkyAuroraWgsl}\n${buildEnvLightWgsl(1)}\n${terrainSkyCelestialsWgsl}\n${terrainSkyCloudsWgsl}\n${terrainSkyDomeWgsl}`
       ),
       compileShaderOrThrow(
         ctx.device,
@@ -2272,12 +2273,6 @@ export const TerrainViewportCanvas = React.forwardRef<
           },
         });
 
-        // Draw Sky Dome (Reverse-Z infinite far plane z = 0.0, depth-compare greater-equal)
-        pass.setPipeline(g.res.skyPipeline);
-        pass.setBindGroup(0, g.skyBG);
-        pass.setBindGroup(1, g.envLightState.envLightBG);
-        pass.draw(3);
-
         // Per-ring conservative relief-scaled frustum culling
         const visibleRings: boolean[] = new Array(CLIPMAP_RING_COUNT);
         for (let L = 0; L < CLIPMAP_RING_COUNT; L++) {
@@ -2329,6 +2324,13 @@ export const TerrainViewportCanvas = React.forwardRef<
             envLightBG: g.envLightState.envLightBG,
           });
         }
+
+        // Draw Sky Dome AFTER opaque terrain & props so Reverse-Z hardware Early-Z skips
+        // 100% of occluded sky/cloud raymarch pixels (still behind water, 3DGS splats & domes).
+        pass.setPipeline(g.res.skyPipeline);
+        pass.setBindGroup(0, g.skyBG);
+        pass.setBindGroup(1, g.envLightState.envLightBG);
+        pass.draw(3);
 
         // Draw translucent 3D liquid water layer far-to-near so distant misty rings never overdraw near swells
         if (drawWater) {

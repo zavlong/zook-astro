@@ -263,8 +263,8 @@ export const SplatDebugView: React.FC = () => {
             <section className="relative h-full w-full bg-[#02040a]">
               <div className="pointer-events-none absolute top-3 left-3 z-10 px-2.5 py-1 rounded border border-[#f5b84c]/45 bg-black/70 backdrop-blur font-mono text-[10.5px] uppercase tracking-[0.1em] text-[#f5b84c]">
                 {rightGlobeMode === 'full'
-                  ? `Full 2DGS Globe (${formatSplatCount(budget.globeSurfaceSplats)} surfels + ${formatSplatCount(budget.globeCloudSplats)} clouds)`
-                  : `Hybrid Volumetric Clouds (${formatSplatCount(budget.globeCloudSplats)} puffs)`}
+                  ? `Full 2DGS Globe (${formatSplatCount(budget.globeSurfaceSplats)} surfels) + 3D Vol Clouds`
+                  : 'Hybrid + 3D Volumetric Raymarched Clouds'}
               </div>
               <SurfaceGlobe3D
                 planet={world.body} stars={activeStar} planetParams={params} visualPalette={palette} displayLayer={0}
@@ -315,9 +315,9 @@ export const SplatDebugView: React.FC = () => {
         <span>FPS: <strong className={fps.fps >= 45 ? 'text-emerald-400' : fps.fps >= 25 ? 'text-amber-300' : 'text-rose-400'}>{fps.samples > 0 ? Math.round(fps.fps) : '—'}</strong> ({fps.samples > 0 ? `${fps.frameMs.toFixed(1)} ms` : '—'})</span>
         <span>Surface: <strong className="text-[#58c4ff]">{formatSplatCount(splatTel.groundSurfaceSplats > 0 ? splatTel.groundSurfaceSplats : budget.surfaceSplatBudget)}</strong></span>
         <span>Globe: <strong className="text-[#58c4ff]">{formatSplatCount(budget.globeSurfaceSplats)}</strong></span>
-        <span>Clouds: <strong className="text-[#58c4ff]">{formatSplatCount(budget.globeCloudSplats)}</strong></span>
+        <span>Clouds: <strong className="text-[#58c4ff]">3D Vol</strong></span>
         <span>Nebula: <strong className="text-[#58c4ff]">{formatSplatCount(budget.nebulaSplats)}</strong></span>
-        <span>Sky: <strong className="text-[#58c4ff]">{formatSplatCount(splatTel.groundSkySplats > 0 ? splatTel.groundSkySplats : budget.groundSkyCloudSplats)}</strong></span>
+        <span>Sky: <strong className="text-[#58c4ff]">{splatTel.groundSkySplats > 0 ? formatSplatCount(splatTel.groundSkySplats) : '3D Vol'}</strong></span>
         <span>SoA VRAM: <strong className="text-emerald-300">~{splatTel.vramEstimateMb > 0 ? splatTel.vramEstimateMb : budget.vramEstimateMb} MB</strong></span>
         <span>Wind: <strong className={windOverrideEnabled ? 'text-[#f5b84c]' : 'text-emerald-300'}>{windOverrideEnabled ? `${windOverrideVal.toFixed(2)}× OVR (${windLabelCompact})` : windLabelCompact}</strong></span>
         {(splatTel.deviceMaxSplats ?? 0) > 0 && (

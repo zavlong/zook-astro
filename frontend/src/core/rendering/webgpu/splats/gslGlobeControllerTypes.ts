@@ -20,7 +20,6 @@ export interface GslGlobeControllerOptions {
   atlasTexture: THREE.DataArrayTexture | null;
   radius?: number;
   onSurfaceReadyChange?: (ready: boolean) => void;
-  onCloudReadyChange?: (ready: boolean) => void;
   onGasGiantReadyChange?: (ready: boolean) => void;
 }
 

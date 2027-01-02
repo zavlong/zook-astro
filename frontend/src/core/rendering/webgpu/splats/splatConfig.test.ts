@@ -179,9 +179,9 @@ describe('splatConfig & graphicsSettings integration', () => {
     expect(max20MFull.atmoDustSplats).toBe(65_536);
     expect(gl2.atmoDustSplats).toBeLessThanOrEqual(16_384);
 
-    // Wispy sky cloud fringes over raymarched deck: 8_192..32_768 capped at GROUND_CLOUD_SORT_MAX_CAPACITY.
-    expect(low.groundSkyCloudSplats).toBe(8_192);
-    expect(max20MFull.groundSkyCloudSplats).toBe(32_768);
+    // Both ground sky clouds and orbital clouds are now True 3D Volumetric Raymarched (0 splats).
+    expect(low.groundSkyCloudSplats).toBe(0);
+    expect(max20MFull.groundSkyCloudSplats).toBe(0);
     expect(max20MFull.groundSkyCloudSplats).toBeLessThanOrEqual(GROUND_CLOUD_SORT_MAX_CAPACITY);
 
     // Single storage buffer stays <= 1024 MiB elevated WebGPU limit at 20M (640 MiB).
@@ -190,14 +190,13 @@ describe('splatConfig & graphicsSettings integration', () => {
     expect(max20MFull.vramEstimateMb).toBe(Math.round((max20MFull.surfaceSplatBudget * SOA_BYTES_PER_SPLAT) / (1024 * 1024)));
     expect(max20MFull.vramEstimateMb).toBeGreaterThan(high4M.vramEstimateMb);
 
-    // Silky 5-deck orbital globe clouds: 80k..450k WebGPU, 12k..48k WebGL2.
-    expect(low.globeCloudSplats).toBe(80_000);
-    expect(max20MFull.globeCloudSplats).toBe(GLOBE_CLOUD_MAX_CAPACITY);
+    // Orbital globe clouds use True 3D Volumetric Raymarching (0 splats); surface surfels remain 120k..900k.
+    expect(low.globeCloudSplats).toBe(0);
+    expect(max20MFull.globeCloudSplats).toBe(0);
     expect(max20MFull.globeSurfaceSplats).toBe(900_000);
     expect(gl2.surfaceSplatBudget).toBe(500_000);
-    expect(gl2Low.globeCloudSplats).toBe(12_000);
-    expect(gl2.globeCloudSplats).toBe(48_000);
-    expect(gl2.globeCloudSplats).toBeLessThan(max20MFull.globeCloudSplats);
+    expect(gl2Low.globeCloudSplats).toBe(0);
+    expect(gl2.globeCloudSplats).toBe(0);
     expect(gl2.globeSurfaceSplats).toBeLessThanOrEqual(120_000);
     expect(gl2.globeSurfaceSplats).toBeLessThan(max20MFull.globeSurfaceSplats);
     expect(cloudsOff.groundSkyCloudSplats).toBe(0);

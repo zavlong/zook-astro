@@ -17,6 +17,9 @@ import terrainGroundMaterialsWgsl from './terrainGroundMaterials.wgsl?raw';
 import terrainPatchComputeWgsl from './terrainPatchCompute.wgsl?raw';
 import terrainPatchWgsl from './terrainPatch.wgsl?raw';
 import terrainSkyAuroraWgsl from './terrainSkyAurora.wgsl?raw';
+import { buildEnvLightWgsl } from './terrainSkyIbl';
+import terrainSkyCelestialsWgsl from './terrainSkyCelestials.wgsl?raw';
+import terrainSkyCloudsWgsl from './terrainSkyClouds.wgsl?raw';
 import terrainSkyDomeWgsl from './terrainSkyDome.wgsl?raw';
 import terrainLeafAtlasComputeWgsl from './terrainLeafAtlasCompute.wgsl?raw';
 import terrainTreesWgsl from './terrainTrees.wgsl?raw';
@@ -86,7 +89,7 @@ export async function runStage5TerrainParityTest(): Promise<Stage5TerrainParityR
   };
 
   const [, bakeMod] = await Promise.all([
-    checkMod('stage5SkyDomeCheck', `${samplePlanetWgsl}\n${terrainSkyAuroraWgsl}\n${terrainSkyDomeWgsl}`),
+    checkMod('stage5SkyDomeCheck', `${samplePlanetWgsl}\n${terrainSkyAuroraWgsl}\n${buildEnvLightWgsl(1)}\n${terrainSkyCelestialsWgsl}\n${terrainSkyCloudsWgsl}\n${terrainSkyDomeWgsl}`),
     checkMod('stage5TerrainBakeCheck', `${samplePlanetWgsl}\n${planetCellNoiseWgsl}\n${terrainPatchComputeWgsl}`),
     checkMod('stage5TerrainPatchCheck', `${samplePlanetWgsl}\n${planetCellNoiseWgsl}\n${terrainGroundMaterialsWgsl}\n${terrainCityFieldWgsl}\n${terrainPatchWgsl}`),
     checkMod('stage5LeafAtlasCheck', terrainLeafAtlasComputeWgsl),

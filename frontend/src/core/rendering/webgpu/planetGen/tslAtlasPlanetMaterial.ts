@@ -13,48 +13,17 @@
 import * as THREE from 'three';
 import { MeshBasicNodeMaterial, StorageBufferAttribute } from 'three/webgpu';
 import {
-  Fn,
-  If,
-  Loop,
-  Break,
-  attribute,
-  storage,
-  texture,
-  uv,
-  int,
-  uint,
-  float,
-  vec2,
-  vec3,
-  vec4,
-  mix,
-  clamp,
-  smoothstep,
-  step,
-  mod,
-  pow,
-  dot,
-  cross,
-  atan,
-  asin,
-  floor,
-  min,
-  max,
-  length,
-  normalize,
-  dFdx,
-  dFdy,
-  positionLocal,
-  positionWorld,
-  normalView,
-  positionViewDirection,
-  cameraViewMatrix,
-  modelNormalMatrix,
+  Fn, If, Loop, Break, attribute, storage, texture, uv, int, uint, float,
+  vec2, vec3, vec4, mix, clamp, smoothstep, step, mod, pow, dot, cross, atan,
+  asin, floor, min, max, length, normalize, dFdx, dFdy, positionLocal,
+  positionWorld, normalView, positionViewDirection, cameraViewMatrix,
+  modelNormalMatrix, modelWorldMatrixInverse,
 } from 'three/tsl';
 import type Node from 'three/src/nodes/core/Node.js';
 import { matRef } from '../tslCompat';
 import { TILE_ALLOC_SIZE, TILE_INTERIOR_SIZE } from './tileAtlasAllocator';
 import { evalOrbitalRingShadow } from '../splats/gslGlobeRingShadow';
+import { evalOrbitalCastCloudShadow } from './tslGlobeCloudField';
 import type { PlanetParams } from './planetParams';
 import type { PlanetVisualPalette } from './planetParamsBuilder';
 import {
@@ -184,6 +153,8 @@ export interface TSLAtlasPlanetHandle {
     cityColor: ValueRef<THREE.Color>;
     bumpScale: ValueRef<number>;
     time: ValueRef<number>;
+    cloudDriftY: ValueRef<number>;
+    cloudShadowEnabled: ValueRef<number>;
   };
   applyAtlasLayers: (
     layers: readonly [number, number, number, number, number, number],
@@ -284,6 +255,11 @@ function buildAtlasColorNode(
     const uBumpScale = matRef('userData.bumpScale', 'float');
     const uIsWorldLight = matRef('userData.isWorldLight', 'float');
     const uSurfaceCloudMix = matRef('userData.surfaceCloudMix', 'float');
+    const uTime = matRef('userData.time', 'float');
+    const uCloudDriftY = matRef('userData.cloudDriftY', 'float');
+    const uCloudBandFactor = matRef('userData.cloudBandFactor', 'float');
+    const uCloudShadowEnabled = matRef('userData.cloudShadowEnabled', 'float');
+    const uCloudIsLocked = matRef('userData.cloudIsLocked', 'float');
 
     // Select cube-sphere atlas layer (0..5)
     const faceId = attribute('aFace', 'float');
@@ -581,14 +557,22 @@ function buildAtlasColorNode(
         const surfCol = mix(shadowedBiome, cloudShadeCol, cloudAlpha);
         const worldP = normalize(modelNormalMatrix.mul(p));
         const worldL = normalize(mix(uLightDir, uLightDir.sub(positionWorld), uIsWorldLight));
+        const localL = normalize(modelWorldMatrixInverse.mul(vec4(worldL, 0.0)).xyz);
         const ringTrans = evalOrbitalRingShadow(worldP, worldL, uRingAxis, uRingShadowParams);
+        const cloudShad = evalOrbitalCastCloudShadow({
+          atlasTexture, localDir: p, localL, rawNdl: geomNdl, uLayers0, uLayers1, hasAtlas: uHasAtlas,
+          cloudCoverage: uCloudCoverage, bandFactor: uCloudBandFactor, seedShift: uPlanetSeedF.mul(0.013),
+          timeSec: uTime, cloudDriftY: uCloudDriftY, isLocked: uCloudIsLocked, isNoSurface: uIsNoSurface,
+          shadowEnabled: uCloudShadowEnabled,
+        });
+        const effTrans = ringTrans.mul(cloudShad);
         ndl.assign(max(float(0.0), dot(N, L)));
         const dayGate = smoothstep(-0.04, 0.14, geomNdl);
         const H = normalize(L.add(V));
         const solarMask = max(float(0.0), ruralEnc.sub(4.0)).mul(step(4.05, ruralEnc));
         const spec = oceanMask.mul(float(1.0).sub(cloudAlpha)).mul(float(1.0).sub(seaIceMask))
-          .mul(float(1.0).sub(uIsMolten)).mul(pow(max(float(0.0), dot(N, H)), 36.0)).mul(0.65).mul(ndl).mul(dayGate).mul(ringTrans)
-          .add(solarMask.mul(float(1.0).sub(cloudAlpha)).mul(pow(max(float(0.0), dot(N, H)), 56.0)).mul(0.85).mul(ndl).mul(dayGate).mul(ringTrans));
+          .mul(float(1.0).sub(uIsMolten)).mul(pow(max(float(0.0), dot(N, H)), 36.0)).mul(0.65).mul(ndl).mul(dayGate).mul(effTrans)
+          .add(solarMask.mul(float(1.0).sub(cloudAlpha)).mul(pow(max(float(0.0), dot(N, H)), 56.0)).mul(0.85).mul(ndl).mul(dayGate).mul(effTrans));
 
         const em = vec3(0.0).toVar();
         If(uIsMolten.greaterThan(0.5), () => {
@@ -617,7 +601,7 @@ function buildAtlasColorNode(
           .mul(uAtmoOpacity).mul(0.42).mul(smoothstep(-0.22, 0.45, geomNdl2));
         const compLit = surfCol.mul(ndl2.mul(1.12)).mul(uStarColor2)
           .add(uStarColor2.mul(spec2)).add(vec3(uAtmo).mul(uStarColor2).mul(rim2));
-        outRgb.assign(surfCol.mul(float(0.03).add(ndl.mul(1.26).mul(ringTrans))).mul(starTint).add(vec3(spec)).add(em).add(compLit));
+        outRgb.assign(surfCol.mul(float(0.03).add(ndl.mul(1.26).mul(effTrans))).mul(starTint).add(vec3(spec)).add(em).add(compLit));
       }).ElseIf(uDisplayLayer.equal(uint(1)), () => {
         outRgb.assign(biomeCol.mul(float(0.62).add(max(float(0.0), geomNdl).mul(0.42))));
       }).Else(() => {
@@ -696,6 +680,10 @@ export function createTSLAtlasPlanetMaterial(
   ud.isWorldLight = options.isWorldLight ? 1.0 : 0.0;
   ud.surfaceCloudMix = options.renderSurfaceClouds ? 1.0 : 0.0;
   ud.time = 0.0;
+  ud.cloudDriftY = 0.0;
+  ud.cloudBandFactor = clampNum(((params?.rotationBands ?? 3.0) - 1) / 8, 0, 1);
+  ud.cloudShadowEnabled = 0.0;
+  ud.cloudIsLocked = (params?.rotationBands ?? 3.0) <= 0.25 ? 1.0 : 0.0;
 
   material.colorNode = getSharedAtlasColorNode(options.atlasTexture, options.customAlbedoTexture);
 
@@ -719,6 +707,8 @@ export function createTSLAtlasPlanetMaterial(
     ud.isMolten = nextPal.isMolten ? 1.0 : 0.0;
     ud.isNoSurface = nextPal.isNoSurface ? 1.0 : 0.0;
     ud.planetSeedF = (nextParams.planetSeed & 0xfff) * 1.0;
+    ud.cloudBandFactor = clampNum((nextParams.rotationBands - 1) / 8, 0, 1);
+    ud.cloudIsLocked = nextParams.rotationBands <= 0.25 ? 1.0 : 0.0;
     ud.hasAtlas = 1.0;
   };
 
@@ -772,6 +762,8 @@ export function createTSLAtlasPlanetMaterial(
       cityColor: makePropRef<THREE.Color>(ud, 'cityColor'),
       bumpScale: makePropRef<number>(ud, 'bumpScale'),
       time: makePropRef<number>(ud, 'time'),
+      cloudDriftY: makePropRef<number>(ud, 'cloudDriftY'),
+      cloudShadowEnabled: makePropRef<number>(ud, 'cloudShadowEnabled'),
     },
     applyAtlasLayers,
     applyCitySites,
