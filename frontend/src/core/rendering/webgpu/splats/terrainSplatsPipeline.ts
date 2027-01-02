@@ -131,6 +131,7 @@ export interface DispatchGroundSplatsArgs {
   envLightBG?: GPUBindGroup | null;
   hasColony?: boolean;
   settlementVersion?: number;
+  camAltM?: number;
   forceEmit: boolean;
 }
 
@@ -272,14 +273,17 @@ export function dispatchGroundSplats(
 
   const maxSplats = Math.min(state.driver.capacity, args.budget.surfaceSplatBudget);
   const extBudget = args.budget as ExtendedBudget;
-  const fullTerrain = args.splatMode === 'full' && !args.isNoSurface && args.displayLayer === 0;
-  const ringCount = fullTerrain ? 6 : 0;
+  const camAltM = Math.max(0, args.camAltM ?? 0);
+  const fullTerrain = args.splatMode === 'full' && !args.isNoSurface && args.displayLayer === 0 && camAltM <= 180;
+  const ringCount = fullTerrain ? 5 : 0;
   const subDiv = args.budget.terrainSubDiv;
   const heroWoodCap = extBudget.heroWoodCap ?? Math.max(16_384, Math.floor(maxSplats * 0.10));
   const shrubSplatCap = extBudget.shrubSplatCap ?? Math.max(24_576, Math.floor(maxSplats * 0.10));
   const baseNearCap = Math.floor(maxSplats * (fullTerrain ? 0.46 : 0.52));
   const nearCanopyCap = Math.min(Math.floor(maxSplats * 0.56), Math.max(baseNearCap, heroWoodCap + shrubSplatCap));
-  const grassBladeBudget = Math.min(1_500_000, extBudget.grassBladeBudget ?? Math.min(262_144, Math.floor((maxSplats * 0.28) / 64) * 64));
+  const grassAltScale = camAltM > 215 ? 0 : camAltM > 110 ? 1 - (camAltM - 110) / 105 : 1;
+  const rawGrassBudget = Math.min(1_500_000, extBudget.grassBladeBudget ?? Math.min(262_144, Math.floor((maxSplats * 0.28) / 64) * 64));
+  const grassBladeBudget = Math.floor((rawGrassBudget * grassAltScale) / 64) * 64;
   const atmoDustSplats = args.isNoSurface ? 0 : (extBudget.atmoDustSplats ?? Math.min(16_384, Math.max(4_096, Math.floor((maxSplats * 0.015) / 64) * 64)));
   // Sky clouds are now rendered via True 3D Perlin-Worley volumetric raymarching (`terrainSkyClouds.wgsl`).
   const skyCloudSplats = 0;
@@ -399,28 +403,31 @@ export function dispatchGroundSplats(
     pEmit.setBindGroup(1, res.stormMaps.bindGroup);
     if (floraActive) {
       if (args.envLightBG) pEmit.setBindGroup(2, args.envLightBG);
-      // Trunks, buttresses, and primary/secondary limbs render solidly via terrainTrees.wgsl.
-      // Near hero canopies (<90 m) reserve up to 55% first; mid/far canopies (90 m..1.51 km)
-      // run second up to 88% (giving Overview full 88% headroom with zero bald trunk ring).
-      pEmit.setPipeline(res.emitLod0CanopyPipeline); pEmit.setBindGroup(0, state.canopyEmitBG);
-      pEmit.dispatchWorkgroups(treeWG, TREE_ARCHETYPE_COUNT, 32);
-      pEmit.setPipeline(res.emitLod1CanopyPipeline); pEmit.setBindGroup(0, state.canopyEmitBG);
-      pEmit.dispatchWorkgroups(treeWG, TREE_ARCHETYPE_COUNT, 4);
-      if (state.shrubEmitBG) {
-        pEmit.setPipeline(res.emitShrubSplatsPipeline); pEmit.setBindGroup(0, state.shrubEmitBG);
-        pEmit.dispatchWorkgroups(shrubWG, SHRUB_VARIANT_COUNT, 4);
+      if (camAltM <= 120) {
+        pEmit.setPipeline(res.emitLod0CanopyPipeline); pEmit.setBindGroup(0, state.canopyEmitBG);
+        pEmit.dispatchWorkgroups(treeWG, TREE_ARCHETYPE_COUNT, 32);
+      }
+      if (camAltM <= 2650) {
+        pEmit.setPipeline(res.emitLod1CanopyPipeline); pEmit.setBindGroup(0, state.canopyEmitBG);
+        pEmit.dispatchWorkgroups(treeWG, TREE_ARCHETYPE_COUNT, 4);
+        if (state.shrubEmitBG) {
+          pEmit.setPipeline(res.emitShrubSplatsPipeline); pEmit.setBindGroup(0, state.shrubEmitBG);
+          pEmit.dispatchWorkgroups(shrubWG, SHRUB_VARIANT_COUNT, 4);
+        }
+      }
+      if (!args.isNoSurface && args.displayLayer === 0) {
+        pEmit.setPipeline(res.emitDistantCanopyPipeline); pEmit.setBindGroup(0, state.terrainEmitBG);
+        pEmit.setBindGroup(2, res.pbrMaps.bindGroup);
+        if (args.envLightBG) pEmit.setBindGroup(3, args.envLightBG);
+        pEmit.dispatchWorkgroups(8, 8, 5);
       }
     }
-    if (state.rockScreeEmitBG && args.envLightBG && !args.isNoSurface && args.displayLayer === 0) {
+    if (camAltM <= 180 && state.rockScreeEmitBG && args.envLightBG && !args.isNoSurface && args.displayLayer === 0) {
       pEmit.setPipeline(res.emitRockScreePipeline);
       pEmit.setBindGroup(0, state.rockScreeEmitBG);
       pEmit.setBindGroup(1, args.envLightBG);
       pEmit.dispatchWorkgroups(64, 4, 1);
       pEmit.setBindGroup(1, res.stormMaps.bindGroup);
-    }
-    if (skyCloudSplats > 0) {
-      pEmit.setPipeline(res.emitSkyCloudsPipeline); pEmit.setBindGroup(0, state.terrainEmitBG);
-      pEmit.dispatchWorkgroups(Math.ceil(skyCloudSplats / 64), 1, 1);
     }
     if (skyAuroraCount > 0) {
       pEmit.setPipeline(res.emitSkyAuroraPipeline); pEmit.setBindGroup(0, state.terrainEmitBG);

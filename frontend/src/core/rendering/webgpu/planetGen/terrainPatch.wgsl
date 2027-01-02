@@ -326,7 +326,7 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
   let shrubCol = mix(u.landLow.rgb * 1.02, u.flora.rgb * 0.76, 0.34);
   let grassCol = mix(u.landLow.rgb * vec3<f32>(1.06, 1.04, 0.74), u.flora.rgb * vec3<f32>(1.14, 1.08, 0.68), 0.58);
   let scorchedCol = mix(u.landLow.rgb * vec3<f32>(1.18, 0.92, 0.68), u.landHigh.rgb * vec3<f32>(1.08, 0.84, 0.62), 0.35);
-  let tundraMask = (1.0 - smootherstep(-8.0, 6.0, dT)) * hasFreeze;
+  let tundraMask = (1.0 - smootherstep(-8.0, 6.0, dT)) * hasFreeze * smootherstep(0.06, 0.28, moist);
   let beachTopM = max(0.9, 3.8 + n16 * 2.6 + n4 * 1.1);
   let beachMask =
     (1.0 - smootherstep(-0.25, beachTopM, in.groundHeightM)) *
@@ -714,7 +714,9 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
       depthNorm,
       dist,
       seed,
-      H
+      H,
+      u.flora.rgb,
+      dT
     );
     biomeCol = clamp(biomeCol * mix(vec3<f32>(1.0), matOut.albedoMul, 1.0 - cityGroundMask) + matOut.albedoAdd * (1.0 - cityGroundMask), vec3<f32>(0.0), vec3<f32>(1.5));
     biomeCol = mix(biomeCol, cityUrbCol, cityGroundMask * 0.65);
@@ -1081,7 +1083,10 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
     cityBiomeId == CITY_BIOME_SPACEPORT ||
     cityBiomeId == CITY_BIOME_OCEANPORT;
   let urbanPaverMask = select(0.0, cityGroundMask, isUrbanPlaza);
-  let pbrFade = (1.0 - smoothstep(26.0, 98.0, dist)) * isSatLayer * (1.0 - max(urbanPaverMask, roadMask)) * (1.0 - submergedMask);
+  let pbrEligible = isSatLayer * (1.0 - max(urbanPaverMask, roadMask)) * (1.0 - submergedMask);
+  let finePbrFade = (1.0 - smoothstep(75.0, 380.0, dist)) * pbrEligible;
+  let macroPbrFade = smoothstep(24.0, 110.0, dist) * (1.0 - smoothstep(1000.0, 2800.0, dist)) * pbrEligible;
+  let pbrFade = max(finePbrFade, macroPbrFade);
   let plazaPbrFade = (1.0 - smoothstep(180.0, 680.0, dist)) * isSatLayer * urbanPaverMask * (1.0 - roadMask) * (1.0 - submergedMask);
   if (plazaPbrFade > 0.01) {
     let ePosP = dot(lp, u.east.xyz);
@@ -1121,34 +1126,94 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
     else if (isBasaltR) { rockL = 5; } // rock_basalt
     else if (isSulfurR) { rockL = 9; } // rock_sulfur_volc
     else if (isMartianR) { rockL = 8; } // rock_martian
-    let pbrMip = clamp(log2(max(1.0, dist * 0.28)), 0.0, 6.0);
-    let aHum = textureSampleLevel(pbrAlbedoTex, pbrSampler, uvA, 2, pbrMip);
-    let aLit = textureSampleLevel(pbrAlbedoTex, pbrSampler, uvB, 3, pbrMip);
-    let aRckBase = textureSampleLevel(pbrAlbedoTex, pbrSampler, uvA * 0.72, rockL, pbrMip);
-    let aIceCl = textureSampleLevel(pbrAlbedoTex, pbrSampler, uvA * 0.72, 10, pbrMip);
-    let aRck = mix(aRckBase, aIceCl, clamp(wSnow * wRock * 0.85, 0.0, 1.0));
-    let aSnd = textureSampleLevel(pbrAlbedoTex, pbrSampler, uvA * 0.85, 6, pbrMip);
-    let aSnw = textureSampleLevel(pbrAlbedoTex, pbrSampler, uvA * 0.65, 7, pbrMip);
-    let nHum = textureSampleLevel(pbrNormalTex, pbrSampler, uvA, 2, pbrMip);
-    let nRck = textureSampleLevel(pbrNormalTex, pbrSampler, uvA * 0.72, rockL, pbrMip);
-    let nSnd = textureSampleLevel(pbrNormalTex, pbrSampler, uvA * 0.85, 6, pbrMip);
+    let fineMip = clamp(log2(max(1.0, dist * 0.22)), 0.0, 8.0);
+    let macroMip = clamp(log2(max(1.0, dist * 0.048)), 0.0, 8.0);
+    let uvMac = uvA * 0.13 + vec2<f32>(0.37, -0.21);
     let isAgriBiome = cityBiomeId == CITY_BIOME_AGRICULTURE;
-    let vegSoil = mix(aHum, aLit, clamp(wForest * 0.72 + 0.22, 0.0, 1.0));
     let vegWeight = select(clamp(wGrass + wForest + wTundra * 0.5, 0.0, 1.0), 1.0, isAgriBiome);
     let sandWeight = clamp(wSand, 0.0, 1.0) * select(1.0, 0.0, isAgriBiome);
-    let dryBase = mix(aRck, vegSoil, vegWeight);
-    let pbrM = mix(mix(dryBase, aSnd, sandWeight), aSnw, clamp(wSnow, 0.0, 1.0));
-    let nMix = mix(mix(nRck.xyz, nHum.xyz, vegWeight), nSnd.xyz, sandWeight) * 2.0 - 1.0;
-    let pbrLin = pow(max(pbrM.rgb, vec3<f32>(0.002)), vec3<f32>(2.2));
-    let pbrLuma = max(0.02, dot(pbrLin, vec3<f32>(0.2126, 0.7152, 0.0722)));
-    let pbrChroma = clamp(pbrLin / pbrLuma, vec3<f32>(0.72), vec3<f32>(1.32));
-    let pbrContrast = mix(0.46, 1.04, clamp((pbrLuma - 0.08) / 0.44, 0.0, 1.0));
-    biomeCol = biomeCol * mix(vec3<f32>(1.0), pbrChroma * pbrContrast, pbrFade * 0.84);
-    pbrAO = mix(1.0, pbrM.a, pbrFade * 0.72);
+    let snowWeight = clamp(wSnow, 0.0, 1.0);
+    let litMixW = clamp(wForest * 0.72 + 0.22, 0.0, 1.0);
+    let iceClW = clamp(wSnow * wRock * 0.85, 0.0, 1.0);
+
+    var aF = vec4<f32>(0.5, 0.5, 0.5, 1.0);
+    var nF = vec4<f32>(0.5, 0.5, 1.0, 0.8);
+    if (finePbrFade > 0.01) {
+      var aRckF = vec4<f32>(0.5, 0.5, 0.5, 1.0); var nRckF = vec4<f32>(0.5, 0.5, 1.0, 0.8);
+      if (vegWeight < 0.99 || sandWeight > 0.01) {
+        let aRB = textureSampleLevel(pbrAlbedoTex, pbrSampler, uvA * 0.72, rockL, fineMip);
+        let aIC = textureSampleLevel(pbrAlbedoTex, pbrSampler, uvA * 0.72, 10, fineMip);
+        aRckF = mix(aRB, aIC, iceClW);
+        nRckF = textureSampleLevel(pbrNormalTex, pbrSampler, uvA * 0.72, rockL, fineMip);
+      }
+      var aVegF = aRckF; var nVegF = nRckF;
+      if (vegWeight > 0.01) {
+        let aH = textureSampleLevel(pbrAlbedoTex, pbrSampler, uvA, 2, fineMip);
+        let aL = textureSampleLevel(pbrAlbedoTex, pbrSampler, uvB, 3, fineMip);
+        aVegF = mix(aH, aL, litMixW);
+        nVegF = textureSampleLevel(pbrNormalTex, pbrSampler, uvA, 2, fineMip);
+      }
+      var aSndF = aRckF; var nSndF = nRckF;
+      if (sandWeight > 0.01) {
+        aSndF = textureSampleLevel(pbrAlbedoTex, pbrSampler, uvA * 0.85, 6, fineMip);
+        nSndF = textureSampleLevel(pbrNormalTex, pbrSampler, uvA * 0.85, 6, fineMip);
+      }
+      var aSnwF = aRckF;
+      if (snowWeight > 0.01) {
+        aSnwF = textureSampleLevel(pbrAlbedoTex, pbrSampler, uvA * 0.65, 7, fineMip);
+      }
+      aF = mix(mix(mix(aRckF, aVegF, vegWeight), aSndF, sandWeight), aSnwF, snowWeight);
+      nF = mix(mix(nRckF, nVegF, vegWeight), nSndF, sandWeight);
+    }
+
+    var aM = vec4<f32>(0.5, 0.5, 0.5, 1.0);
+    var nM = vec4<f32>(0.5, 0.5, 1.0, 0.8);
+    var mM = vec4<f32>(0.5, 0.5, 0.5, 1.0);
+    if (macroPbrFade > 0.01) {
+      // Lightweight 2-fetch dominant-layer fast path (skips 14 extra fetches in Overview!)
+      var domLayer: i32 = select(rockL, 10, iceClW > 0.45);
+      if (snowWeight > 0.45) { domLayer = 7; }
+      else if (sandWeight > 0.42) { domLayer = 6; }
+      else if (vegWeight > 0.42) { domLayer = select(2, 3, wForest > 0.5); }
+      aM = textureSampleLevel(pbrAlbedoTex, pbrSampler, uvMac * 0.78, domLayer, macroMip);
+      mM = textureSampleLevel(pbrAlbedoTex, pbrSampler, vec2<f32>(0.5), domLayer, 8.0);
+      if (dist < 1200.0) {
+        nM = textureSampleLevel(pbrNormalTex, pbrSampler, uvMac * 0.78, domLayer, macroMip);
+      }
+    }
+
+    // Mip-8 mean normalization guarantees albedo average = 1.0 from 0 m to horizon (zero darkening cliff!)
+    var meanS = mM;
+    if (finePbrFade > 0.01) {
+      let mRck = mix(
+        textureSampleLevel(pbrAlbedoTex, pbrSampler, vec2<f32>(0.5), rockL, 8.0),
+        textureSampleLevel(pbrAlbedoTex, pbrSampler, vec2<f32>(0.5), 10, 8.0),
+        iceClW
+      );
+      let mVeg = mix(
+        textureSampleLevel(pbrAlbedoTex, pbrSampler, vec2<f32>(0.5), 2, 8.0),
+        textureSampleLevel(pbrAlbedoTex, pbrSampler, vec2<f32>(0.5), 3, 8.0),
+        litMixW
+      );
+      let mSnd = textureSampleLevel(pbrAlbedoTex, pbrSampler, vec2<f32>(0.5), 6, 8.0);
+      let mSnw = textureSampleLevel(pbrAlbedoTex, pbrSampler, vec2<f32>(0.5), 7, 8.0);
+      meanS = mix(mix(mix(mRck, mVeg, vegWeight), mSnd, sandWeight), mSnw, snowWeight);
+    }
+    let meanLin = pow(max(meanS.rgb, vec3<f32>(0.015)), vec3<f32>(2.2));
+
+    let fW = finePbrFade / max(finePbrFade + macroPbrFade, 1e-4);
+    let pbrM = mix(aM, aF, fW);
+    let nBlend = mix(nM.xyz, nF.xyz, fW) * 2.0 - 1.0;
+    let pbrLin = pow(max(pbrM.rgb, vec3<f32>(0.004)), vec3<f32>(2.2));
+    let detailMul = clamp(pbrLin / max(meanLin, vec3<f32>(0.015)), vec3<f32>(0.56), vec3<f32>(1.58));
+    biomeCol = biomeCol * mix(vec3<f32>(1.0), detailMul, pbrFade * 0.90);
+    pbrAO = mix(1.0, clamp(pbrM.a / max(meanS.a, 0.25), 0.52, 1.18), pbrFade * 0.80);
+
     let upRefP = select(vec3<f32>(0.0, 1.0, 0.0), vec3<f32>(1.0, 0.0, 0.0), abs(N.y) > 0.90);
     let tP = normalize(cross(upRefP, N));
     let bP = normalize(cross(N, tP));
-    N_eff = normalize(mix(N, normalize(tP * nMix.x + bP * nMix.y + N * max(0.28, nMix.z)), pbrFade * 0.72));
+    let nFade = max(finePbrFade, macroPbrFade * (1.0 - smoothstep(650.0, 1200.0, dist)) * 0.55);
+    N_eff = normalize(mix(N, normalize(tP * nBlend.x + bP * nBlend.y + N * max(0.28, nBlend.z)), nFade * 0.78));
   }
   if (isCloudCityMode && cityGroundMask > 0.01) {
     matRough = mix(matRough, 0.76, cityGroundMask);
@@ -1166,7 +1231,7 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
   let aurRimCol = mix(u.auroraLight.rgb, u.auroraLight.rgb * vec3<f32>(1.18, 0.88, 1.38), u.auroraDir.w);
   let aurTop = u.auroraLight.rgb * (0.34 + 0.66 * max(0.0, dot(N_eff, aurDir)));
   let aurRim = aurRimCol * pow(1.0 - max(0.0, dot(N_eff, V)), 3.2) * smoothstep(-0.12, 0.68, dot(N_eff, aurDir)) * (0.18 + wSnow * 0.58 + wGrass * 0.24) * 0.30 * (1.0 - submergedMask);
-  let iblDiff = mix(skyAmbient * (0.28 + 0.32 * max(0.0, N_eff.y)), envEvalSHDiffuse(N_eff) * 0.72, clamp(envU.iblMeta.x, 0.0, 1.0));
+  let iblDiff = max(skyAmbient * 0.32, mix(skyAmbient * (0.28 + 0.32 * max(0.0, N_eff.y)), envEvalSHDiffuse(N_eff) * 0.80, clamp(envU.iblMeta.x, 0.0, 1.0)));
   let specFres = pow(1.0 - max(0.0, dot(N_eff, V)), 4.0) * matSpec * (1.0 - submergedMask) * isSatLayer;
   let iblSpec = envSampleSpecularIbl(reflect(-V, N_eff), matRough) * specFres * 0.24;
   let secL = envEvalSecondaryLights(N_eff, V, matRough, matSpec, 0.0, 1.0);

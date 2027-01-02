@@ -165,30 +165,77 @@ fn tgSnowMask(altNorm: f32, tempK: f32, moist: f32, freezingK: f32, hasFreeze: f
   let alpineSnow = smootherstep(0.50, 0.90, altNorm) * (1.0 - smootherstep(freezingK - 6.0, freezingK + 18.0, tempK)) * hasFreeze;
   return clamp(snowBase * (0.42 + 0.68 * smootherstep(0.08, 0.55, moist)) + alpineSnow * 0.72, 0.0, 1.0);
 }
-// Rotated, noise-warped planetary PBR lookup for compute ground surfels (zero tiling seams).
+// Mean-normalized dual-octave planetary PBR lookup for compute ground surfels.
+// Returns `vec4(detailMul.rgb, relAO)` where `detailMul → vec3(1.0)` & `relAO → 1.0`
+// seamlessly as mip → 8, eliminating any dark-to-pale brightness cutoff!
 fn tgSampleGroundPbr(
-  posEN: vec2<f32>, mipLvl: f32, aridW: f32, grassW: f32, forestW: f32,
+  posEN: vec2<f32>, camDist: f32, aridW: f32, grassW: f32, forestW: f32,
   cliffW: f32, snowW: f32, beachW: f32, rockLayer: i32
 ) -> vec4<f32> {
+  let fineW = 1.0 - smoothstep(90.0, 520.0, camDist);
+  let macroW = smoothstep(18.0, 110.0, camDist) * (1.0 - smoothstep(2200.0, 7200.0, camDist));
+  let anyW = max(fineW, macroW);
+  if (anyW < 0.005) { return vec4<f32>(1.0); }
+
   let warp = (smField(posEN * smCellsPer(4.2)).rg - vec2<f32>(0.5)) * 0.24;
   let uvA = vec2<f32>(0.29 * posEN.x - 0.12 * posEN.y, 0.12 * posEN.x + 0.29 * posEN.y) + warp;
   let uvB = vec2<f32>(uvA.x * 1.49 + uvA.y * 0.19, uvA.y * 1.49 - uvA.x * 0.19);
-  let sHumus = textureSampleLevel(pbrAlbedoTex, pbrSampler, uvA, PBR_SOIL_HUMUS, mipLvl);
-  let sLitter = textureSampleLevel(pbrAlbedoTex, pbrSampler, uvB, PBR_SOIL_LITTER, mipLvl);
-  let sSandA = textureSampleLevel(pbrAlbedoTex, pbrSampler, uvA * 0.85, PBR_SAND_REGOLITH, mipLvl);
-  let sSandB = textureSampleLevel(pbrAlbedoTex, pbrSampler, uvB * 0.48 + vec2<f32>(0.37, -0.21), PBR_SAND_REGOLITH, mipLvl);
-  let sandBlend = smoothstep(0.25, 0.75, smField(posEN * smCellsPer(7.5)).g);
-  let sSand = mix(sSandA, sSandB, sandBlend * 0.58);
-  let sRockBase = textureSampleLevel(pbrAlbedoTex, pbrSampler, uvA * 0.72, rockLayer, mipLvl);
-  let sIceCliff = textureSampleLevel(pbrAlbedoTex, pbrSampler, uvA * 0.72, PBR_ICE_GLACIAL, mipLvl);
-  let sRock = mix(sRockBase, sIceCliff, clamp(snowW * cliffW * 0.85, 0.0, 1.0));
-  let sSnow = textureSampleLevel(pbrAlbedoTex, pbrSampler, uvA * 0.65, PBR_SNOW_CRUST, mipLvl);
+  let fineMip = clamp(log2(max(1.0, camDist * 0.22)), 0.0, 8.0);
+  let macroMip = clamp(log2(max(1.0, camDist * 0.048)), 0.0, 8.0);
+  let uvMacro = uvA * 0.13 + vec2<f32>(0.37, -0.21);
+
+  let sHum = mix(
+    textureSampleLevel(pbrAlbedoTex, pbrSampler, uvMacro, PBR_SOIL_HUMUS, macroMip),
+    textureSampleLevel(pbrAlbedoTex, pbrSampler, uvA, PBR_SOIL_HUMUS, fineMip),
+    fineW
+  );
+  let sLit = mix(
+    textureSampleLevel(pbrAlbedoTex, pbrSampler, uvMacro * 1.49, PBR_SOIL_LITTER, macroMip),
+    textureSampleLevel(pbrAlbedoTex, pbrSampler, uvB, PBR_SOIL_LITTER, fineMip),
+    fineW
+  );
+  let sSnd = mix(
+    textureSampleLevel(pbrAlbedoTex, pbrSampler, uvMacro * 0.85, PBR_SAND_REGOLITH, macroMip),
+    textureSampleLevel(pbrAlbedoTex, pbrSampler, uvA * 0.85, PBR_SAND_REGOLITH, fineMip),
+    fineW
+  );
+  let sRckBase = mix(
+    textureSampleLevel(pbrAlbedoTex, pbrSampler, uvMacro * 0.72, rockLayer, macroMip),
+    textureSampleLevel(pbrAlbedoTex, pbrSampler, uvA * 0.72, rockLayer, fineMip),
+    fineW
+  );
+  let sIce = mix(
+    textureSampleLevel(pbrAlbedoTex, pbrSampler, uvMacro * 0.72, PBR_ICE_GLACIAL, macroMip),
+    textureSampleLevel(pbrAlbedoTex, pbrSampler, uvA * 0.72, PBR_ICE_GLACIAL, fineMip),
+    fineW
+  );
+  let sSnw = mix(
+    textureSampleLevel(pbrAlbedoTex, pbrSampler, uvMacro * 0.65, PBR_SNOW_CRUST, macroMip),
+    textureSampleLevel(pbrAlbedoTex, pbrSampler, uvA * 0.65, PBR_SNOW_CRUST, fineMip),
+    fineW
+  );
+  let mHum = textureSampleLevel(pbrAlbedoTex, pbrSampler, vec2<f32>(0.5), PBR_SOIL_HUMUS, 8.0);
+  let mLit = textureSampleLevel(pbrAlbedoTex, pbrSampler, vec2<f32>(0.5), PBR_SOIL_LITTER, 8.0);
+  let mSnd = textureSampleLevel(pbrAlbedoTex, pbrSampler, vec2<f32>(0.5), PBR_SAND_REGOLITH, 8.0);
+  let mRckBase = textureSampleLevel(pbrAlbedoTex, pbrSampler, vec2<f32>(0.5), rockLayer, 8.0);
+  let mIce = textureSampleLevel(pbrAlbedoTex, pbrSampler, vec2<f32>(0.5), PBR_ICE_GLACIAL, 8.0);
+  let mSnw = textureSampleLevel(pbrAlbedoTex, pbrSampler, vec2<f32>(0.5), PBR_SNOW_CRUST, 8.0);
+
+  let iceClW = clamp(snowW * cliffW * 0.85, 0.0, 1.0);
   let bank = clamp(0.45 + (smField(posEN * smCellsPer(3.1)).b - 0.5) * 1.3, 0.0, 1.0);
-  let vegSoil = mix(sHumus, sLitter, clamp(forestW * 0.72 + bank * 0.30, 0.0, 1.0));
-  let vegWeight = clamp(grassW + forestW, 0.0, 1.0);
-  var out = mix(sRock, vegSoil, vegWeight);
-  out = mix(out, sSand, clamp(max(aridW, beachW * 0.88), 0.0, 1.0));
-  out = mix(out, sRock, clamp(cliffW * 0.90, 0.0, 1.0));
-  out = mix(out, sSnow, clamp(snowW, 0.0, 1.0));
-  return out;
+  let litMixW = clamp(forestW * 0.72 + bank * 0.30, 0.0, 1.0);
+  let vegW = clamp(grassW + forestW, 0.0, 1.0);
+  let sndW = clamp(max(aridW, beachW * 0.88), 0.0, 1.0);
+  let clkW = clamp(cliffW * 0.90, 0.0, 1.0);
+
+  let sRck = mix(sRckBase, sIce, iceClW);
+  let mRck = mix(mRckBase, mIce, iceClW);
+  let pbrS = mix(mix(mix(mix(sRck, mix(sHum, sLit, litMixW), vegW), sSnd, sndW), sRck, clkW), sSnw, clamp(snowW, 0.0, 1.0));
+  let meanS = mix(mix(mix(mix(mRck, mix(mHum, mLit, litMixW), vegW), mSnd, sndW), mRck, clkW), mSnw, clamp(snowW, 0.0, 1.0));
+
+  let pbrLin = pow(max(pbrS.rgb, vec3<f32>(0.004)), vec3<f32>(2.2));
+  let meanLin = pow(max(meanS.rgb, vec3<f32>(0.015)), vec3<f32>(2.2));
+  let detailMul = mix(vec3<f32>(1.0), clamp(pbrLin / max(meanLin, vec3<f32>(0.015)), vec3<f32>(0.56), vec3<f32>(1.58)), anyW * 0.90);
+  let aoRel = mix(1.0, clamp(pbrS.a / max(meanS.a, 0.25), 0.52, 1.18), anyW * 0.82);
+  return vec4<f32>(detailMul, aoRel);
 }

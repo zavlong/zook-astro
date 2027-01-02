@@ -67,7 +67,7 @@ struct ClipmapRingMeta {
 
 const ROCK_VARIANT_COUNT: u32 = 4u;
 const ROCK_MAX_PER_VAR: u32 = 4096u;
-const ROCK_SCATTER_RADIUS_M: f32 = 312.0;
+const ROCK_SCATTER_RADIUS_M: f32 = 440.0;
 
 const ICE_VARIANT_COUNT: u32 = 4u;
 const ICE_MAX_PER_VAR: u32 = 2048u;
@@ -169,21 +169,21 @@ fn sampleClipmapAt(eastM: f32, northM: f32, maxRing: u32) -> i32 {
 @compute @workgroup_size(8, 8, 1)
 fn cs_place_rocks(@builtin(global_invocation_id) gid: vec3<u32>) {
   let propDensR = clamp(u.anchorFrac.w, 0.0, 2.0);
-  if (gid.x >= 160u || gid.y >= 160u || u.flags.w >= 0.5 || propDensR <= 0.001) {
+  if (gid.x >= 224u || gid.y >= 224u || u.flags.w >= 0.5 || propDensR <= 0.001) {
     return;
   }
 
-  // Camera-centered planet-anchored 4 m lattice (shift = 2)
+  // Frustum-forward planet-anchored 4 m lattice (shift = 2)
   let CELL_M: f32 = 4.0;
   let ad = u.anchorDir.xyz;
   let absA = abs(ad);
-  let camE0 = ringMeta[0].originCellSkirt.x;
-  let camN0 = ringMeta[0].originCellSkirt.y;
+  let camE0 = u.landLow.w;
+  let camN0 = u.landHigh.w;
   let camDelta = camE0 * u.east.xyz + camN0 * u.north.xyz;
   let c2 = splitPlanetCell(u.anchorCell.xyz, u.anchorFrac.xyz, camDelta, 2u);
 
-  let relA = i32(gid.x) - 80;
-  let relB = i32(gid.y) - 80;
+  let relA = i32(gid.x) - 112;
+  let relB = i32(gid.y) - 112;
 
   var cellA0: i32 = 0; var cellB0: i32 = 0;
   var fracA0: f32 = 0.0; var fracB0: f32 = 0.0;
@@ -224,7 +224,7 @@ fn cs_place_rocks(@builtin(global_invocation_id) gid: vec3<u32>) {
 
   let rockEastM = camE0 + localOffE;
   let rockNorthM = camN0 + localOffN;
-  let foundRing = sampleClipmapAt(rockEastM, rockNorthM, 4u);
+  let foundRing = sampleClipmapAt(rockEastM, rockNorthM, 6u);
   if (foundRing < 0) {
     return;
   }
@@ -599,7 +599,7 @@ fn evalRockVertex(in: PropVSIn, instanceIdx: u32, isLod1: bool) -> RockVSOut {
   let rimWarp = 0.88 + 0.08 * sin(rimAng * 3.0 + 0.7) * cos(rimAng * 2.0 - 1.1) + 0.05 * sin(rimAng * 5.0 + 2.3);
   let effR = rockMaxR * rimWarp;
   let prom = clamp(inst.yawTintCapVar.y * 0.55 + clamp((inst.posAndScale.w - 0.6) / 4.5, 0.0, 1.0) * 0.45, 0.0, 1.0);
-  let dStart = effR * (0.40 + prom * 0.34); let dEnd = min(rockMaxR, dStart + effR * 0.24);
+  let dStart = effR * (0.62 + prom * 0.20); let dEnd = min(rockMaxR, effR * 0.98);
   let distFade = (1.0 - smoothstep(dStart, dEnd, dScatter)) * (1.0 - smoothstep(450.0 + prom * 250.0, 1200.0 + prom * 350.0, max(0.0, u.cameraMeta.x)));
   if (distFade <= 0.01) {
     out.pos = vec4<f32>(2.0, 2.0, -1.0, 1.0);
@@ -645,14 +645,14 @@ fn fs_rock(in: RockVSOut) -> @location(0) vec4<f32> {
   let capBiome = in.instMeta.y;
   let camDist = in.instMeta.z;
   let radiusM = max(0.35, in.instMeta.w);
-  let detailFade = 1.0 - smoothstep(26.0, 125.0, camDist);
+  let detailFade = 1.0 - smoothstep(90.0, 460.0, camDist);
 
   // World-metric triplanar PBR sampling prevents coarse stretching on large boulders
   let w3 = pow(abs(in.objNormal), vec3<f32>(4.5));
   let triW = w3 / max(1e-4, w3.x + w3.y + w3.z);
   let metricScale = clamp(radiusM * 0.62, 0.55, 2.8);
   let pS = in.objPos * metricScale + vec3<f32>(tint * 1.73, tint * 0.61, tint * 2.19);
-  let rockMip = clamp(log2(max(1.0, camDist * 0.14)), 0.0, 6.0);
+  let rockMip = clamp(log2(max(1.0, camDist * 0.14)), 0.0, 8.0);
   let isCryoRock = (capBiome > 1.5 && u.landHigh.b > u.landHigh.r * 1.05) || (u.landHigh.b > u.landHigh.r * 1.14 && u.landHigh.b > 0.52);
   let isBasaltRock = u.flags.z > 0.5 || dot(u.landHigh.rgb, vec3<f32>(0.3, 0.6, 0.1)) < 0.30;
   let isSulfurRock = (u.landHigh.r > 0.42 && u.landHigh.g > 0.33 && u.landHigh.b < u.landHigh.r * 0.72 && u.landHigh.r < u.landHigh.g * 1.38)
@@ -689,9 +689,13 @@ fn fs_rock(in: RockVSOut) -> @location(0) vec4<f32> {
     N = normalize(mix(N, normalize(uXY * triW.z + uYZ * triW.x + uXZ * triW.y), detailFade * 0.88));
   }
 
-  let rockLuma = max(0.05, dot(rockPbr.rgb, vec3<f32>(0.299, 0.587, 0.114)));
+  let rockMean = textureSampleLevel(pbrAlbedoTex, pbrSampler, vec2<f32>(0.5), rockLayer, 8.0);
+  let rockLin = pow(max(rockPbr.rgb, vec3<f32>(0.004)), vec3<f32>(2.2));
+  let rockMeanLin = pow(max(rockMean.rgb, vec3<f32>(0.015)), vec3<f32>(2.2));
+  let rockNormMul = clamp(rockLin / max(rockMeanLin, vec3<f32>(0.015)), vec3<f32>(0.56), vec3<f32>(1.58));
   let geoTint = mix(u.landHigh.rgb * 0.78, u.landLow.rgb * 0.70, strata * 0.45 + triFbm * 0.55) * mix(vec3<f32>(0.88, 0.91, 0.98), vec3<f32>(1.12, 1.03, 0.90), tint);
-  let rockVar = geoTint * clamp(rockPbr.rgb / rockLuma, vec3<f32>(0.70), vec3<f32>(1.38)) * mix(0.52, 1.58, rockLuma) * microCrevice;
+  let rockVar = geoTint * mix(vec3<f32>(1.0), rockNormMul, 0.90) * microCrevice;
+  let rockLuma = max(0.05, dot(rockPbr.rgb, vec3<f32>(0.299, 0.587, 0.114)));
 
   // Photo mossy humus (layer 2), snow crust (layer 7) & pale crustose lichen on upward faces
   let sSnow = textureSample(pbrAlbedoTex, pbrSampler, pS.xz * 1.15, 7);

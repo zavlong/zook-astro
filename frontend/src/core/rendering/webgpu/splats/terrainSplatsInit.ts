@@ -19,6 +19,7 @@ import terrainRockScreeSplatsWgsl from './terrainRockScreeSplats.wgsl?raw';
 import terrainGroundCommonWgsl from './terrainGroundCommon.wgsl?raw';
 import terrainGroundSurfelsWgsl from './terrainGroundSurfels.wgsl?raw';
 import terrainGrassSplatsWgsl from './terrainGrassSplats.wgsl?raw';
+import terrainDistantCanopySplatsWgsl from './terrainDistantCanopySplats.wgsl?raw';
 import terrainAtmoDustAndCloudsWgsl from './terrainAtmoDustAndClouds.wgsl?raw';
 import terrainWaterSplatsWgsl from './terrainWaterSplats.wgsl?raw';
 import terrainSkyAuroraSplatsWgsl from './terrainSkyAuroraSplats.wgsl?raw';
@@ -53,6 +54,7 @@ export interface SharedGroundSplatResources {
   emitLod0CanopyPipeline: GPUComputePipeline;
   emitLod1CanopyPipeline: GPUComputePipeline;
   emitShrubSplatsPipeline: GPUComputePipeline;
+  emitDistantCanopyPipeline: GPUComputePipeline;
   emitRockScreePipeline: GPUComputePipeline;
   emitTerrainPipeline: GPUComputePipeline;
   emitGrassPipeline: GPUComputePipeline;
@@ -91,6 +93,7 @@ export function createSharedGroundSplatResources(
         ['rockScreeSplats', device.createShaderModule({ label: 'terrainRockScreeSplatsMod', code: `${samplePlanetWgsl}\n${envG1}${terrainRockScreeSplatsWgsl}` })],
         ['groundSurfels', device.createShaderModule({ label: 'terrainGroundSurfelsMod', code: `${prefixStorm}${envG3}${terrainGroundCommonWgsl}\n${terrainGroundSurfelsWgsl}` })],
         ['grassSplats', device.createShaderModule({ label: 'terrainGrassSplatsMod', code: `${prefixStorm}${envG3}${terrainGroundCommonWgsl}\n${terrainGrassSplatsWgsl}` })],
+        ['distantCanopy', device.createShaderModule({ label: 'terrainDistantCanopyMod', code: `${prefixStorm}${envG3}${terrainGroundCommonWgsl}\n${terrainDistantCanopySplatsWgsl}` })],
         ['atmoDustClouds', device.createShaderModule({ label: 'terrainAtmoDustCloudsMod', code: `${prefixStorm}${terrainAtmoDustAndCloudsWgsl}` })],
         ['waterSplats', device.createShaderModule({ label: 'terrainWaterSplatsMod', code: `${prefixStorm}${envG2}${terrainWaterSplatsWgsl}` })],
         ['skyAuroraSplats', device.createShaderModule({ label: 'terrainSkyAuroraSplatsMod', code: `${prefix}${terrainSkyAuroraSplatsWgsl}` })],
@@ -118,7 +121,7 @@ export function createSharedGroundSplatResources(
       }
 
       const [
-        woodMod, canopyMod, shrubMod, rockScreeMod, groundMod, grassMod, atmoMod,
+        woodMod, canopyMod, shrubMod, rockScreeMod, groundMod, grassMod, distantCanopyMod, atmoMod,
         waterMod, skyAuroraMod, cityMaskMod, ewaMod, radixMod, renderMod,
       ] = mods.map(([, m]) => m);
 
@@ -146,7 +149,7 @@ export function createSharedGroundSplatResources(
 
       const [
         emitHeroTreeWoodPipeline, emitLod0CanopyPipeline, emitLod1CanopyPipeline, emitShrubSplatsPipeline,
-        emitRockScreePipeline,
+        emitDistantCanopyPipeline, emitRockScreePipeline,
         emitTerrainPipeline, emitGrassPipeline, emitAtmoDustPipeline, emitSkyCloudsPipeline,
         emitWaterSplatsPipeline, emitSkyAuroraPipeline, bakeCityMaskPipeline,
         resetEmittedPipeline, prepareProjectPipeline, ewaProjectPipeline, finalizeProjectionPipeline,
@@ -156,6 +159,7 @@ export function createSharedGroundSplatResources(
         cp('splatEmitLod0Canopy', canopyPL, canopyMod, 'cs_emit_lod0_canopy_splats'),
         cp('splatEmitLod1Canopy', canopyPL, canopyMod, 'cs_emit_lod1_canopy_splats'),
         cp('splatEmitShrubSplats', canopyPL, shrubMod, 'cs_emit_shrub_splats'),
+        cp('splatEmitDistantCanopy', terrainPbrPL, distantCanopyMod, 'cs_emit_distant_canopy_splats'),
         cp('splatEmitRockScree', plEnv(layouts.rockScreeEmitBGL), rockScreeMod, 'cs_emit_rock_scree_splats'),
         cp('splatEmitTerrain', terrainPbrPL, groundMod, 'cs_emit_terrain_surface_splats'),
         cp('splatEmitGrass', terrainPbrPL, grassMod, 'cs_emit_grass_splats'),
@@ -259,7 +263,7 @@ export function createSharedGroundSplatResources(
         treeWoodTemplatePosBuf,
         treeWoodTemplateAttrBuf,
         emitHeroTreeWoodPipeline, emitLod0CanopyPipeline, emitLod1CanopyPipeline, emitShrubSplatsPipeline,
-        emitRockScreePipeline,
+        emitDistantCanopyPipeline, emitRockScreePipeline,
         emitTerrainPipeline, emitGrassPipeline, emitAtmoDustPipeline, emitSkyCloudsPipeline,
         emitWaterSplatsPipeline, emitSkyAuroraPipeline, bakeCityMaskPipeline,
       };

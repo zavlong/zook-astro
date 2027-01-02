@@ -57,7 +57,7 @@ struct ClipmapRingMeta {
 
 const TREE_ARCHETYPE_COUNT: u32 = 15u;
 const TREE_MAX_PER_ARCH: u32 = 8192u;
-const TREE_SCATTER_RADIUS_M: f32 = 1510.0;
+const TREE_SCATTER_RADIUS_M: f32 = 2000.0;
 
 @group(0) @binding(0) var<uniform> u: TerrainUniforms;
 @group(0) @binding(1) var<storage, read> ringMeta: array<ClipmapRingMeta>;
@@ -137,7 +137,7 @@ fn treeBlockedByRoadOrBuilding(treeEastM: f32, treeNorthM: f32, treeDir: vec3<f3
 
 @compute @workgroup_size(8, 8, 1)
 fn cs_place_trees(@builtin(global_invocation_id) gid: vec3<u32>) {
-  if (gid.x >= 192u || gid.y >= 192u) {
+  if (gid.x >= 256u || gid.y >= 256u) {
     return;
   }
 
@@ -150,17 +150,17 @@ fn cs_place_trees(@builtin(global_invocation_id) gid: vec3<u32>) {
     return;
   }
 
-  // Camera-centered planet-anchored dominant-axis global i32 16 m lattice
+  // Frustum-forward planet-anchored dominant-axis global i32 16 m lattice
   let CELL_M: f32 = 16.0;
   let ad = u.anchorDir.xyz;
   let absA = abs(ad);
-  let camE0 = ringMeta[0].originCellSkirt.x;
-  let camN0 = ringMeta[0].originCellSkirt.y;
+  let camE0 = u.landLow.w;
+  let camN0 = u.landHigh.w;
   let camAnchorDelta = camE0 * u.east.xyz + camN0 * u.north.xyz;
   let c4 = splitPlanetCell(u.anchorCell.xyz, u.anchorFrac.xyz, camAnchorDelta, 4u);
 
-  let relA = i32(gid.x) - 96;
-  let relB = i32(gid.y) - 96;
+  let relA = i32(gid.x) - 128;
+  let relB = i32(gid.y) - 128;
 
   var cellA0: i32 = 0;
   var cellB0: i32 = 0;
@@ -210,10 +210,21 @@ fn cs_place_trees(@builtin(global_invocation_id) gid: vec3<u32>) {
   let treeEastM = camE0 + localOffE;
   let treeNorthM = camN0 + localOffN;
 
+  // Gentle behind-camera cone rejection keeps dense forests well inside TREE_MAX_PER_ARCH.
+  let camEN = vec2<f32>(-u.tileRelCam.x, u.tileRelCam.z);
+  let toScat = vec2<f32>(camE0, camN0) - camEN;
+  let toScatLen = length(toScat);
+  if (toScatLen > 120.0) {
+    let fwdDir = toScat / toScatLen;
+    if (dot(vec2<f32>(treeEastM, treeNorthM) - camEN, fwdDir) < -260.0) {
+      return;
+    }
+  }
+
   // O(1) lookup of finest nested clipmap ring containing (treeEastM, treeNorthM)
   var foundRing: i32 = -1;
   var fuv = vec2<f32>(0.0);
-  for (var L: u32 = 0u; L < 7u; L = L + 1u) {
+  for (var L: u32 = 0u; L < 9u; L = L + 1u) {
     let rMeta = ringMeta[L];
     let cs = rMeta.originCellSkirt.z;
     let dx = treeEastM - rMeta.originCellSkirt.x;
@@ -497,12 +508,12 @@ fn evalTreeVertex(in: TreeVSIn, instanceIdx: u32, lodTier: u32) -> TreeVSOut {
   let rimAng = atan2(dN, dE);
   let rimWarp = 0.88 + 0.08 * sin(rimAng * 3.0 + 0.7) * cos(rimAng * 2.0 - 1.1) + 0.05 * sin(rimAng * 5.0 + 2.3);
   let effR = TREE_SCATTER_RADIUS_M * rimWarp;
-  let dStart = effR * (0.38 + instSeed * 0.34);
-  let dEnd = min(TREE_SCATTER_RADIUS_M, dStart + effR * 0.26);
+  let dStart = effR * (0.58 + instSeed * 0.24);
+  let dEnd = min(TREE_SCATTER_RADIUS_M, dStart + effR * 0.18);
   let dEndTrunk = select(dEnd, dStart + (dEnd - dStart) * 0.72, splatCanopyActive);
   let rimFade = 1.0 - smoothstep(dStart, dEndTrunk, dScatter);
-  let altFade = 1.0 - smoothstep(1800.0 + instSeed * 900.0, 4200.0 + instSeed * 1200.0, max(0.0, u.cameraMeta.x));
-  let distFade = rimFade * altFade * (1.0 - smoothstep(2200.0 * lodScale, 3600.0 * lodScale, camDist));
+  let altFade = 1.0 - smoothstep(1200.0 + instSeed * 450.0, 2400.0 + instSeed * 450.0, max(0.0, u.cameraMeta.x));
+  let distFade = rimFade * altFade * (1.0 - smoothstep(3800.0 * lodScale, 6200.0 * lodScale, camDist));
   if (distFade <= 0.01) {
     out.pos = vec4<f32>(2.0, 2.0, -1.0, 1.0);
     out.relPos = baseRel;

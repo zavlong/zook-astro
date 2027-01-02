@@ -28,7 +28,7 @@ struct SplatEmitUniforms {
 
 const TC_ARCHETYPE_COUNT: u32 = 15u;
 const TC_MAX_PER_ARCH: u32 = 8192u;
-const TC_SCATTER_RADIUS_M: f32 = 1510.0;
+const TC_SCATTER_RADIUS_M: f32 = 2000.0;
 const TREE_TEMPLATE_SPLATS_PER_ARCH: u32 = 20480u;
 
 @group(0) @binding(0) var<uniform> u: TerrainUniforms;
@@ -168,11 +168,11 @@ fn tcEmitTreeCanopy(treeIdx: u32, arch: u32, sliceIdx: u32, isLod0Pass: bool) {
   let rimAng = atan2(dN, dE);
   let rimWarp = 0.88 + 0.08 * sin(rimAng * 3.0 + 0.7) * cos(rimAng * 2.0 - 1.1) + 0.05 * sin(rimAng * 5.0 + 2.3);
   let effR = TC_SCATTER_RADIUS_M * rimWarp;
-  let dStart = effR * (0.38 + instSeed * 0.34);
-  let dEnd = min(TC_SCATTER_RADIUS_M, dStart + effR * 0.26);
+  let dStart = effR * (0.58 + instSeed * 0.24);
+  let dEnd = min(TC_SCATTER_RADIUS_M, dStart + effR * 0.18);
   let rimDissolve = 1.0 - smoothstep(dStart, dEnd, dScatter);
-  let altDissolve = 1.0 - smoothstep(1800.0 + instSeed * 900.0, 4200.0 + instSeed * 1200.0, max(0.0, u.cameraMeta.x));
-  let distFade = rimDissolve * altDissolve * (1.0 - smoothstep(2200.0 * lodScale, 3600.0 * lodScale, camDist));
+  let altDissolve = 1.0 - smoothstep(1200.0 + instSeed * 450.0, 2400.0 + instSeed * 450.0, max(0.0, u.cameraMeta.x));
+  let distFade = rimDissolve * altDissolve * (1.0 - smoothstep(3800.0 * lodScale, 6200.0 * lodScale, camDist));
   if (distFade <= 0.01) { return; }
 
   // True opacity dissolve: keep physical crown size full so distant trees never shrink into hard dots.
@@ -205,12 +205,12 @@ fn tcEmitTreeCanopy(treeIdx: u32, arch: u32, sliceIdx: u32, isLod0Pass: bool) {
   // Continuous smooth distance-density curve (identical in both passes -> zero seam at `nearPassEnd`).
   let budgetScale = clamp(f32(se.counts.x) / 4000000.0, 0.25, 2.5);
   let heroMax = min(TREE_TEMPLATE_SPLATS_PER_ARCH, max(4096u, u32(f32(se.treeCfg.x) * 4.0)));
-  let farMin = clamp(u32(16.0 * sqrt(budgetScale)), 10u, 32u);
+  let farMin = clamp(u32(5.5 * sqrt(budgetScale)), 4u, 9u);
   let dNorm = max(1.0, camDist / (18.0 * lodScale));
   let rawCount = f32(heroMax) * pow(budgetScale, 0.22) / pow(dNorm, 1.80);
   let splatCount = clamp(u32(rawCount + 0.5), farMin, heroMax);
-  let lodScaleBoost = clamp(0.54 * pow(16384.0 / max(f32(splatCount), 1.0), 0.42), 0.50, 9.8);
-  let leafShape = mix(0.58, 0.14, smoothstep(26.0 * lodScale, 220.0 * lodScale, camDist));
+  let lodScaleBoost = clamp(0.54 * pow(16384.0 / max(f32(splatCount), 1.0), 0.42), 0.50, 12.5);
+  let leafShape = mix(0.58, 0.06, smoothstep(26.0 * lodScale, 280.0 * lodScale, camDist));
   let farVol = smoothstep(80.0 * lodScale, 320.0 * lodScale, camDist);
 
   let slices = select(4u, 32u, isLod0Pass);

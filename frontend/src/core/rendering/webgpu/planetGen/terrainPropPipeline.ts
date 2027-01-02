@@ -1191,7 +1191,7 @@ export function dispatchPropPlacement(
     const pass = enc.beginComputePass();
     pass.setPipeline(res.treePlacePipeline);
     pass.setBindGroup(0, state.treePlaceBG);
-    pass.dispatchWorkgroups(24, 24, 1);
+    pass.dispatchWorkgroups(32, 32, 1);
     pass.end();
   }
   if (opts.drawRocks && opts.rocksDirty) {
@@ -1199,7 +1199,7 @@ export function dispatchPropPlacement(
     const pass = enc.beginComputePass();
     pass.setPipeline(res.rockPlacePipeline);
     pass.setBindGroup(0, state.rockPlaceBG);
-    pass.dispatchWorkgroups(20, 20, 1);
+    pass.dispatchWorkgroups(28, 28, 1);
     pass.end();
   }
   if (opts.drawIcebergs && opts.treesDirty) {
@@ -1223,7 +1223,7 @@ export function dispatchPropPlacement(
     const pass = enc.beginComputePass();
     pass.setPipeline(res.shrubPlacePipeline);
     pass.setBindGroup(0, state.shrubPlaceBG);
-    pass.dispatchWorkgroups(20, 20, 1);
+    pass.dispatchWorkgroups(24, 24, 1);
     pass.end();
   }
 }

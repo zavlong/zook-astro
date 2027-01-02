@@ -47,7 +47,9 @@ fn evalGroundMaterials(
   depthNorm: f32,
   dist: f32,
   seed: u32,
-  H: vec3<f32>
+  H: vec3<f32>,
+  floraRgb: vec3<f32>,
+  dT: f32
 ) -> GroundMaterialOut {
   let fade16 = 1.0 - smoothstep(3200.0, 16000.0, dist);
   let fade4 = 1.0 - smoothstep(280.0, 2600.0, dist);
@@ -132,16 +134,39 @@ fn evalGroundMaterials(
       fMul = fMul * mix(vec3<f32>(1.0), leafSpeck, 0.68 * fadeSub);
       fGrad = fGrad + vec2<f32>((litter - 0.5) * 0.95, (noise3DPlanetCell(subSplitPlanetCell(c1, 4), seed + 22247u) - 0.5) * 0.75) * fadeSub;
     }
-    let aerialW = smoothstep(80.0, 440.0, dist) * (1.0 - smoothstep(14000.0, 48000.0, dist));
+    // Nyquist-safe distant forest canopy:
+    //   - 16 m Voronoi crowns strictly below 1,750 m (eliminates Overview dot-grid moiré!)
+    //   - Smooth multi-octave fBm woodland stands (64 m + 256 m) carrying cleanly to 45 km.
+    let aerialW = smoothstep(120.0, 420.0, dist) * (1.0 - smoothstep(18000.0, 45000.0, dist));
     if (aerialW > 0.005) {
-      let vCan = evalPlanetCellVoronoi3D(c16, seed + 22511u);
-      let crownDome = 1.0 - smoothstep(0.08, 0.56, vCan.x);
-      let shadowGap = mix(0.46, 1.16, smoothstep(0.0, 0.24, vCan.w) * (0.45 + 0.55 * crownDome));
-      let crownHue = mix(vec3<f32>(0.84, 0.90, 0.94), vec3<f32>(1.10, 1.02, 0.88), smoothstep(0.46, 0.92, vCan.y) * 0.65);
-      fMul = mix(fMul, crownHue * shadowGap, aerialW * 0.82);
-      let vCanX = evalPlanetCellVoronoi3D(splitPlanetCell(aCell, aFrac, lp + eDir * 2.2, 4u), seed + 22511u).x;
-      let vCanZ = evalPlanetCellVoronoi3D(splitPlanetCell(aCell, aFrac, lp + nDir * 2.2, 4u), seed + 22511u).x;
-      fGrad = mix(fGrad, vec2<f32>(-(vCanX - vCan.x), (vCanZ - vCan.x)) * 1.45, aerialW * 0.75);
+      let oct1W = smoothstep(120.0, 420.0, dist) * (1.0 - smoothstep(650.0, 1750.0, dist));
+      let macroW = smoothstep(500.0, 1500.0, dist);
+      let stand64W = 1.0 - smoothstep(4500.0, 9500.0, dist);
+      let n64 = noise3DPlanetCell(splitPlanetCell(aCell, aFrac, lp, 6u), seed + 22817u);
+      let n256 = noise3DPlanetCell(splitPlanetCell(aCell, aFrac, lp, 8u), seed + 23173u);
+      let groveVal = mix(n256, n64 * 0.62 + n256 * 0.38, stand64W);
+
+      let greenDom = clamp((floraRgb.g - max(floraRgb.r, floraRgb.b)) * 4.0, 0.0, 1.0);
+      let borealT = 1.0 - smoothstep(8.0, 15.0, dT);
+      let tropT = smoothstep(22.0, 29.0, dT);
+
+      var shadeFactor = mix(0.76, 1.12, smoothstep(0.24, 0.78, groveVal));
+      var varT = groveVal;
+      if (oct1W > 0.01) {
+        let v16 = evalPlanetCellVoronoi3D(c16, seed + 22511u);
+        let crownDome = 1.0 - smoothstep(0.08, 0.56, v16.x);
+        let shadowGap = mix(0.48, 1.14, smoothstep(0.0, 0.24, v16.w) * (0.45 + 0.55 * crownDome));
+        shadeFactor = mix(shadeFactor, shadowGap, oct1W);
+        varT = mix(varT, v16.y, oct1W);
+        let vCanX = evalPlanetCellVoronoi3D(splitPlanetCell(aCell, aFrac, lp + eDir * 2.2, 4u), seed + 22511u).x;
+        let vCanZ = evalPlanetCellVoronoi3D(splitPlanetCell(aCell, aFrac, lp + nDir * 2.2, 4u), seed + 22511u).x;
+        fGrad = mix(fGrad, vec2<f32>(-(vCanX - v16.x), (vCanZ - v16.x)) * 1.45, aerialW * oct1W * 0.75);
+      }
+
+      let autumnHue = mix(vec3<f32>(1.18, 0.96, 0.62), vec3<f32>(1.24, 0.68, 0.48), smoothstep(0.58, 0.95, varT));
+      let tempHue = mix(vec3<f32>(0.84, 0.98, 0.88), mix(vec3<f32>(1.08, 1.02, 0.82), autumnHue, greenDom * 0.72), smoothstep(0.36, 0.92, varT));
+      let crownHue = mix(mix(tempHue, vec3<f32>(0.76, 0.90, 0.98), borealT * 0.75), vec3<f32>(0.78, 1.12, 0.82), tropT * 0.70);
+      fMul = mix(fMul, crownHue * shadeFactor, aerialW * mix(0.68, 0.82, max(oct1W, macroW * 0.6)));
     }
     accMul = accMul + fMul * wForest;
     accGrad = accGrad + fGrad * wForest;

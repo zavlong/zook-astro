@@ -11,23 +11,26 @@ fn cs_emit_grass_splats(@builtin(global_invocation_id) gid: vec3<u32>) {
   let tid = gid.y * 2097152u + gid.x;
   let totalBlades = se.counts.w;
   let grassCap = select(se.counts.x, min(se.counts.x, se.extraCounts.z), se.extraCounts.z > 0u);
-  if (tid >= totalBlades || totalBlades == 0u || se.camMeta.w > 0.5 || atomicLoad(&emittedCount) >= grassCap) { return; }
+  let camAlt = max(0.0, u.cameraMeta.x);
+  if (camAlt > 220.0 || tid >= totalBlades || totalBlades == 0u || se.camMeta.w > 0.5 || atomicLoad(&emittedCount) >= grassCap) { return; }
+  let altGrassFade = 1.0 - smoothstep(95.0, 210.0, camAlt);
 
   let rawFwd = unpack2x16float(se.extraCounts.w);
   let fwdLen = length(rawFwd);
   let camFwdEN = select(vec2<f32>(0.0), rawFwd / fwdLen, fwdLen > 0.05);
 
   let bucket10 = tid % 10u; let grp = tid / 10u;
-  var bandId: u32 = 2u; var localIdx: u32 = 0u; var bandN: u32 = max(1u, (totalBlades / 10u) * 2u); var rMax: f32 = 118.0;
-  if (bucket10 < 5u) { bandId = 0u; localIdx = grp * 5u + bucket10; bandN = max(1u, (totalBlades / 10u) * 5u); rMax = 26.0; }
-  else if (bucket10 < 8u) { bandId = 1u; localIdx = grp * 3u + (bucket10 - 5u); bandN = max(1u, (totalBlades / 10u) * 3u); rMax = 62.0; }
-  else { localIdx = grp * 2u + (bucket10 - 8u); }
+  var bandId: u32 = 3u; var localIdx: u32 = 0u; var bandN: u32 = max(1u, totalBlades / 10u); var rMax: f32 = 380.0;
+  if (bucket10 < 4u) { bandId = 0u; localIdx = grp * 4u + bucket10; bandN = max(1u, (totalBlades / 10u) * 4u); rMax = 26.0; }
+  else if (bucket10 < 7u) { bandId = 1u; localIdx = grp * 3u + (bucket10 - 4u); bandN = max(1u, (totalBlades / 10u) * 3u); rMax = 74.0; }
+  else if (bucket10 < 9u) { bandId = 2u; localIdx = grp * 2u + (bucket10 - 7u); bandN = max(1u, (totalBlades / 10u) * 2u); rMax = 175.0; }
+  else { localIdx = grp; }
 
   let sideG = max(4u, u32(floor(sqrt(f32(bandN)))));
   if (localIdx >= sideG * sideG) { return; }
   let stepM = (rMax * 2.02) / f32(sideG);
   let camEN = vec2<f32>(-u.tileRelCam.x, u.tileRelCam.z);
-  let centerEN = camEN + camFwdEN * (rMax * 0.52);
+  let centerEN = camEN + camFwdEN * (rMax * 0.56);
   let halfG = i32(sideG / 2u);
   let ix = i32(floor(centerEN.x / stepM)) - halfG + i32(localIdx % sideG);
   let iz = i32(floor(centerEN.y / stepM)) - halfG + i32(localIdx / sideG);
@@ -42,15 +45,19 @@ fn cs_emit_grass_splats(@builtin(global_invocation_id) gid: vec3<u32>) {
 
   if (bandId == 0u && distFromCenter > 15.0 && hExtra.z > 1.0 - smoothstep(15.0, 26.0, distFromCenter)) { return; }
   if (bandId == 1u) {
-    let keep1 = smoothstep(14.0, 24.0, length(posEN - (camEN + camFwdEN * (26.0 * 0.52)))) * (1.0 - smoothstep(42.0, 62.0, distFromCenter));
+    let keep1 = smoothstep(14.0, 25.0, length(posEN - (camEN + camFwdEN * (26.0 * 0.56)))) * (1.0 - smoothstep(48.0, 74.0, distFromCenter));
     if (keep1 <= 0.001 || hExtra.z > keep1) { return; }
   }
   if (bandId == 2u) {
-    let keep2 = smoothstep(40.0, 58.0, length(posEN - (camEN + camFwdEN * (62.0 * 0.52)))) * (1.0 - smoothstep(90.0, 118.0, distFromCenter));
+    let keep2 = smoothstep(44.0, 70.0, length(posEN - (camEN + camFwdEN * (74.0 * 0.56)))) * (1.0 - smoothstep(125.0, 175.0, distFromCenter));
     if (keep2 <= 0.001 || hExtra.z > keep2) { return; }
   }
+  if (bandId == 3u) {
+    let keep3 = smoothstep(115.0, 168.0, length(posEN - (camEN + camFwdEN * (175.0 * 0.56)))) * (1.0 - smoothstep(240.0, 380.0, distFromCenter));
+    if (keep3 <= 0.001 || hExtra.z > keep3) { return; }
+  }
 
-  let maxRingCheck = select(4u, min(4u, se.treeCfg.w), se.treeCfg.w > 0u);
+  let maxRingCheck = select(6u, min(6u, se.treeCfg.w), se.treeCfg.w > 0u);
   var foundRing: i32 = -1; var fuv = vec2<f32>(0.0);
   for (var rIdx: u32 = 0u; rIdx < maxRingCheck; rIdx = rIdx + 1u) {
     let rm = ringMeta[rIdx]; let cs = rm.originCellSkirt.z;
@@ -68,7 +75,7 @@ fn cs_emit_grass_splats(@builtin(global_invocation_id) gid: vec3<u32>) {
   let anchorPos = vec3<f32>(eastM, s4.w, -northM);
   let sight = anchorPos + u.tileRelCam.xyz;
   let camDist = length(sight);
-  if (camDist > 180.0) { return; }
+  if (camDist > 420.0) { return; }
   if (camDist > 2.2) {
     let clip = u.viewProj * vec4<f32>(sight, 1.0);
     if (clip.w <= 0.05 || abs(clip.x) > 1.26 * clip.w || abs(clip.y) > 1.26 * clip.w) { return; }
@@ -153,7 +160,7 @@ fn cs_emit_grass_splats(@builtin(global_invocation_id) gid: vec3<u32>) {
 
   // ── Bare-World / Desert / Alpine / Volcanic Micro-Pebble, Scree & Sand-Ripple Redirect ──
   if (hasBio < 0.5 || isMolten > 0.5 || vegW < 0.10 || slope > 0.42 || landSnow > 0.24 || lf.x > 0.06) {
-    if (camDist > 78.0 || hExtra.y > select(select(0.92, 0.62, bandId == 1u), 0.34, bandId == 2u)) { return; }
+    if (camDist > 220.0 || hExtra.y > select(select(select(0.92, 0.62, bandId == 1u), 0.36, bandId == 2u), 0.24, bandId == 3u)) { return; }
     let aridMask = 1.0 - smootherstep(0.10, 0.28, moist);
     let isSandRipple = aridMask > 0.48 && slope < 0.22 && landSnow < 0.25 && isMolten < 0.5 && atmo > 0.04 && hExtra.x < 0.56;
     let isIceShard = landSnow > 0.48;
@@ -166,24 +173,27 @@ fn cs_emit_grass_splats(@builtin(global_invocation_id) gid: vec3<u32>) {
     let fwdR = normalize(cross(upR, rawSide));
     let qRock = tgQuatFromBasis(fwdR, upR, normalize(cross(fwdR, upR)));
 
-    let distBoost = 1.0 + smoothstep(14.0, 72.0, camDist) * 2.2;
+    let distBoost = 1.0 + smoothstep(14.0, 195.0, camDist) * 2.8;
     let pRad = mix(0.015, 0.095, pow(h.z, 2.3)) * sizeMul * mix(1.0, 1.85, smoothstep(0.18, 0.55, slope)) * distBoost;
     var scRock = vec3<f32>(max(pRad * (0.95 + hExtra.x * 0.65), aaFloor * 1.1), max(pRad * (0.38 + h.y * 0.36), aaFloor * 0.72), max(pRad * (0.68 + hExtra.z * 0.48), aaFloor * 0.92));
     var shapeR: f32 = 0.34;
     if (isSandRipple) { scRock = vec3<f32>(max(0.16 * distBoost * sizeMul, aaFloor * 1.2), max(0.024 * sizeMul, aaFloor * 0.6), max(0.042 * distBoost * sizeMul, aaFloor * 0.8)); shapeR = 0.28; }
 
     let pebbleRockLayer = tgSelectRockLayer(u.landLow.rgb, u.landHigh.rgb, isMolten, tempK, freezingK, hasFreeze, f32(u.planet.tectonicMode));
-    let rPhoto = textureSampleLevel(pbrAlbedoTex, pbrSampler, vec2<f32>(eastM * 0.7, northM * 0.7), pebbleRockLayer, 1.0);
+    let rMip = clamp(log2(max(1.0, camDist * 0.20)), 0.0, 7.0);
+    let rPhoto = textureSampleLevel(pbrAlbedoTex, pbrSampler, vec2<f32>(eastM * 0.7, northM * 0.7), pebbleRockLayer, rMip);
+    let rMean = textureSampleLevel(pbrAlbedoTex, pbrSampler, vec2<f32>(0.5), pebbleRockLayer, 8.0);
+    let rNorm = clamp(pow(max(rPhoto.rgb, vec3<f32>(0.004)), vec3<f32>(2.2)) / max(pow(max(rMean.rgb, vec3<f32>(0.015)), vec3<f32>(2.2)), vec3<f32>(0.015)), vec3<f32>(0.56), vec3<f32>(1.56));
     var rCol = mix(u.landLow.rgb * 0.66, u.landHigh.rgb * 0.96, mix(altNorm, sin(trueGroundM * 0.32 + h.z * 4.5) * 0.5 + 0.5, 0.45));
     if (isSandRipple) { rCol = mix(u.landLow.rgb * 1.16, vec3<f32>(0.82, 0.74, 0.56), 0.48) * (0.92 + h.z * 0.16); }
     else if (isIceShard) { rCol = mix(u.ice.rgb * 0.92, vec3<f32>(0.76, 0.90, 1.05), h.x * 0.55); }
     else if (isVolcanic) { rCol = mix(vec3<f32>(0.09, 0.08, 0.09), vec3<f32>(0.22, 0.19, 0.17), h.z); }
-    else { rCol = pow(max(rCol, vec3<f32>(0.001)), vec3<f32>(1.32)) * mix(0.45, 1.55, rPhoto.r) * mix(0.55, 1.48, hExtra.x) * mix(vec3<f32>(0.84, 0.88, 0.96), vec3<f32>(1.14, 1.02, 0.86), h.y); }
+    else { rCol = pow(max(rCol, vec3<f32>(0.001)), vec3<f32>(1.32)) * rNorm * mix(0.68, 1.32, hExtra.x) * mix(vec3<f32>(0.86, 0.90, 0.96), vec3<f32>(1.12, 1.02, 0.88), h.y); }
 
     let totalShad = cloudShad * tgSampleCanopyShadow(eastM, northM, 0.05);
     let ndl = max(0.0, dot(upR, L)) * totalShad;
     let glint = pow(max(0.0, dot(upR, normalize(L - viewDir))), select(46.0, 22.0, isIceShard)) * select(select(0.45, 1.65, hExtra.z > 0.84), 1.35, isIceShard) * ndl * sunVis;
-    let microAO = clamp((0.28 + 0.62 * h.z + 0.16 * max(0.0, upR.y)) * rPhoto.a, 0.22, 1.05);
+    let microAO = clamp((0.36 + 0.56 * h.z + 0.14 * max(0.0, upR.y)) * clamp(rPhoto.a / max(rMean.a, 0.25), 0.55, 1.15), 0.28, 1.05);
     let aurR = u.auroraLight.rgb * (0.35 + 0.65 * max(0.0, dot(upR, u.auroraDir.xyz))) * (0.30 + 0.70 * totalShad);
     let aurRimR = u.auroraLight.rgb * pow(1.0 - max(0.0, dot(upR, -viewDir)), 3.0) * select(0.14, 0.38, isIceShard) * totalShad;
     var litR = rCol * microAO * (skyAmbient * (0.22 + 0.26 * max(0.0, upR.y)) + aurR + starTint * (ndl * 1.22 * sunVis + 0.012 * dayFactor)) + starTint * glint + aurRimR;
@@ -191,7 +201,8 @@ fn cs_emit_grass_splats(@builtin(global_invocation_id) gid: vec3<u32>) {
 
     let pSlot = atomicAdd(&emittedCount, 1u);
     if (pSlot >= grassCap) { return; }
-    tgWriteSplat(pSlot, anchorPos + N * (scRock.y * 0.65), shapeR, scRock, clamp(0.96 * (1.0 - smoothstep(56.0, 78.0, camDist)), 0.0, 1.0), qRock, tgApplyHdrFog(litR, camDist, dayFactor, atmo), 0.0);
+    let pebbleFade = (1.0 - smoothstep(125.0, 220.0, camDist + (h.z - 0.5) * 36.0)) * altGrassFade;
+    tgWriteSplat(pSlot, anchorPos + N * (scRock.y * 0.65), shapeR, scRock, clamp(0.96 * pebbleFade, 0.0, 1.0), qRock, tgApplyHdrFog(litR, camDist, dayFactor, atmo), 0.0);
     return;
   }
 
@@ -283,7 +294,7 @@ fn cs_emit_grass_splats(@builtin(global_invocation_id) gid: vec3<u32>) {
   let shaded = (1.0 - facing) * 0.36;
   let back = pow(max(0.0, dot(viewDir, L)), 5.0);
   let directSun = smCloudBreaks(posEN, timeSec, windDir, se.env.x, windStr) * sunVis;
-  let farFade = 1.0 - smoothstep(92.0, 118.0, distFromCenter);
+  let farFade = (1.0 - smoothstep(240.0, 380.0, distFromCenter + (h.z - 0.5) * 32.0)) * altGrassFade;
   let seedFade = 1.0 - smoothstep(20.0, 40.0, camDist);
   let headR = tgHash1(cellSeed + 5171u);
   let isSeed = parts == 2u && seedFade > 0.02 && vegW > 0.22 && headR < 0.026 * single;
@@ -315,7 +326,7 @@ fn cs_emit_grass_splats(@builtin(global_invocation_id) gid: vec3<u32>) {
     let reached = smoothstep(shaded - 0.20, shaded + 0.32, above) * (facing * 0.68 + 0.32);
     let tips = smoothstep(0.22, 0.45, above) * back * 1.24;
     let skyBase = mix(vec3<f32>(0.018, 0.026, 0.044), mix(vec3<f32>(0.40, 0.46, 0.58), u.skyHorizon.rgb, 0.40) * 0.62, dayFactor * atmo);
-    let skyCol = mix(skyBase, envEvalSHDiffuse(N) * 0.72, clamp(envU.iblMeta.x * 0.75, 0.0, 0.75)) * (0.18 + 0.82 * cShad) * mix(0.35, 1.0, mid);
+    let skyCol = mix(skyBase, envEvalSHDiffuse(N) * 0.72, clamp(envU.iblMeta.x * 0.75, 0.0, 0.75)) * (0.38 + 0.62 * cShad) * mix(0.35, 1.0, mid);
     let aurTop = smoothstep(0.16, 0.92, mid) * (0.38 + 0.62 * max(0.0, dot(N, u.auroraDir.xyz)));
     let aurBack = pow(max(0.0, dot(viewDir, u.auroraDir.xyz)), 3.0) * smoothstep(0.32, 0.95, mid) * 0.85;
     let aurBeam = u.auroraLight.rgb * (0.34 + 0.66 * aurTop + aurBack) * cShad;

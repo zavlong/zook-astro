@@ -99,6 +99,7 @@ import {
 } from './sharedPlanetGpu';
 import { evalPlanetaryWindCellCpu, type PlanetClimateSim } from './planetClimateSim';
 import { resolveLocalWindFromClimate, type LocalWindTelemetry } from './planetWindPhysics';
+import { computeFrustumForwardScatterAnchor } from './terrainHorizonLod';
 import {
   DEFAULT_PATCH_OUTER_SPAN_M,
   MIN_COMPRESSED_SURFACE_RADIUS_M,
@@ -1897,8 +1898,24 @@ export const TerrainViewportCanvas = React.forwardRef<
         writeHex4(tf, 80, p.palette.atmoHex);
         writeHex4(tf, 84, p.palette.starColorHex);
         writeHex4(tf, 88, p.skyHorizonHex);
-        tf[67] = Number.isFinite(s.lastPropScatterE) ? s.lastPropScatterE : s.frame.camOffsetEastM;
-        tf[71] = Number.isFinite(s.lastPropScatterN) ? s.lastPropScatterN : s.frame.camOffsetNorthM;
+        const desiredScatter = computeFrustumForwardScatterAnchor({
+          cameraMode: p.cameraMode,
+          camEastM: -camState.tileRelCam[0],
+          camNorthM: camState.tileRelCam[2],
+          orbitTargetEastM: s.frame.camOffsetEastM,
+          orbitTargetNorthM: s.frame.camOffsetNorthM,
+          camHeightAboveGroundM: Math.max(0, camState.camHeightM - surfaceFloorM),
+          lookDirLocal: camState.lookDirLocal,
+          orbitPitchRad: s.orbitPitch,
+          fovRad,
+          scatterRadiusM: 2000,
+          snapStepM: 32,
+        });
+        const scatterShiftM = Number.isFinite(s.lastPropScatterE)
+          ? Math.hypot(desiredScatter.eastM - s.lastPropScatterE, desiredScatter.northM - s.lastPropScatterN)
+          : Infinity;
+        tf[67] = scatterShiftM >= 96.0 ? desiredScatter.eastM : s.lastPropScatterE;
+        tf[71] = scatterShiftM >= 96.0 ? desiredScatter.northM : s.lastPropScatterN;
         tf[75] = s.smoothWindStrength;
         tf[79] = s.smoothWindDirE;
         tf[83] = s.smoothWindDirN;
@@ -2081,16 +2098,13 @@ export const TerrainViewportCanvas = React.forwardRef<
         let centerCopySnapE = 0;
         let centerCopySnapN = 0;
         let shouldMapProbe = false;
-        const propMovedM = Number.isFinite(s.lastPropScatterE)
-          ? Math.hypot(clipUpdate.rings[0].snapEastM - s.lastPropScatterE, clipUpdate.rings[0].snapNorthM - s.lastPropScatterN)
-          : Infinity;
         const propsNeedScatter = Boolean(
           g.propRes &&
             g.propState &&
             (needsFullRebake ||
               settlementChanged ||
               !Number.isFinite(s.lastPropScatterE) ||
-              propMovedM >= 64.0 ||
+              scatterShiftM >= 96.0 ||
               Math.abs(gfx.propDensity - s.lastPropDensity) > 0.001)
         );
         if (clipUpdate.anyDirty || shouldProbe) {
@@ -2183,8 +2197,13 @@ export const TerrainViewportCanvas = React.forwardRef<
           g.probeReadInFlight = true;
         }
 
-        // Pass 3: Decoupled GPU-driven prop scatter (re-runs every 64 m walked or on density change, keeping cityFootprintGrid synced)
+        // Pass 3: Decoupled GPU-driven frustum-forward prop scatter (re-runs every 96 m shift or on density change)
         if (propsNeedScatter && g.propRes && g.propState) {
+          if (tf[67] !== desiredScatter.eastM || tf[71] !== desiredScatter.northM) {
+            tf[67] = desiredScatter.eastM;
+            tf[71] = desiredScatter.northM;
+            g.ctx.device.queue.writeBuffer(g.terrainBuf, 0, g.terrainStaging);
+          }
           dispatchPropPlacement(g.ctx.device, enc, g.propRes, g.propState, {
             drawTrees,
             drawRocks,
@@ -2194,8 +2213,8 @@ export const TerrainViewportCanvas = React.forwardRef<
             treesDirty: true,
             rocksDirty: true,
           });
-          s.lastPropScatterE = clipUpdate.rings[0].snapEastM;
-          s.lastPropScatterN = clipUpdate.rings[0].snapNorthM;
+          s.lastPropScatterE = desiredScatter.eastM;
+          s.lastPropScatterN = desiredScatter.northM;
           s.lastPropDensity = gfx.propDensity;
         }
 
@@ -2334,6 +2353,7 @@ export const TerrainViewportCanvas = React.forwardRef<
             envLightBG: g.envLightState.envLightBG,
             hasColony: drawCities,
             settlementVersion: g.settlementVersion,
+            camAltM: Math.max(0, camState.camHeightM - surfaceFloorM),
             forceEmit: propsNeedScatter || clipUpdate.anyDirty,
           });
         }

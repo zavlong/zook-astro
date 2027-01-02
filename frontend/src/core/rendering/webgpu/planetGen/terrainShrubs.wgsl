@@ -58,7 +58,7 @@ struct ClipmapRingMeta {
 
 const SHRUB_VARIANT_COUNT: u32 = 6u;
 const SHRUB_MAX_PER_VAR: u32 = 4096u;
-const SHRUB_SCATTER_RADIUS_M: f32 = 280.0;
+const SHRUB_SCATTER_RADIUS_M: f32 = 350.0;
 
 @group(0) @binding(0) var<uniform> u: TerrainUniforms;
 @group(0) @binding(1) var<storage, read> ringMeta: array<ClipmapRingMeta>;
@@ -137,7 +137,7 @@ fn shrubBlockedByRoadOrBuilding(posE: f32, posN: f32, shrubDir: vec3<f32>, cityC
 @compute @workgroup_size(8, 8, 1)
 fn cs_place_shrubs(@builtin(global_invocation_id) gid: vec3<u32>) {
   let propDensS = clamp(u.anchorFrac.w, 0.0, 2.0);
-  if (gid.x >= 160u || gid.y >= 160u || propDensS <= 0.001) {
+  if (gid.x >= 192u || gid.y >= 192u || propDensS <= 0.001) {
     return;
   }
 
@@ -146,17 +146,17 @@ fn cs_place_shrubs(@builtin(global_invocation_id) gid: vec3<u32>) {
     return;
   }
 
-  // Camera-centered planet-anchored dominant-axis global i32 4 m lattice (2^2)
+  // Frustum-forward planet-anchored dominant-axis global i32 4 m lattice (2^2)
   let CELL_M: f32 = 4.0;
   let ad = u.anchorDir.xyz;
   let absA = abs(ad);
-  let camE0 = ringMeta[0].originCellSkirt.x;
-  let camN0 = ringMeta[0].originCellSkirt.y;
+  let camE0 = u.landLow.w;
+  let camN0 = u.landHigh.w;
   let camAnchorDelta = camE0 * u.east.xyz + camN0 * u.north.xyz;
   let c2 = splitPlanetCell(u.anchorCell.xyz, u.anchorFrac.xyz, camAnchorDelta, 2u);
 
-  let relA = i32(gid.x) - 80;
-  let relB = i32(gid.y) - 80;
+  let relA = i32(gid.x) - 96;
+  let relB = i32(gid.y) - 96;
 
   var cellA0: i32 = 0;
   var cellB0: i32 = 0;
@@ -209,7 +209,7 @@ fn cs_place_shrubs(@builtin(global_invocation_id) gid: vec3<u32>) {
   // O(1) lookup of finest nested clipmap ring containing (posE, posN)
   var foundRing: i32 = -1;
   var fuv = vec2<f32>(0.0);
-  for (var L: u32 = 0u; L < 5u; L = L + 1u) {
+  for (var L: u32 = 0u; L < 7u; L = L + 1u) {
     let rMeta = ringMeta[L];
     let cs = rMeta.originCellSkirt.z;
     let dx = posE - rMeta.originCellSkirt.x;

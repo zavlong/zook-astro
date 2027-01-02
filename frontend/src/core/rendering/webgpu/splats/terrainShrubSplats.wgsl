@@ -295,7 +295,7 @@ fn cs_emit_shrub_splats(@builtin(global_invocation_id) gid: vec3<u32>) {
   let baseRel = anchorPos + u.tileRelCam.xyz;
   let camDist = length(baseRel);
   let lodScale = max(0.35, se.env.w);
-  let maxDist = min(220.0, 220.0 * max(0.55, lodScale));
+  let maxDist = min(340.0, 340.0 * max(0.55, lodScale));
   let sSeed = shHash1((bitcast<u32>(i32(floor(inst.posAndHeight.x))) * 73856093u) ^ (bitcast<u32>(i32(floor(inst.posAndHeight.z))) * 19349663u) ^ u.planet.planetSeed);
   let dE = inst.posAndHeight.x - u.landLow.w; let dN = inst.posAndHeight.z - u.landHigh.w;
   let dScatter = length(vec2<f32>(dE, dN)); let rimAng = atan2(dN, dE);

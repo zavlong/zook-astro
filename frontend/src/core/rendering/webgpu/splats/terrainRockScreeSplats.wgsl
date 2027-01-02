@@ -28,7 +28,7 @@ struct RockInstance {
 struct SplatAttr { scaleAlpha: vec4<f32>, quatColor: vec4<u32>, };
 
 const RS_MAX_PER_VAR: u32 = 4096u;
-const RS_MAX_DIST_M: f32 = 72.0;
+const RS_MAX_DIST_M: f32 = 135.0;
 
 @group(0) @binding(0) var<uniform> u: TerrainUniforms;
 @group(0) @binding(1) var<uniform> se: SplatEmitUniforms;

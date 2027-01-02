@@ -8,7 +8,8 @@ fn cs_emit_terrain_surface_splats(@builtin(global_invocation_id) gid: vec3<u32>)
   let ringIdx = gid.z;
   let sub = max(1u, se.counts.z);
   let gridPerAxis = 64u * sub;
-  if (se.treeCfg.z == 0u || ringIdx >= se.treeCfg.w || ringIdx >= 6u || se.camMeta.w > 0.5 || gid.x >= gridPerAxis || gid.y >= gridPerAxis) { return; }
+  let altFade = 1.0 - smoothstep(65.0, 175.0, max(0.0, u.cameraMeta.x));
+  if (altFade < 0.02 || se.treeCfg.z == 0u || ringIdx >= se.treeCfg.w || ringIdx >= 5u || se.camMeta.w > 0.5 || gid.x >= gridPerAxis || gid.y >= gridPerAxis) { return; }
   let gx = gid.x / sub; let gz = gid.y / sub;
   if (ringIdx >= 1u && gx >= 17u && gx < 47u && gz >= 17u && gz < 47u) { return; }
 
@@ -36,6 +37,8 @@ fn cs_emit_terrain_surface_splats(@builtin(global_invocation_id) gid: vec3<u32>)
   let anchorPos = vec3<f32>(eastM, s4.w, -northM);
   let sight = anchorPos + u.tileRelCam.xyz;
   let camDist = length(sight);
+  let distFade = 1.0 - smoothstep(95.0, 235.0, camDist + (h.z - 0.5) * 48.0);
+  if (distFade < 0.02) { return; }
   if (camDist > 6.0) {
     let clip = u.viewProj * vec4<f32>(sight, 1.0);
     if (clip.w <= 0.1 || abs(clip.x) > 1.38 * clip.w || abs(clip.y) > 1.38 * clip.w) { return; }
@@ -61,6 +64,7 @@ fn cs_emit_terrain_surface_splats(@builtin(global_invocation_id) gid: vec3<u32>)
   let dT = select(tempK - 273.15, tempK - freezingK, hasFreeze > 0.5);
   let heatBioW = 1.0 - smootherstep(52.0, 74.0, dT);
   let landSnow = tgSnowMask(altNorm, tempK, moist, freezingK, hasFreeze);
+  let tundraMask = (1.0 - smootherstep(-8.0, 6.0, dT)) * hasFreeze * smootherstep(0.06, 0.28, moist);
   let aridMask = 1.0 - smootherstep(0.10, 0.28, moist);
   let grassMask = smootherstep(0.24, 0.36, moist) * (1.0 - smootherstep(0.46, 0.58, moist)) * smootherstep(4.0, 12.0, dT) * (1.0 - smootherstep(0.32, 0.68, altNorm)) * hasBio * heatBioW;
   let forestMask = smootherstep(0.40, 0.54, moist) * smootherstep(1.0, 8.0, dT) * (1.0 - smootherstep(0.36, 0.74, altNorm)) * hasBio * heatBioW;
@@ -80,6 +84,7 @@ fn cs_emit_terrain_surface_splats(@builtin(global_invocation_id) gid: vec3<u32>)
   col = mix(col, grassCol, grassMask * (1.0 - landSnow) * (1.0 - cliffMask * 0.8));
   col = mix(col, forestCol, forestMask * (1.0 - landSnow) * (1.0 - cliffMask * 0.85));
   col = mix(col, sandCol, beachMask * 0.72);
+  col = mix(col, mix(u.landHigh.rgb * 0.82, u.ice.rgb * 0.76, 0.42), tundraMask * 0.60);
   col = mix(col, u.ice.rgb, landSnow * (1.0 - cliffMask * 0.65));
   if (cliffMask > 0.05) {
     let strata = sin(trueGroundM * 0.24 + h.z * 3.0) * 0.5 + 0.5;
@@ -97,16 +102,10 @@ fn cs_emit_terrain_surface_splats(@builtin(global_invocation_id) gid: vec3<u32>)
   let soilTint = mix(vec3<f32>(0.82, 0.86, 0.94), vec3<f32>(1.16, 1.04, 0.88), clamp(0.5 + macroTone * 1.05, 0.0, 1.0));
   col = col * soilTint * (1.0 + (h.z - 0.5) * 0.06) * (1.0 + mesoTone * 0.18 + fineGrain * 0.10);
 
-  // Purely radial PBR fade & mip eliminate 90° clipmap ring border cutoffs in Overview mode
-  let pbrFade = 1.0 - smoothstep(26.0, 118.0, camDist);
+  // Mean-normalized dual-octave PBR eliminates dark-to-pale seams and 90° ring cutoffs.
   let rockLayer = tgSelectRockLayer(u.landLow.rgb, u.landHigh.rgb, isMolten, tempK, freezingK, hasFreeze, f32(u.planet.tectonicMode));
-  let pbrMip = clamp(log2(max(1.0, camDist * 0.16)), 0.0, 6.0);
-  let pbrS = tgSampleGroundPbr(vec2<f32>(eastM, northM), pbrMip, aridMask, grassMask, forestMask, cliffMask, landSnow, beachMask, rockLayer);
-  let pbrLin = pow(max(pbrS.rgb, vec3<f32>(0.002)), vec3<f32>(2.2));
-  let pbrLuma = max(0.02, dot(pbrLin, vec3<f32>(0.2126, 0.7152, 0.0722)));
-  let pbrChroma = clamp(pbrLin / pbrLuma, vec3<f32>(0.72), vec3<f32>(1.32));
-  let pbrContrast = mix(0.46, 1.04, clamp((pbrLuma - 0.08) / 0.44, 0.0, 1.0));
-  col = clamp(col * mix(vec3<f32>(1.0), pbrChroma * pbrContrast, pbrFade * 0.84), vec3<f32>(0.015), vec3<f32>(0.96));
+  let pbrS = tgSampleGroundPbr(vec2<f32>(eastM, northM), camDist, aridMask, grassMask, forestMask, cliffMask, landSnow, beachMask, rockLayer);
+  col = clamp(col * pbrS.rgb, vec3<f32>(0.015), vec3<f32>(0.96));
   col = pow(max(col, vec3<f32>(0.001)), vec3<f32>(1.32));
   if (wetShore > 0.005) { col = col * (1.0 - wetShore * 0.26); }
 
@@ -121,7 +120,7 @@ fn cs_emit_terrain_surface_splats(@builtin(global_invocation_id) gid: vec3<u32>)
   let ndl = max(0.0, dot(N, L)) * totalShad;
   let spec = pow(max(0.0, dot(N, normalize(L + V))), mix(14.0, 48.0, max(wetShore * 0.55, landSnow * 0.40))) * mix(0.04, 0.22, max(wetShore * 0.55, landSnow * 0.42)) * ndl * sunVis;
   let wetFresnel = pow(1.0 - max(0.0, dot(N, V)), 4.0) * wetShore * 0.06;
-  let ao = clamp((0.76 + (1.0 - cliffMask) * 0.18 + fineGrain * 0.14) * mix(1.0, pbrS.a, pbrFade * 0.78), 0.36, 1.04);
+  let ao = clamp((0.76 + (1.0 - cliffMask) * 0.18 + fineGrain * 0.14) * pbrS.a, 0.36, 1.04);
   let aurNd = max(0.0, dot(N, u.auroraDir.xyz));
   let aurTop = u.auroraLight.rgb * (0.32 + 0.68 * aurNd) * (0.28 + 0.72 * canopyShad);
   let aurRim = u.auroraLight.rgb * pow(1.0 - max(0.0, dot(N, V)), 3.2) * smoothstep(-0.1, 0.7, dot(N, u.auroraDir.xyz)) * (0.18 + landSnow * 0.55 + wetShore * 0.65) * 0.32 * canopyShad;
@@ -144,5 +143,5 @@ fn cs_emit_terrain_surface_splats(@builtin(global_invocation_id) gid: vec3<u32>)
   let radXZ = spacing * 1.18 * radJitter * sizeMul * min(2.25, 1.0 / max(0.38, N.y));
   let radY = max(0.04, spacing * 0.16 * sizeMul);
   let sortBias = -min(spacing * 2.2 + 0.5, 40.0);
-  tgWriteSplat(slot, anchorPos, 0.08, vec3<f32>(radXZ * aspect, radY, radXZ / sqrt(aspect)), ringEdgeAlpha, q, lit, sortBias);
+  tgWriteSplat(slot, anchorPos, 0.08, vec3<f32>(radXZ * aspect, radY, radXZ / sqrt(aspect)), ringEdgeAlpha * distFade * altFade, q, lit, sortBias);
 }
