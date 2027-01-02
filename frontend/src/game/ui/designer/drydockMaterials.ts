@@ -37,27 +37,34 @@ export interface DrydockMaterials {
 
 export function createDrydockMaterials(
   empireColor = '#4fa8ff',
-  primaryHullHex = '#d4dde8'
+  primaryHullHex = '#d4dde8',
+  opts?: { liveSpace?: boolean }
 ): DrydockMaterials {
+  const liveSpace = Boolean(opts?.liveSpace);
   const hullColor = new THREE.Color(primaryHullHex || '#d4dde8');
   const darkHullColor = primaryHullHex && primaryHullHex.toLowerCase() !== '#d4dde8'
     ? hullColor.clone().multiplyScalar(0.32)
     : new THREE.Color('#3b4b5f');
+  const bounce = (c: THREE.Color | string, mult = 0.44) =>
+    liveSpace ? { emissive: new THREE.Color(c).multiplyScalar(mult), emissiveIntensity: 0.72 } : {};
 
   const hullMat = new THREE.MeshStandardMaterial({
     color: hullColor,
-    metalness: 0.58,
-    roughness: 0.34,
+    metalness: liveSpace ? 0.35 : 0.58,
+    roughness: liveSpace ? 0.48 : 0.34,
+    ...bounce(hullColor, 0.48),
   });
   const hullDarkMat = new THREE.MeshStandardMaterial({
     color: darkHullColor,
-    metalness: 0.78,
-    roughness: 0.32,
+    metalness: liveSpace ? 0.45 : 0.78,
+    roughness: liveSpace ? 0.46 : 0.32,
+    ...bounce(darkHullColor, 0.52),
   });
   const trussMat = new THREE.MeshStandardMaterial({
     color: '#64748b',
-    metalness: 0.74,
-    roughness: 0.42,
+    metalness: liveSpace ? 0.4 : 0.74,
+    roughness: liveSpace ? 0.5 : 0.42,
+    ...bounce('#64748b', 0.48),
   });
   const gantryMat = new THREE.MeshStandardMaterial({
     color: '#1e2d3f',
@@ -67,19 +74,20 @@ export function createDrydockMaterials(
   const solarMat = new THREE.MeshStandardMaterial({
     color: '#1d4ed8',
     emissive: '#0f2966',
-    emissiveIntensity: 0.72,
-    metalness: 0.78,
+    emissiveIntensity: liveSpace ? 1.1 : 0.72,
+    metalness: liveSpace ? 0.45 : 0.78,
     roughness: 0.2,
   });
   const goldFoilMat = new THREE.MeshStandardMaterial({
     color: '#d99b26',
-    metalness: 0.84,
-    roughness: 0.26,
+    metalness: liveSpace ? 0.48 : 0.84,
+    roughness: liveSpace ? 0.38 : 0.26,
+    ...bounce('#d99b26', 0.42),
   });
   const cryoMat = new THREE.MeshStandardMaterial({
     color: '#e2f2fe',
-    emissive: '#0c4a6e',
-    emissiveIntensity: 0.16,
+    emissive: liveSpace ? '#38bdf8' : '#0c4a6e',
+    emissiveIntensity: liveSpace ? 0.34 : 0.16,
     metalness: 0.28,
     roughness: 0.22,
   });

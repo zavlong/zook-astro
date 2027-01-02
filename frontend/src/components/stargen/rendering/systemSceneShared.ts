@@ -21,6 +21,7 @@ import type { PlanetClaimInfo } from './OrbitalStation3D';
 import type { BlackHoleTimeDilationState } from '../math/blackHolePhysics';
 import type { TransitProfile } from '../../../sim/propulsion';
 import type { ContinuousSimFrame } from '../../../sim/continuousFrame';
+import type { CraftAssemblyTree } from '../../../game/sim/types';
 import type { InterceptTrajectory } from '../../../sim/interceptTrajectory';
 import type { SynodicFrameStatus } from './synodicFrame';
 
@@ -82,6 +83,8 @@ export interface System3DShipMarker {
   tripProgressFrac?: number;
   /** True when the current leg spans > 1 month so ship cruises smoothly without per-month stop/start. */
   multiMonthTransit?: boolean;
+  /** Optional Phase 3 live Snap-Tree ship assembly rendered in System & Orbit views. */
+  customAssembly?: CraftAssemblyTree;
   /** Optional hard-sci-fi minimum-time transit profile driving burn -> coast (plume off) -> flip & brake. */
   transitProfile?: {
     profile: TransitProfile;

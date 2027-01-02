@@ -99,6 +99,8 @@ export interface SurfaceGlobe3DProps {
   onDoubleClickCoords: (coords: { lat: number; lon: number }) => void;
   onUserInteract?: () => void;
   className?: string;
+  /** Optional live 3D orbiting ships & stations rendered alongside the globe inside the WebGPU canvas. */
+  orbitChildren?: React.ReactNode;
 }
 
 const PLANET_RADIUS = 1.0;
@@ -760,6 +762,7 @@ const SurfaceGlobeScene: React.FC<GlobeSceneProps> = ({
 export const SurfaceGlobe3D: React.FC<SurfaceGlobe3DProps> = ({
   active = true,
   className,
+  orbitChildren,
   ...rest
 }) => {
   const markerDomRefs = useRef<GlobeMarkerDomRefs>(createGlobeMarkerDomRefs());
@@ -788,6 +791,7 @@ export const SurfaceGlobe3D: React.FC<SurfaceGlobe3DProps> = ({
           markerDomRefs={markerDomRefs}
           onHoverDistrictBadge={useGpuDistrictBillboards ? setHoveredDistrictBadge : undefined}
         />
+        {orbitChildren}
       </WebGPUCanvas>
       {useGpuDistrictBillboards && hoveredDistrictBadge && (
         <div

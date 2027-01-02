@@ -36,6 +36,7 @@ import {
   districtToSurfaceZoneKind,
 } from './gameSurfaceRoads';
 import type { SurfaceResourceFilter, SurfaceTileMapMode } from './MapModeDock';
+import { PlanetOrbitCraftLayer } from './PlanetOrbitCraftLayer';
 import { VoronoiMap2DOverlay } from './VoronoiMap2DOverlay';
 
 export interface GameSurfaceGlobe3DProps {
@@ -438,6 +439,7 @@ export function GameSurfaceGlobe3D({
           onSelectCoords={handleSelectAtCoords}
           onDoubleClickCoords={handleSelectAtCoords}
           onUserInteract={onPauseSpin}
+          orbitChildren={<PlanetOrbitCraftLayer state={state} body={body} />}
         />
       ) : (
         <div className="absolute inset-0 flex items-center justify-center px-16 pt-20 pb-16">

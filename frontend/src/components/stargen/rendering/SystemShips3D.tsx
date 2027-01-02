@@ -33,6 +33,7 @@ import {
   computeCameraRelativeF64,
 } from './orreryFloatingOrigin';
 import { type OrreryFrameBounds, recordLocalBodyDist } from './orreryRenderPasses';
+import { LiveShipAssembly3D } from '../../../game/ui/designer/LiveCraft3D';
 import { SHIP_PICK_GEO } from './shipGeometries';
 import { ShipGeometryBody } from './ShipGeometryBody';
 import { deriveStationVisualProfile, type StationVisualProfile } from './stationArchitectureProfile';
@@ -1054,14 +1055,25 @@ const ShipNode3D: React.FC<{
         }}
       />
       <group ref={groupRef} renderOrder={7}>
-        <ShipGeometryBody
-          shipClassId={ship.shipClassId}
-          mats={mats}
-          inTransit={Boolean(ship.targetBodyKey)}
-          ringARef={ringARef}
-          ringBRef={ringBRef}
-          plumeGroupRef={plumeGroupRef}
-        />
+        {ship.customAssembly ? (
+          <LiveShipAssembly3D
+            assembly={ship.customAssembly}
+            empireColor={ship.colorHex}
+            plumeGroupRef={plumeGroupRef}
+            ringARef={ringARef}
+            ringBRef={ringBRef}
+            scale={1.35}
+          />
+        ) : (
+          <ShipGeometryBody
+            shipClassId={ship.shipClassId}
+            mats={mats}
+            inTransit={Boolean(ship.targetBodyKey)}
+            ringARef={ringARef}
+            ringBRef={ringBRef}
+            plumeGroupRef={plumeGroupRef}
+          />
+        )}
         <mesh
           ref={selRingRef}
           geometry={SELECT_RING_GEO}

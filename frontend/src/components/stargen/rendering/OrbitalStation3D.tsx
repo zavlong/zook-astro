@@ -10,6 +10,8 @@
 import React, { useEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
+import { LiveStationAssembly3D } from '../../../game/ui/designer/LiveCraft3D';
+import type { LiveStationRenderSpec } from '../../../game/ui/designer/liveCraftBuilder';
 import type { ColonyDesignation, SectorEmpire } from '../../../core/data/empireData';
 import { deriveStationVisualProfile } from './stationArchitectureProfile';
 import {
@@ -32,6 +34,8 @@ export interface PlanetClaimInfo {
   empire: SectorEmpire;
   key: string;
   designation: ColonyDesignation;
+  /** Optional Phase 3 live 4-core modular station rendered in System & Orbit views. */
+  customStation?: LiveStationRenderSpec;
 }
 
 export interface OrbitalStation3DProps {
@@ -349,15 +353,24 @@ export const OrbitalStation3D: React.FC<OrbitalStation3DProps> = React.memo(
           position={[Math.cos(initialPhase) * stationOrbitR, 0, Math.sin(initialPhase) * stationOrbitR]}
           scale={stationScale}
         >
-          <StationGeometryBody
-            designation={designation}
-            profile={profile}
-            mats={mats}
-            mainRingRef={mainRingRef}
-            upperRingRef={upperRingRef}
-            outerRingRef={outerRingRef}
-            gyroRingRef={gyroRingRef}
-          />
+          {claimInfo.customStation ? (
+            <LiveStationAssembly3D
+              spec={claimInfo.customStation}
+              empireColor={empireColor}
+              isPlaying={isPlaying}
+              scale={1.35}
+            />
+          ) : (
+            <StationGeometryBody
+              designation={designation}
+              profile={profile}
+              mats={mats}
+              mainRingRef={mainRingRef}
+              upperRingRef={upperRingRef}
+              outerRingRef={outerRingRef}
+              gyroRingRef={gyroRingRef}
+            />
+          )}
           {(onHover || onClick || onDoubleClick) && (
             <mesh
               geometry={STATION_PICK_GEO}

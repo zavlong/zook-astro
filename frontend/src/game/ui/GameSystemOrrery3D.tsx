@@ -44,6 +44,7 @@ import {
   solveFixedPointTransfer,
   solveInterceptTrajectory,
 } from '../../sim/interceptTrajectory';
+import { buildLegacyShipAssembly } from '../sim/craftAssembly';
 import { SHIP_CLASSES } from '../sim/catalog';
 import {
   computeDynamicShipSpeed,
@@ -313,10 +314,28 @@ export function GameSystemOrrery3D({
         }
       }
       if (!ownerId || !factionEmpires[ownerId]) return null;
+      // Pick the highest-priority built modular station (O'Neill > Stanford Torus > multi-bay Truss)
+      const builtSlots = body.orbitalZone.slots.filter(
+        (s) => s.ownerFactionId === ownerId && !s.construction && s.module && ((s.bays && s.bays.length > 0) || s.chassis === 'stanford_torus' || s.chassis === 'oneill_cylinder')
+      );
+      const priorityScore = (ch?: string) =>
+        ch === 'oneill_cylinder' ? 3 : ch === 'stanford_torus' ? 2 : 1;
+      builtSlots.sort((a, b) => priorityScore(b.chassis) - priorityScore(a.chassis));
+      const heroSlot = builtSlots[0];
       return {
         empire: factionEmpires[ownerId],
         key: body.id,
         designation: inferDesignation(body, ownerId),
+        ...(heroSlot
+          ? {
+              customStation: {
+                chassis: heroSlot.chassis ?? 'orbital',
+                bays: heroSlot.bays ?? [],
+                spinRadiusM: heroSlot.spinRadiusM,
+                spinRpm: heroSlot.spinRpm,
+              },
+            }
+          : {}),
       };
     },
     [state.bodies, factionEmpires]
@@ -436,7 +455,17 @@ export function GameSystemOrrery3D({
 
       const idx = fl.bodyId ? slotCursor.get(fl.bodyId) ?? 0 : 0;
       if (fl.bodyId && !inTransit) slotCursor.set(fl.bodyId, idx + 1);
-      const design = fl.designId ? state.shipDesigns.find((d) => d.id === fl.designId) : undefined;
+      const design =
+        (fl.designId ? state.shipDesigns.find((d) => d.id === fl.designId) : undefined) ??
+        state.shipDesigns.find((d) => d.hullId === fl.shipClass);
+      const customAssembly = design
+        ? design.assembly ??
+          buildLegacyShipAssembly(design, {
+            primaryHex: '#d4dde8',
+            accentHex: faction?.colorHex ?? '#4fa8ff',
+            showEmblem: true,
+          })
+        : undefined;
       const targetAU = targetBody
         ? getBodyCoordsAU(targetBody, state.bodies)
         : fl.targetSpacePos ?? null;
@@ -479,6 +508,7 @@ export function GameSystemOrrery3D({
         slotIndex: idx,
         slotCount: fl.bodyId ? stationedByBody.get(fl.bodyId) ?? 1 : 1,
         hullPct: (fl.hull / Math.max(1, fl.maxHull)) * 100,
+        customAssembly,
         isSelected: selectedFleetIds.includes(fl.id),
         isPlayer: fl.factionId === player.id,
         queuedTargetBodyKey: firstQueuedBody ? bodyKeyFor(firstQueuedBody) : null,
