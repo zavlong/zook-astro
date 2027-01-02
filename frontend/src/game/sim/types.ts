@@ -710,11 +710,41 @@ export interface CraftAssemblyNode {
   tankMassT?: number;
 }
 
+export type SporeHullBlockCategory = 'body' | 'cockpit' | 'wing' | 'trim';
+
+export type SporeHullBlockKind =
+  | 'body_fuselage'
+  | 'body_saucer'
+  | 'body_pod'
+  | 'body_armored_hull'
+  | 'cockpit_fighter'
+  | 'cockpit_bridge'
+  | 'cockpit_cupola'
+  | 'wing_swept'
+  | 'wing_tail_fin'
+  | 'wing_nacelle'
+  | 'nose_cone'
+  | 'trim_scoop';
+
+export type SporeBlockColorSlot = 'primary' | 'dark' | 'accent' | 'gold' | 'glass';
+
+export interface CraftHullBlock {
+  id: string;
+  kind: SporeHullBlockKind;
+  position: [number, number, number];
+  rotation: [number, number, number];
+  scale: [number, number, number];
+  mirrorX: boolean;
+  colorSlot: SporeBlockColorSlot;
+}
+
 export interface CraftAssemblyTree {
   rootHullId: ShipClassId;
   nodes: CraftAssemblyNode[];
   paint: CraftPaintLivery;
   hullConfig?: CraftHullConfig;
+  /** Spore-style editable sculptural 3D hull blocks (mirrored bilaterally when `mirrorX`). */
+  hullBlocks?: CraftHullBlock[];
 }
 
 export type ShipRoleTemplateId =

@@ -103,12 +103,15 @@ describe('liveCraftBuilder (Phase 3 Shared Live 3D Rendering)', () => {
       finish: 'carbon_stealth',
     });
     try {
-      const bare = setAssemblyHullConfig(createInitialShipAssembly('corvette'), {
-        noseStyle: 'conical',
-        crossSection: 'cylindrical',
-        finStyle: 'none',
-        armorCladding: 0,
-      });
+      const bare = {
+        ...setAssemblyHullConfig(createInitialShipAssembly('corvette'), {
+          noseStyle: 'conical',
+          crossSection: 'cylindrical',
+          finStyle: 'none',
+          armorCladding: 0,
+        }),
+        hullBlocks: undefined,
+      };
       const armored = setAssemblyPaint(
         setAssemblyHullConfig(bare, {
           lengthScale: 1.35,

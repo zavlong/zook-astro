@@ -76,7 +76,7 @@ export function DesignerToolbar({
   const selIsRadial = selectedNode ? isRadialSocketId(selectedNode.socketId) : false;
 
   return (
-    <div className="pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 z-30 flex flex-col items-center gap-1.5 max-w-[660px]">
+    <div className="pointer-events-none relative flex flex-col items-center gap-1.5 max-w-[660px]">
       {/* Primary Interactive Toolbar Row */}
       <div className="pointer-events-auto flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-slate-950/85 border border-sky-400/25 backdrop-blur-md shadow-[0_8px_28px_rgba(0,0,0,0.55)]">
         {/* Radial Symmetry Selector */}

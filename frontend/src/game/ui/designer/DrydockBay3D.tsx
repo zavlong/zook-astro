@@ -7,7 +7,7 @@
  * guides, and real-time screen-space snap badge projection.
  */
 
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { OrbitControls } from '@react-three/drei';
 import * as THREE from 'three';
@@ -17,6 +17,7 @@ import type {
   CraftSymmetryCount,
   ShipClassId,
   ShipSlotCategory,
+  SporeHullBlockKind,
   StationBayId,
   StationChassis,
 } from '../../sim/types';
@@ -25,6 +26,11 @@ import {
   resolveAssemblyNodeSockets,
   symmetryAnglesFor,
 } from './DrydockAssemblyNodes';
+import {
+  DrydockSporeHull,
+  type HullBlockTransformPatch,
+  type SporeGizmoMode,
+} from './DrydockSporeHull';
 import {
   buildShipChassisGroup,
   buildStationChassisGroup,
@@ -40,10 +46,11 @@ import {
 } from './drydockPartMeshes';
 
 export interface ActiveDragPayload {
-  kind: 'ship' | 'station';
+  kind: 'ship' | 'station' | 'hull_block';
   partId: string;
   label: string;
   category?: ShipSlotCategory;
+  mirrorX?: boolean;
   clientX: number;
   clientY: number;
 }
@@ -54,6 +61,8 @@ export interface SnapBadgeState {
   label: string;
   x: number;
   y: number;
+  surfacePos?: [number, number, number];
+  surfaceNormal?: [number, number, number];
 }
 
 export interface DrydockBay3DProps {
@@ -69,6 +78,11 @@ export interface DrydockBay3DProps {
   selectedNodeId?: string | null;
   onSelectNode?: (nodeId: string | null) => void;
   onRemoveNode?: (nodeId: string) => void;
+  selectedHullBlockId?: string | null;
+  gizmoMode?: SporeGizmoMode;
+  onSelectHullBlock?: (blockId: string | null) => void;
+  onCommitHullBlockTransform?: (blockId: string, patch: HullBlockTransformPatch) => void;
+  onRemoveHullBlock?: (blockId: string) => void;
   stationChassis: StationChassis;
   stationBays: Array<StationBayId | null>;
   stationSpinRadiusM?: number;
@@ -354,6 +368,11 @@ function DrydockScene({
   selectedNodeId = null,
   onSelectNode,
   onRemoveNode,
+  selectedHullBlockId = null,
+  gizmoMode = 'translate',
+  onSelectHullBlock,
+  onCommitHullBlockTransform,
+  onRemoveHullBlock,
   stationChassis,
   stationBays,
   stationSpinRadiusM,
@@ -367,8 +386,14 @@ function DrydockScene({
 }: DrydockBay3DProps) {
   const { camera, gl, size } = useThree();
   const rootRef = useRef<THREE.Group | null>(null);
+  const hullRootRef = useRef<THREE.Group | null>(null);
+  const raycasterRef = useRef(new THREE.Raycaster());
+  const planeRef = useRef(new THREE.Plane(new THREE.Vector3(0, 1, 0), 0));
+  const [gizmoDragging, setGizmoDragging] = useState(false);
+  const [hullDragGhostPos, setHullDragGhostPos] = useState<[number, number, number] | null>(null);
   const ringRefs = useRef<Record<string, THREE.Mesh | null>>({});
   const lastSnapKeyRef = useRef<string>('');
+  const useSporeHull = mode === 'ship' && Boolean(assemblyTree?.hullBlocks && assemblyTree.hullBlocks.length > 0);
   const effectiveAccent = paintLivery?.accentHex ? paintLivery.accentHex : empireColor;
   const effectivePrimary = paintLivery?.primaryHex ? paintLivery.primaryHex : '#d4dde8';
   const effectiveFinish = paintLivery?.finish ?? 'brushed_titanium';
@@ -484,6 +509,7 @@ function DrydockScene({
     // Project snap targets into screen space when dragging
     if (!dragPayload) {
       stationSnapIdRef.current = null;
+      if (hullDragGhostPos !== null) setHullDragGhostPos(null);
       if (lastSnapKeyRef.current !== '') {
         lastSnapKeyRef.current = '';
         onSnapTargetChange(null);
@@ -500,12 +526,67 @@ function DrydockScene({
 
     if (!isInsideBay) {
       stationSnapIdRef.current = null;
+      if (hullDragGhostPos !== null) setHullDragGhostPos(null);
       if (lastSnapKeyRef.current !== '') {
         lastSnapKeyRef.current = '';
         onSnapTargetChange(null);
       }
       return;
     }
+
+    // Spore-style 3D surface raycast snapping for dragged sculptural hull blocks
+    if (dragPayload.kind === 'hull_block') {
+      const ndc = new THREE.Vector2(
+        ((dragPayload.clientX - rect.left) / rect.width) * 2 - 1,
+        -((dragPayload.clientY - rect.top) / rect.height) * 2 + 1
+      );
+      raycasterRef.current.setFromCamera(ndc, camera);
+      const q = (v: number) => Math.round(v / 0.04) * 0.04;
+      let hitPos: [number, number, number] | null = null;
+      let hitNorm: [number, number, number] = [0, 1, 0];
+
+      if (hullRootRef.current) {
+        const hits = raycasterRef.current.intersectObject(hullRootRef.current, true);
+        const firstMesh = hits.find((h) => h.object instanceof THREE.Mesh && h.face);
+        if (firstMesh && firstMesh.face) {
+          const n = firstMesh.face.normal
+            .clone()
+            .transformDirection(firstMesh.object.matrixWorld)
+            .normalize();
+          const p = firstMesh.point.clone().addScaledVector(n, 0.14);
+          hitPos = [q(p.x), q(p.y), q(p.z)];
+          hitNorm = [n.x, n.y, n.z];
+        }
+      }
+      if (!hitPos) {
+        const planeHit = new THREE.Vector3();
+        if (raycasterRef.current.ray.intersectPlane(planeRef.current, planeHit)) {
+          hitPos = [
+            Math.max(-2.6, Math.min(2.6, q(planeHit.x))),
+            0,
+            Math.max(-2.8, Math.min(2.8, q(planeHit.z))),
+          ];
+        }
+      }
+      if (hitPos) {
+        const key = `hull:${hitPos[0].toFixed(2)}:${hitPos[1].toFixed(2)}:${hitPos[2].toFixed(2)}`;
+        if (key !== lastSnapKeyRef.current) {
+          lastSnapKeyRef.current = key;
+          setHullDragGhostPos(hitPos);
+          onSnapTargetChange({
+            hardpointId: 'hull_surface',
+            label: 'SNAP TO HULL',
+            x: dragPayload.clientX,
+            y: dragPayload.clientY - 46,
+            surfacePos: hitPos,
+            surfaceNormal: hitNorm,
+          });
+        }
+      }
+      return;
+    }
+
+    if (hullDragGhostPos !== null) setHullDragGhostPos(null);
 
     let chosen: (HardpointSpec & { parentId?: string | null }) | null = null;
     let chosenPx = 0;
@@ -588,7 +669,35 @@ function DrydockScene({
       <DrydockCage mats={mats} />
 
       <group ref={rootRef}>
-        <primitive object={chassisGroup} />
+        {useSporeHull && assemblyTree?.hullBlocks ? (
+          <DrydockSporeHull
+            blocks={assemblyTree.hullBlocks}
+            hullId={hullId}
+            mats={mats}
+            selectedBlockId={selectedHullBlockId}
+            gizmoMode={gizmoMode}
+            hullRootRef={hullRootRef}
+            dragGhost={
+              dragPayload?.kind === 'hull_block' && hullDragGhostPos
+                ? {
+                    kind: dragPayload.partId as SporeHullBlockKind,
+                    position: hullDragGhostPos,
+                    mirrorX: Boolean(dragPayload.mirrorX),
+                  }
+                : null
+            }
+            onSelectBlock={(bId) => {
+              onSelectHullBlock?.(bId);
+              onSelectNode?.(null);
+              onSelectHardpoint(null);
+            }}
+            onRemoveBlock={(bId) => onRemoveHullBlock?.(bId)}
+            onCommitTransform={(bId, patch) => onCommitHullBlockTransform?.(bId, patch)}
+            onGizmoDraggingChange={setGizmoDragging}
+          />
+        ) : (
+          <primitive object={chassisGroup} />
+        )}
 
         {/* Installed Modular 3D Parts (Snap-Tree in Ship mode, legacy bays in Station mode) */}
         {mode === 'ship' && assemblyTree ? (
@@ -746,7 +855,7 @@ function DrydockScene({
 
       <OrbitControls
         makeDefault
-        enabled={!dragPayload}
+        enabled={!dragPayload && !gizmoDragging}
         enablePan={false}
         enableDamping
         dampingFactor={0.08}

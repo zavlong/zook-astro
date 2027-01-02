@@ -21,6 +21,10 @@ import {
   computeShipDesignStats,
 } from './designerCatalog';
 import { HULL_MAX_THRUSTERS } from './propulsionFuel';
+import {
+  computeSporeHullBlocksStats,
+  createDefaultSporeHull,
+} from './sporeHullBlocks';
 import type {
   CraftAssemblyNode,
   CraftAssemblyTree,
@@ -384,6 +388,7 @@ export function createInitialShipAssembly(
   return {
     rootHullId: hullId,
     paint: { ...paint },
+    hullBlocks: createDefaultSporeHull(hullId),
     nodes: [
       {
         id: 'slot-propulsion',
@@ -522,6 +527,7 @@ export function buildLegacyShipAssembly(
     rootHullId: design.hullId,
     nodes,
     paint,
+    hullBlocks: createDefaultSporeHull(design.hullId),
   };
 }
 
@@ -809,6 +815,16 @@ export function compileShipAssemblyToDesign(params: CompileAssemblyParams): Ship
   }
 
   const hullProp = HULL_PROPULSION_DEFAULTS[hullId];
+  // Spore-style editable sculptural hull block volume/mass/HP/fuel rollup
+  if (tree.hullBlocks && tree.hullBlocks.length > 0) {
+    const blkStats = computeSporeHullBlocksStats(tree.hullBlocks);
+    extraDryMassT = Math.max(0, extraDryMassT + Math.max(0, blkStats.extraDryMassT));
+    extraFuelFromTanksT += blkStats.extraFuelT;
+    extraHullBonus += blkStats.extraHullBonus;
+    if (blkStats.extraAlloys > 0) {
+      addCost(extraCost, { alloys: blkStats.extraAlloys }, 1);
+    }
+  }
   // Parametric hull sculpting volume & armor cladding rollup (no delta when omitted / default 1.0 & 0)
   if (tree.hullConfig) {
     const defCfg = getDefaultHullConfig(hullId);

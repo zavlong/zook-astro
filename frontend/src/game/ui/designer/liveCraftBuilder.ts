@@ -22,6 +22,7 @@ import {
 } from './drydockChassisMeshes';
 import type { DrydockMaterials } from './drydockMaterials';
 import { buildShipPartGroup, buildStationBayGroup } from './drydockPartMeshes';
+import { buildSporeHullAssemblyGroup } from './sporeHullMeshes';
 
 export interface LiveStationRenderSpec {
   chassis: StationChassis;
@@ -61,7 +62,10 @@ export function buildLiveShipAssemblyGroup(
   mats: DrydockMaterials
 ): { root: THREE.Group; plumeGroup: THREE.Group; spinRingA: THREE.Object3D | null; spinRingB: THREE.Object3D | null } {
   const inner = new THREE.Group();
-  const chassis = buildShipChassisGroup(tree.rootHullId, mats, tree.hullConfig);
+  const chassis =
+    tree.hullBlocks && tree.hullBlocks.length > 0
+      ? buildSporeHullAssemblyGroup(tree.hullBlocks, mats, tree.rootHullId)
+      : buildShipChassisGroup(tree.rootHullId, mats, tree.hullConfig);
   inner.add(chassis);
 
   const plumeGroup = new THREE.Group();

@@ -48,6 +48,15 @@ import {
   isOrbitalChassis,
 } from '../../sim/stationHabitat';
 import { buildShipTemplateAssembly } from '../../sim/shipTemplates';
+import {
+  addSporeHullBlock,
+  createDefaultSporeHull,
+  duplicateSporeHullBlock,
+  ensureSporeHullBlocks,
+  removeSporeHullBlock,
+  resetSporeHullBlocks,
+  updateSporeHullBlock,
+} from '../../sim/sporeHullBlocks';
 import { canAfford } from '../../sim/economyTick';
 import { isFleetInTransit } from '../../sim/fleetTransit';
 import { HULL_MAX_THRUSTERS } from '../../sim/propulsionFuel';
@@ -63,6 +72,7 @@ import type {
   ShipDesign,
   ShipRoleTemplateId,
   ShipSlotCategory,
+  SporeHullBlockKind,
   StationBayId,
   StationChassis,
   StationDesign,
@@ -77,7 +87,11 @@ import {
   type ActiveDragPayload,
   type SnapBadgeState,
 } from './DrydockBay3D';
+import type { HullBlockTransformPatch, SporeGizmoMode } from './DrydockSporeHull';
 import { getCachedPartThumbnails } from './drydockPartMeshes';
+import { SporeBlockInspector } from './SporeBlockInspector';
+import { SporeHullPalette } from './SporeHullPalette';
+import { getCachedSporeBlockThumbnails } from './sporeHullMeshes';
 
 const SHIP_PALETTE_CATEGORIES: readonly ShipSlotCategory[] = [
   ...SHIP_SLOT_CATEGORIES,
@@ -136,8 +150,15 @@ export function DesignerDrydockModal({
     state.bodies.find((b) => b.isHomeworld) ??
     state.bodies[0];
   const thumbs = useMemo(() => getCachedPartThumbnails(), []);
+  const sporeThumbs = useMemo(
+    () => (mode === 'ship' ? getCachedSporeBlockThumbnails() : {}),
+    [mode]
+  );
 
   // Ship Snap-Tree state (with Undo / Redo, Symmetry, Per-Propellant Tanks & Livery)
+  const [leftPaletteTab, setLeftPaletteTab] = useState<'sculpt' | 'modules'>('sculpt');
+  const [selectedHullBlockId, setSelectedHullBlockId] = useState<string | null>(null);
+  const [gizmoMode, setGizmoMode] = useState<SporeGizmoMode>('translate');
   const [hullId, setHullId] = useState<ShipClassId>('shuttle');
   const [shipName, setShipName] = useState('Expedition Mk II');
   const [activeDesignId, setActiveDesignId] = useState<string>('custom-shuttle-draft');
@@ -181,6 +202,7 @@ export function DesignerDrydockModal({
       });
       setHullId(prevTree.rootHullId);
       setSelectedNodeId(null);
+      setSelectedHullBlockId(null);
       return u.slice(0, -1);
     });
   }, []);
@@ -195,6 +217,7 @@ export function DesignerDrydockModal({
       });
       setHullId(nextTree.rootHullId);
       setSelectedNodeId(null);
+      setSelectedHullBlockId(null);
       return r.slice(0, -1);
     });
   }, []);
@@ -265,10 +288,11 @@ export function DesignerDrydockModal({
   const [dragPayload, setDragPayload] = useState<ActiveDragPayload | null>(null);
   const [snapTarget, setSnapTarget] = useState<SnapBadgeState | null>(null);
   const dragRef = useRef<{
-    kind: 'ship' | 'station';
+    kind: 'ship' | 'station' | 'hull_block';
     partId: string;
     label: string;
     category?: ShipSlotCategory;
+    mirrorX?: boolean;
     startX: number;
     startY: number;
     dragging: boolean;
@@ -307,6 +331,74 @@ export function DesignerDrydockModal({
     () => (selectedNodeId ? assemblyTree.nodes.find((n) => n.id === selectedNodeId) ?? null : null),
     [assemblyTree.nodes, selectedNodeId]
   );
+
+  const hullBlocks = useMemo(
+    () => (mode === 'ship' ? ensureSporeHullBlocks(assemblyTree) : []),
+    [mode, assemblyTree]
+  );
+
+  const selectedHullBlock = useMemo(
+    () => (selectedHullBlockId ? hullBlocks.find((b) => b.id === selectedHullBlockId) ?? null : null),
+    [hullBlocks, selectedHullBlockId]
+  );
+
+  const handleCommitHullBlockTransform = useCallback(
+    (blockId: string, patch: HullBlockTransformPatch) => {
+      commitTree(updateSporeHullBlock(assemblyTree, blockId, patch));
+    },
+    [assemblyTree, commitTree]
+  );
+
+  const handleDuplicateSelectedBlock = useCallback(() => {
+    if (!selectedHullBlockId) return;
+    const { tree: next, addedId } = duplicateSporeHullBlock(assemblyTree, selectedHullBlockId);
+    if (!addedId) return;
+    commitTree(next);
+    setSelectedHullBlockId(addedId);
+    flashToast('Cloned hull block');
+  }, [assemblyTree, selectedHullBlockId, commitTree, flashToast]);
+
+  const handleRemoveHullBlock = useCallback(
+    (blockId: string) => {
+      if (hullBlocks.length <= 1) {
+        flashToast('At least 1 hull block is required');
+        return;
+      }
+      commitTree(removeSporeHullBlock(assemblyTree, blockId));
+      if (selectedHullBlockId === blockId) setSelectedHullBlockId(null);
+      flashToast('Removed hull block');
+    },
+    [assemblyTree, hullBlocks.length, selectedHullBlockId, commitTree, flashToast]
+  );
+
+  // Spore hull sculptor hotkeys: W (Move) / S (Stretch) / R (Rotate) / D (Clone) / Del / Esc
+  useEffect(() => {
+    if (mode !== 'ship') return;
+    const onSculptKey = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      const k = e.key.toLowerCase();
+      if (k === 'w') {
+        setGizmoMode('translate');
+      } else if (k === 's') {
+        setGizmoMode('scale');
+      } else if (k === 'r') {
+        setGizmoMode('rotate');
+      } else if (k === 'd' && selectedHullBlockId) {
+        e.preventDefault();
+        handleDuplicateSelectedBlock();
+      } else if ((e.key === 'Delete' || e.key === 'Backspace') && selectedHullBlockId) {
+        e.preventDefault();
+        handleRemoveHullBlock(selectedHullBlockId);
+      } else if (e.key === 'Escape' && selectedHullBlockId) {
+        e.stopPropagation();
+        setSelectedHullBlockId(null);
+      }
+    };
+    window.addEventListener('keydown', onSculptKey);
+    return () => window.removeEventListener('keydown', onSculptKey);
+  }, [mode, selectedHullBlockId, handleDuplicateSelectedBlock, handleRemoveHullBlock]);
 
   const eligibleRefitFleets = useMemo(
     () =>
@@ -456,6 +548,7 @@ export function DesignerDrydockModal({
           partId: dr.partId,
           label: dr.label,
           category: dr.category,
+          mirrorX: dr.mirrorX,
           clientX: e.clientX,
           clientY: e.clientY,
         });
@@ -473,7 +566,17 @@ export function DesignerDrydockModal({
 
       if (!dr.dragging) {
         // Fast click-to-install fallback
-        if (dr.kind === 'ship' && dr.category) {
+        if (dr.kind === 'hull_block') {
+          const { tree: next, addedId } = addSporeHullBlock(assemblyTree, {
+            kind: dr.partId as SporeHullBlockKind,
+            mirrorX: dr.mirrorX,
+          });
+          commitTree(next);
+          setSelectedHullBlockId(addedId);
+          setSelectedNodeId(null);
+          setSelectedHardpointId(null);
+          flashToast(`Added ${dr.label}`);
+        } else if (dr.kind === 'ship' && dr.category) {
           installShipPart(dr.category, dr.partId, dr.label);
         } else if (dr.kind === 'station') {
           installStationBay(dr.partId as StationBayId, dr.label);
@@ -482,7 +585,18 @@ export function DesignerDrydockModal({
       }
 
       if (snap) {
-        if (dr.kind === 'ship' && dr.category) {
+        if (dr.kind === 'hull_block' && snap.surfacePos) {
+          const { tree: next, addedId } = addSporeHullBlock(assemblyTree, {
+            kind: dr.partId as SporeHullBlockKind,
+            position: snap.surfacePos,
+            mirrorX: dr.mirrorX,
+          });
+          commitTree(next);
+          setSelectedHullBlockId(addedId);
+          setSelectedNodeId(null);
+          setSelectedHardpointId(null);
+          flashToast(dr.mirrorX ? `Snapped ${dr.label} (Mirror X)` : `Snapped ${dr.label}`);
+        } else if (dr.kind === 'ship' && dr.category) {
           installShipPart(dr.category, dr.partId, dr.label, snap.hardpointId, snap.parentId);
         } else if (dr.kind === 'station') {
           installStationBay(dr.partId as StationBayId, dr.label, snap.hardpointId);
@@ -498,14 +612,15 @@ export function DesignerDrydockModal({
       window.removeEventListener('pointerup', onUp);
       window.removeEventListener('pointercancel', onUp);
     };
-  }, [installShipPart, installStationBay]);
+  }, [installShipPart, installStationBay, assemblyTree, commitTree, flashToast]);
 
   const startDrag = (
     e: React.PointerEvent,
-    kind: 'ship' | 'station',
+    kind: 'ship' | 'station' | 'hull_block',
     partId: string,
     label: string,
-    category?: ShipSlotCategory
+    category?: ShipSlotCategory,
+    mirrorX?: boolean
   ) => {
     if (e.button !== 0) return;
     e.preventDefault();
@@ -514,6 +629,7 @@ export function DesignerDrydockModal({
       partId,
       label,
       category,
+      mirrorX,
       startX: e.clientX,
       startY: e.clientY,
       dragging: false,
@@ -556,11 +672,18 @@ export function DesignerDrydockModal({
     setShipName(built.name);
     setActiveRoleTemplate(templateId);
     setActiveDesignId(`custom-${templateId}-${Date.now()}`);
-    commitTree(built.tree);
+    commitTree({
+      ...built.tree,
+      hullBlocks:
+        built.tree.hullBlocks && built.tree.hullBlocks.length > 0
+          ? built.tree.hullBlocks
+          : createDefaultSporeHull(built.hullId),
+    });
     setPropellantTanksT(built.propellantTanksT);
     const total = Object.values(built.propellantTanksT).reduce((s, v) => s + (v ?? 0), 0);
     if (total > 0) setFuelMassT(total);
     setSelectedNodeId(null);
+    setSelectedHullBlockId(null);
     setActiveEngineMode('auto');
     flashToast(`Loaded ${built.template.label} template`);
   }, [player.unlockedTechs, assemblyTree.paint, commitTree, flashToast]);
@@ -571,7 +694,20 @@ export function DesignerDrydockModal({
     setActiveDesignId(d.id);
     setActiveRoleTemplate(d.roleTemplate);
     const loadedTree = d.assembly
-      ? { ...d.assembly, nodes: d.assembly.nodes.map((n) => ({ ...n })), paint: { ...d.assembly.paint } }
+      ? {
+          ...d.assembly,
+          nodes: d.assembly.nodes.map((n) => ({ ...n })),
+          paint: { ...d.assembly.paint },
+          hullBlocks:
+            d.assembly.hullBlocks && d.assembly.hullBlocks.length > 0
+              ? d.assembly.hullBlocks.map((b) => ({
+                  ...b,
+                  position: [b.position[0], b.position[1], b.position[2]] as [number, number, number],
+                  rotation: [b.rotation[0], b.rotation[1], b.rotation[2]] as [number, number, number],
+                  scale: [b.scale[0], b.scale[1], b.scale[2]] as [number, number, number],
+                }))
+              : createDefaultSporeHull(d.hullId),
+        }
       : buildLegacyShipAssembly(d, { ...DEFAULT_PAINT_LIVERY, accentHex: player.colorHex || '#38bdf8' });
     commitTree(loadedTree);
     const loadedFuel = d.propulsion?.fuelMassT ?? HULL_PROPULSION_DEFAULTS[d.hullId].defaultFuelMassT;
@@ -582,6 +718,7 @@ export function DesignerDrydockModal({
         : computePropellantMixDefaults(d.fuelManifest ?? ['gas', 'oxygen'], loadedFuel)
     );
     setSelectedNodeId(null);
+    setSelectedHullBlockId(null);
     setActiveEngineMode('auto');
   }, [player.colorHex, commitTree]);
 
@@ -592,6 +729,7 @@ export function DesignerDrydockModal({
     setActiveRoleTemplate(undefined);
     commitTree(fresh);
     setSelectedNodeId(null);
+    setSelectedHullBlockId(null);
     flashToast('New blank blueprint initialized');
   }, [hullId, assemblyTree.paint, commitTree, flashToast]);
 
@@ -685,11 +823,25 @@ export function DesignerDrydockModal({
           activeSymmetry={activeSymmetry}
           activeEngineMode={activeEngineMode}
           selectedNodeId={selectedNodeId}
-          onSelectNode={setSelectedNodeId}
+          onSelectNode={(nId) => {
+            setSelectedNodeId(nId);
+            if (nId) setSelectedHullBlockId(null);
+          }}
           onRemoveNode={(nodeId) => {
             commitTree(removeAssemblyNode(assemblyTree, nodeId));
             if (selectedNodeId === nodeId) setSelectedNodeId(null);
           }}
+          selectedHullBlockId={mode === 'ship' ? selectedHullBlockId : null}
+          gizmoMode={gizmoMode}
+          onSelectHullBlock={(bId) => {
+            setSelectedHullBlockId(bId);
+            if (bId) {
+              setSelectedNodeId(null);
+              setSelectedHardpointId(null);
+            }
+          }}
+          onCommitHullBlockTransform={handleCommitHullBlockTransform}
+          onRemoveHullBlock={handleRemoveHullBlock}
           stationChassis={stationChassis}
           stationBays={stationBays}
           stationSpinRadiusM={stationSpinRadiusM}
@@ -705,7 +857,7 @@ export function DesignerDrydockModal({
 
       {/* Floating Interactive Snap-Tree Toolbar (Ship Mode) */}
       {mode === 'ship' && (
-        <div className="pointer-events-none fixed top-[52px] left-0 right-0 z-30">
+        <div className="pointer-events-none fixed top-[58px] left-0 right-0 z-30 flex flex-col items-center gap-1.5">
           <DesignerToolbar
             hullId={hullId}
             hullConfig={assemblyTree.hullConfig}
@@ -731,16 +883,35 @@ export function DesignerDrydockModal({
               setSelectedNodeId(null);
             }}
           />
+          {selectedHullBlock && (
+            <SporeBlockInspector
+              block={selectedHullBlock}
+              blockCount={hullBlocks.length}
+              gizmoMode={gizmoMode}
+              onChangeGizmoMode={setGizmoMode}
+              onUpdateBlock={(patch) =>
+                commitTree(updateSporeHullBlock(assemblyTree, selectedHullBlock.id, patch))
+              }
+              onDuplicate={handleDuplicateSelectedBlock}
+              onDelete={() => handleRemoveHullBlock(selectedHullBlock.id)}
+              onDeselect={() => setSelectedHullBlockId(null)}
+            />
+          )}
         </div>
       )}
 
       {/* Floating Emerald SNAP / INSTALL Badge Directly Below Active 3D Collar */}
       {dragPayload && snapTarget && (
         <div
-          style={{ left: snapTarget.x, top: snapTarget.y + 34 }}
+          style={{
+            left: snapTarget.x,
+            top: snapTarget.hardpointId === 'hull_surface' ? snapTarget.y + 72 : snapTarget.y + 34,
+          }}
           className="pointer-events-none fixed -translate-x-1/2 z-50 px-2.5 py-1 rounded-sm border border-ok/85 bg-[#0a2d24]/95 shadow-[0_0_16px_rgba(16,185,129,0.5)] font-mono text-[10px] font-semibold tracking-[0.06em] text-ok whitespace-nowrap"
         >
-          SNAP / INSTALL · {snapTarget.label.toUpperCase()}
+          {snapTarget.hardpointId === 'hull_surface'
+            ? `SNAP TO HULL${dragPayload.mirrorX ? ' · MIRROR X' : ''}`
+            : `SNAP / INSTALL · ${snapTarget.label.toUpperCase()}`}
         </div>
       )}
 
@@ -750,14 +921,15 @@ export function DesignerDrydockModal({
           style={{ left: dragPayload.clientX + 14, top: dragPayload.clientY + 14 }}
           className="pointer-events-none fixed z-50 flex items-center gap-2 px-2 py-1.5 rounded-sm border border-signal/70 bg-[rgb(8_16_28/0.92)] shadow-zk-2 backdrop-blur-sm"
         >
-          {thumbs[dragPayload.kind === 'station' ? `bay:${dragPayload.partId}` : dragPayload.partId] && (
-            <img
-              src={thumbs[dragPayload.kind === 'station' ? `bay:${dragPayload.partId}` : dragPayload.partId]}
-              alt=""
-              className="size-8 object-contain"
-              draggable={false}
-            />
-          )}
+          {(() => {
+            const url =
+              dragPayload.kind === 'hull_block'
+                ? sporeThumbs[dragPayload.partId]
+                : thumbs[dragPayload.kind === 'station' ? `bay:${dragPayload.partId}` : dragPayload.partId];
+            return url ? (
+              <img src={url} alt="" className="size-8 object-contain" draggable={false} />
+            ) : null;
+          })()}
           <span className="font-mono text-[10px] text-ink whitespace-nowrap">{dragPayload.label}</span>
         </div>
       )}
@@ -822,14 +994,57 @@ export function DesignerDrydockModal({
 
       {/* Left Floating Modules & Components 3D Thumbnail Palette */}
       <aside className="pointer-events-auto zk-glass fixed left-3 top-[60px] bottom-[68px] z-20 w-[256px] max-w-[30vw] rounded-md border border-rim/90 bg-[rgb(6_10_18/0.86)] backdrop-blur-md shadow-zk-2 flex flex-col overflow-hidden">
-        <div className="shrink-0 px-3 py-2 border-b border-line flex items-center justify-between">
-          <span className="font-mono text-[10px] font-semibold uppercase tracking-[0.07em] text-ink">
-            {mode === 'ship' ? 'Modules & Components' : 'Station Bay Modules'}
-          </span>
-        </div>
+        {mode === 'ship' ? (
+          <div className="shrink-0 p-1.5 border-b border-line grid grid-cols-2 gap-1 bg-[rgb(4_8_16/0.6)]">
+            <button
+              type="button"
+              onClick={() => setLeftPaletteTab('sculpt')}
+              className={cx(
+                'h-7 rounded-xs font-mono text-[9.5px] font-semibold uppercase tracking-[0.06em] border cursor-pointer transition-colors',
+                leftPaletteTab === 'sculpt'
+                  ? 'border-signal/70 bg-signal/18 text-signal'
+                  : 'border-transparent text-ink-3 hover:text-ink hover:bg-fill-1'
+              )}
+            >
+              Hull Sculpt
+            </button>
+            <button
+              type="button"
+              onClick={() => setLeftPaletteTab('modules')}
+              className={cx(
+                'h-7 rounded-xs font-mono text-[9.5px] font-semibold uppercase tracking-[0.06em] border cursor-pointer transition-colors',
+                leftPaletteTab === 'modules'
+                  ? 'border-signal/70 bg-signal/18 text-signal'
+                  : 'border-transparent text-ink-3 hover:text-ink hover:bg-fill-1'
+              )}
+            >
+              Modules
+            </button>
+          </div>
+        ) : (
+          <div className="shrink-0 px-3 py-2 border-b border-line flex items-center justify-between">
+            <span className="font-mono text-[10px] font-semibold uppercase tracking-[0.07em] text-ink">
+              Station Bay Modules
+            </span>
+          </div>
+        )}
 
         <div className="flex-1 min-h-0 overflow-y-auto p-2 flex flex-col gap-2">
-          {mode === 'ship' && (
+          {mode === 'ship' && leftPaletteTab === 'sculpt' && (
+            <SporeHullPalette
+              thumbnails={sporeThumbs}
+              blockCount={hullBlocks.length}
+              onStartDragHullBlock={(e, kind, label, defaultMirrorX) =>
+                startDrag(e, 'hull_block', kind, label, undefined, defaultMirrorX)
+              }
+              onResetHull={() => {
+                commitTree(resetSporeHullBlocks(assemblyTree));
+                setSelectedHullBlockId(null);
+                flashToast('Hull reset to default sculpture');
+              }}
+            />
+          )}
+          {mode === 'ship' && leftPaletteTab === 'modules' && (
             <BlueprintLibraryBar
               savedDesigns={state.shipDesigns}
               activeDesignId={activeDesignId}
@@ -850,6 +1065,7 @@ export function DesignerDrydockModal({
             />
           )}
           {mode === 'ship' ? (
+            leftPaletteTab === 'modules' &&
             SHIP_PALETTE_CATEGORIES.map((cat) => {
               const isOpen = !collapsed[cat];
               return (
@@ -1083,7 +1299,12 @@ export function DesignerDrydockModal({
                   onClick={() => {
                     setHullId(hull.id);
                     setShipName(`${hull.label} Mk II`);
-                    commitTree({ ...assemblyTree, rootHullId: hull.id });
+                    setSelectedHullBlockId(null);
+                    commitTree({
+                      ...assemblyTree,
+                      rootHullId: hull.id,
+                      hullBlocks: createDefaultSporeHull(hull.id),
+                    });
                     handleChangeFuelMassT(HULL_PROPULSION_DEFAULTS[hull.id].defaultFuelMassT);
                   }}
                   title={`${hull.label} (${b})`}
