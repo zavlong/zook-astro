@@ -58,14 +58,14 @@ export function evalOrbitalCloudMacro(
   const adv = rotY3(localDir, timeSec.mul(zonalSpeed));
 
   const seedVec = vec3(seedShift, seedShift.mul(-0.42), seedShift.mul(0.71));
-  const s1 = adv.mul(3.6).add(seedVec).add(vec3(0.0, timeSec.mul(0.009), timeSec.mul(-0.007)));
+  const s1 = adv.mul(3.6).add(seedVec).add(vec3(0.0, timeSec.mul(0.003), timeSec.mul(-0.0022)));
   const w1 = vec3(
     noise3(s1).sub(0.5),
     noise3(s1.add(vec3(5.2, -3.1, 4.7))).sub(0.5),
     noise3(s1.add(vec3(-4.4, 2.8, -5.3))).sub(0.5)
   );
   const curl1 = cross(adv, w1);
-  const s2 = adv.mul(8.4).add(curl1.mul(2.15)).add(seedVec.mul(1.6)).add(vec3(timeSec.mul(-0.013), timeSec.mul(0.006), timeSec.mul(0.016)));
+  const s2 = adv.mul(8.4).add(curl1.mul(2.15)).add(seedVec.mul(1.6)).add(vec3(timeSec.mul(-0.0045), timeSec.mul(0.002), timeSec.mul(0.0055)));
   const w2 = vec3(
     noise3(s2).sub(0.5),
     noise3(s2.add(vec3(3.7, -6.1, 2.9))).sub(0.5),

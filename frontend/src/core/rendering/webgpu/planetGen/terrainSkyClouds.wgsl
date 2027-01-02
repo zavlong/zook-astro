@@ -61,10 +61,10 @@ fn sampleWeatherMap2D(
 ) -> vec4<f32> {
   let wUvA = pXzKm / 44.0 + vec2<f32>(-windDriftKm.x, windDriftKm.y) * (0.55 / 44.0) + seedOff.xz;
   let wUvB = pXzKm / 39.0 + vec2<f32>(-windDriftKm.x, windDriftKm.y) * (0.38 / 39.0)
-    + vec2<f32>(0.41, -0.27) + vec2<f32>(windEN.y, windEN.x) * (timeSec * 0.00055) + seedOff.zx;
+    + vec2<f32>(0.41, -0.27) + vec2<f32>(windEN.y, windEN.x) * (timeSec * 0.000055) + seedOff.zx;
   let wA = textureSampleLevel(cloudWeatherTex2D, cloudNoiseSampler, wUvA, 0.0);
   let wB = textureSampleLevel(cloudWeatherTex2D, cloudNoiseSampler, wUvB, 0.0);
-  let phaseW = 0.5 + 0.5 * sin(timeSec * (0.048 + eddyStr * 0.055) + wA.b * 6.28318 + wB.a * 3.14159);
+  let phaseW = 0.5 + 0.5 * sin(timeSec * (0.0048 + eddyStr * 0.0055) + wA.b * 6.28318 + wB.a * 3.14159);
   let covField = mix(wA.r, wB.g, phaseW) * 0.72 + max(wA.r, wB.g) * 0.28;
   let topMod = mix(wA.b, wB.b, phaseW);
   let typeBias = mix(wA.b, wB.a, phaseW * 0.5);
@@ -126,10 +126,10 @@ fn sampleVolCloudDensity(
   var curlMacro = vec3<f32>(0.0);
   if (detailed) {
     let curlMacroUv = vec3<f32>(pS.x / 10.5, hFrac * 0.85, pS.z / 10.5)
-      + vec3<f32>(windEN.y, 0.14, windEN.x) * (timeSec * (0.011 + eddyStr * 0.016)) + seedOff;
+      + vec3<f32>(windEN.y, 0.14, windEN.x) * (timeSec * (0.0011 + eddyStr * 0.0016)) + seedOff;
     curlMacro = textureSampleLevel(cloudCurlTex3D, cloudNoiseSampler, curlMacroUv, 0.0).xyz * 2.0 - 1.0;
   }
-  let boilShiftY = -updraftSpeed * timeSec * (1.0 - iceFrac * 0.75);
+  let boilShiftY = -updraftSpeed * (timeSec * 0.015) * (1.0 - iceFrac * 0.75);
 
   // Local ice glaciation (cold worlds or freezing tops of tall cumulonimbus anvils).
   let localIce = clamp(iceFrac + smoothstep(0.66, 0.96, hFracEff) * anvilW * 0.75, 0.0, 1.0);
@@ -163,7 +163,7 @@ fn sampleVolCloudDensity(
   // High-res 64³ Worley cauliflower detail + gentle micro-curl roiling along crisp rims.
   let detailLod = 1.0 - smoothstep(20.0, 44.0, horizDistKm);
   let curlMicroUv = vec3<f32>(pS.x / 3.8, hFrac * 1.4, pS.z / 3.8)
-    + vec3<f32>(-windEN.x * 0.4, -updraftSpeed * 1.2, windEN.y * 0.4) * timeSec + seedOff * 1.9;
+    + vec3<f32>(-windEN.x * 0.008, -updraftSpeed * 0.015, windEN.y * 0.008) * timeSec + seedOff * 1.9;
   let curlMicro = textureSampleLevel(cloudCurlTex3D, cloudNoiseSampler, curlMicroUv, 0.0).xyz * 2.0 - 1.0;
 
   let detPeriod = 1.05 / max(turbScale, 0.65);
@@ -277,7 +277,7 @@ fn evalVolumetricSkyClouds(
   let windLen = length(windRawEN);
   let windEN = select(vec2<f32>(0.91, 0.41), windRawEN / max(windLen, 1e-4), windLen > 0.05);
   let windStr = clamp(windStrRaw, 0.0, 2.0);
-  let windDriftKm = windEN * (timeSec * (0.045 + windStr * 0.16));
+  let windDriftKm = windEN * (timeSec * (0.0022 + windStr * 0.0075));
   let camOff = vec3<f32>(camEastKm * 0.15 - windDriftKm.x, 0.0, camNorthKm * 0.15 + windDriftKm.y);
   let seedOff = vec3<f32>(
     fract(f32(seed) * 0.0173),
@@ -429,14 +429,14 @@ fn evalVolumetricSkyClouds(
       cloudCurlTex3D,
       cloudNoiseSampler,
       vec3<f32>(cirPos.x / 28.0, 0.35, cirPos.z / 28.0)
-        + vec3<f32>(windEN.y, 0.04, windEN.x) * (timeSec * 0.006) + seedOff * 1.4,
+        + vec3<f32>(windEN.y, 0.04, windEN.x) * (timeSec * 0.0006) + seedOff * 1.4,
       0.0
     ).xy * 2.0 - 1.0;
     let cirCurlB = textureSampleLevel(
       cloudCurlTex3D,
       cloudNoiseSampler,
       vec3<f32>(cirPos.x / 12.0, 0.62, cirPos.z / 12.0)
-        + vec3<f32>(-windEN.x, 0.06, windEN.y) * (timeSec * 0.011) + seedOff * 2.7,
+        + vec3<f32>(-windEN.x, 0.06, windEN.y) * (timeSec * 0.0011) + seedOff * 2.7,
       0.0
     ).xy * 2.0 - 1.0;
     let warpedCir = cirPos.xz + cirCurlA * 1.45 + cirCurlB * 0.35;
