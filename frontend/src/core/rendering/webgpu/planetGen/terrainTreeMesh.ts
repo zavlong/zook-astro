@@ -359,6 +359,47 @@ function pushSimpleLeafRosette(
   }
 }
 
+/**
+ * Attaches a 2-card crossed/cupped Q0 conifer foliage spray directly along a wooden bough
+ * so the horizontal `+U` pine-shoot stem aligns with `tip - root` and clothes the branch in 3D.
+ */
+function pushConiferBoughCards(
+  verts: number[], inds: number[], root: V3, tip: V3, halfWidth: number, crownCenter: V3, ao: number
+): void {
+  const delta = sub3(tip, root);
+  const len = Math.hypot(delta[0], delta[1], delta[2]);
+  if (len < 1e-4) return;
+  const dir: V3 = [delta[0] / len, delta[1] / len, delta[2] / len];
+  const ref: V3 = Math.abs(dir[1]) > 0.92 ? [1, 0, 0] : [0, 1, 0];
+  const lat = norm3(cross3(ref, dir));
+  const upOrtho = norm3(cross3(dir, lat));
+  const center = mix3(root, tip, 0.56);
+  const halfLen = Math.max(len * 0.64, halfWidth * 0.85);
+  // Card 1: broad gently cupped bough canopy fan
+  const up1 = norm3([lat[0] * 0.92 + upOrtho[0] * 0.39, lat[1] * 0.92 + upOrtho[1] * 0.39, lat[2] * 0.92 + upOrtho[2] * 0.39]);
+  // Card 2: rolled cross-plane for 3D silhouette fullness from every camera angle
+  const up2 = norm3([-lat[0] * 0.45 + upOrtho[0] * 0.89, -lat[1] * 0.45 + upOrtho[1] * 0.89, -lat[2] * 0.45 + upOrtho[2] * 0.89]);
+  pushLeafCard(verts, inds, center, dir, up1, halfLen, halfWidth, crownCenter, ao, 0, 0);
+  pushLeafCard(verts, inds, center, dir, up2, halfLen * 0.94, halfWidth * 0.88, crownCenter, Math.min(1, ao + 0.05), 0, 0);
+}
+
+/** Simplified single Q0 conifer bough quad card aligned along `tip - root` for LOD1. */
+function pushSimpleConiferBoughCard(
+  verts: number[], inds: number[], root: V3, tip: V3, halfWidth: number, crownCenter: V3, ao: number
+): void {
+  const delta = sub3(tip, root);
+  const len = Math.hypot(delta[0], delta[1], delta[2]);
+  if (len < 1e-4) return;
+  const dir: V3 = [delta[0] / len, delta[1] / len, delta[2] / len];
+  const ref: V3 = Math.abs(dir[1]) > 0.92 ? [1, 0, 0] : [0, 1, 0];
+  const lat = norm3(cross3(ref, dir));
+  const upOrtho = norm3(cross3(dir, lat));
+  const center = mix3(root, tip, 0.56);
+  const halfLen = Math.max(len * 0.64, halfWidth * 0.85);
+  const up = norm3([lat[0] * 0.84 + upOrtho[0] * 0.54, lat[1] * 0.84 + upOrtho[1] * 0.54, lat[2] * 0.84 + upOrtho[2] * 0.54]);
+  pushSimpleLeafCard(verts, inds, center, dir, up, halfLen, halfWidth, crownCenter, ao, 0, 0);
+}
+
 function pushConeTier(
   verts: number[], inds: number[], y0: number, y1: number, r: number, sides: number, rot: number, ao0: number, ao1: number
 ): void {
@@ -457,24 +498,47 @@ function buildArchetypeLod0(verts: number[], inds: number[], archId: number): vo
       const tr = (0.21 - tier * 0.025) * wMul;
       const tC = quadBez3(tP0, tP1, tP2, clamp01((ty + 0.01) / 0.97));
       const bN = tier >= 5 ? 4 : 5;
-      if (tier <= 5) {
-        for (let b = 0; b < bN; b++) {
-          const ba = rot + tier * 0.62 + (b / bN) * TAU;
-          const ca = Math.cos(ba), sa = Math.sin(ba);
-          const bMid: V3 = [tC[0] + ca * tr * 0.54, tC[1] - 0.044, tC[2] + sa * tr * 0.54];
-          const bEnd: V3 = [tC[0] + ca * tr, tC[1] - 0.056, tC[2] + sa * tr];
+      const crownCenter: V3 = [lean * 0.5, 0.52, 0];
+      const tierAo = 0.52 + tier * 0.07;
+      for (let b = 0; b < bN; b++) {
+        const ba = rot + tier * 0.62 + (b / bN) * TAU;
+        const ca = Math.cos(ba), sa = Math.sin(ba);
+        const droop = tier >= 6 ? -0.012 : -0.056 + tier * 0.006;
+        const bMid: V3 = [tC[0] + ca * tr * 0.54, tC[1] + droop * 0.78, tC[2] + sa * tr * 0.54];
+        const bEnd: V3 = [tC[0] + ca * tr, tC[1] + droop, tC[2] + sa * tr];
+        if (tier <= 5) {
           pushBezLimb(verts, inds, tC, bMid, bEnd, Math.max(0.0038, 0.0085 - tier * 0.0009), 0.0018, 3, { sides: 5, ao0: 0.56, ao1: 0.84, capTip: true });
-          if (tier <= 3) {
-            for (const sgn of [-1, 1]) {
-              const lx = -sa * sgn * 0.056 * wMul, lz = ca * sgn * 0.056 * wMul;
-              const sEnd: V3 = [bMid[0] + lx + ca * 0.032, bMid[1] - 0.012, bMid[2] + lz + sa * 0.032];
-              pushBezLimb(verts, inds, bMid, mix3(bMid, sEnd, 0.5), sEnd, 0.0042, 0.0018, 2, { sides: 4, ao0: 0.66, ao1: 0.86, capTip: true });
-            }
+        }
+        // Align Q0 foliage sprays directly along every wooden bough (+U outward from trunk)
+        const boughW = Math.max(0.058, (0.118 - tier * 0.009) * wMul);
+        pushConiferBoughCards(verts, inds, tC, bEnd, boughW, crownCenter, tierAo);
+        if (tier <= 2) {
+          for (const sgn of [-1, 1]) {
+            const lx = -sa * sgn * 0.056 * wMul, lz = ca * sgn * 0.056 * wMul;
+            const sEnd: V3 = [bMid[0] + lx + ca * 0.032, bMid[1] - 0.012, bMid[2] + lz + sa * 0.032];
+            pushBezLimb(verts, inds, bMid, mix3(bMid, sEnd, 0.5), sEnd, 0.0042, 0.0018, 2, { sides: 4, ao0: 0.66, ao1: 0.86, capTip: true });
+            pushConiferBoughCards(verts, inds, bMid, sEnd, boughW * 0.62, crownCenter, Math.min(1, tierAo + 0.04));
           }
         }
       }
-      pushLeafRosette(verts, inds, tC, tr * 0.82, Math.max(0.08, (0.165 - tier * 0.012) * wMul), Math.max(0.075, 0.12 - tier * 0.005), Math.max(3, 7 - tier), -0.46 + tier * 0.04, rot + tier * 0.48, [lean * 0.5, 0.52, 0], 0.52 + tier * 0.07, 0, 0);
     }
+    // Tight apical needle tuft clothing the upper trunk (y = 0.84..1.00) so there is no bare tip
+    const apexBase = quadBez3(tP0, tP1, tP2, 0.91);
+    const apexCenter: V3 = [lean * 0.85, 0.88, 0];
+    for (let i = 0; i < 4; i++) {
+      const a = rot + 0.38 + (i / 4) * TAU;
+      const tip: V3 = [apexBase[0] + Math.cos(a) * 0.072 * wMul, Math.min(0.99, apexBase[1] + 0.050), apexBase[2] + Math.sin(a) * 0.072 * wMul];
+      pushConiferBoughCards(verts, inds, apexBase, tip, 0.048 * wMul, apexCenter, 0.90);
+    }
+    const tipBase = quadBez3(tP0, tP1, tP2, 0.97);
+    for (let i = 0; i < 3; i++) {
+      const a = rot + 1.05 + (i / 3) * TAU;
+      const tip: V3 = [tipBase[0] + Math.cos(a) * 0.038 * wMul, Math.min(0.995, tipBase[1] + 0.066), tipBase[2] + Math.sin(a) * 0.038 * wMul];
+      pushConiferBoughCards(verts, inds, tipBase, tip, 0.036 * wMul, apexCenter, 0.94);
+    }
+    // Crossed vertical leader cards (+U pointing straight UP along the apical spire)
+    pushLeafCard(verts, inds, [lean, 0.955, 0], [0, 1, 0], [1, 0, 0], 0.052, 0.038 * wMul, apexCenter, 0.96, 0, 0);
+    pushLeafCard(verts, inds, [lean, 0.955, 0], [0, 1, 0], [0, 0, 1], 0.052, 0.038 * wMul, apexCenter, 0.96, 0, 0);
   } else if (biome === 1) {
     // Temperate broadleaf (Q1): slender sinuous trunk, tight fluted buttresses, graceful arching primary + secondary limbs
     const forkH = v === 2 ? 0.34 : v === 1 ? 0.46 : 0.42;
@@ -536,7 +600,7 @@ function buildArchetypeLod0(verts: number[], inds: number[], archId: number): vo
           const a = rot + 0.4 + (i / 4) * TAU, ca = Math.cos(a), sa = Math.sin(a);
           const u0: V3 = [leanX * 0.62, 0.45, 0.01], uMid: V3 = [u0[0] + ca * 0.13, 0.52, u0[2] + sa * 0.13], uTip: V3 = [u0[0] + ca * 0.24, 0.53 + (i % 2) * 0.04, u0[2] + sa * 0.24];
           pushBezLimb(verts, inds, u0, uMid, uTip, r0 * 0.28, 0.004, 4, { sides: 6, ao0: 0.58, ao1: 0.80, capTip: true });
-          pushLeafRosette(verts, inds, uTip, 0.08, 0.15, 0.125, 4, -0.25, a, [leanX, 0.62, 0], 0.66, 0, 1);
+          pushLeafRosette(verts, inds, uTip, 0.08, 0.15, 0.125, 4, 0.92, a, [leanX, 0.62, 0], 0.66, 0, 1);
         }
       }
       for (let i = 0; i < 5; i++) {
@@ -550,7 +614,7 @@ function buildArchetypeLod0(verts: number[], inds: number[], archId: number): vo
           const sEnd: V3 = [s0[0] + Math.cos(a2) * 0.13, s0[1] + 0.085, s0[2] + Math.sin(a2) * 0.13];
           pushBezLimb(verts, inds, s0, mix3(s0, sEnd, 0.5), sEnd, r0 * 0.18, 0.0030, 3, { sides: 6, ao0: 0.74, ao1: 0.90, capTip: true });
         }
-        pushLeafRosette(verts, inds, bEnd, 0.095, 0.165, 0.135, 5, -0.18, a, [leanX, topY + 0.02, 0], 0.80, 0, 1);
+        pushLeafRosette(verts, inds, bEnd, 0.095, 0.165, 0.135, 5, 0.85, a, [leanX, topY + 0.02, 0], 0.80, 0, 1);
       }
       pushLeafRosette(verts, inds, [leanX, topY + 0.13, 0], 0.14, 0.18, 0.14, 6, 0.48, rot + 0.25, [leanX, topY + 0.02, 0], 0.90, 0, 1);
       pushLeafRosette(verts, inds, [leanX, topY + 0.21, 0], 0.075, 0.16, 0.13, 4, 0.78, rot + 0.65, [leanX, topY + 0.02, 0], 0.96, 0, 1);
@@ -611,11 +675,24 @@ function buildArchetypeLod1(verts: number[], inds: number[], archId: number): vo
   if (biome === 0) {
     const lean = v === 2 ? 0.06 : 0;
     const wMul = v === 1 ? 1.2 : 1;
+    const crownCenter: V3 = [lean * 0.5, 0.56, 0];
     pushTaperedLimb(verts, inds, [0, 0, 0], [lean, 0.88, 0], 0.044, 0.016, 8, 0.42, 0.80);
-    pushSimpleLeafRosette(verts, inds, [lean * 0.34, 0.34, 0], 0.16 * wMul, 0.25 * wMul, 0.22, 3, -0.45, rot, [lean * 0.5, 0.52, 0], 0.60, 0, 0);
-    pushSimpleLeafRosette(verts, inds, [lean * 0.60, 0.60, 0], 0.10 * wMul, 0.21 * wMul, 0.20, 3, -0.42, rot + 0.52, [lean * 0.5, 0.56, 0], 0.78, 0, 0);
-    pushSimpleLeafCard(verts, inds, [lean * 0.82, 0.82, 0], [1, 0, 0], [0, 1, 0], 0.16 * wMul, 0.18, [lean * 0.5, 0.62, 0], 0.92, 0, 0);
-    pushSimpleLeafCard(verts, inds, [lean * 0.82, 0.82, 0], [0, 0, 1], [0, 1, 0], 0.16 * wMul, 0.18, [lean * 0.5, 0.62, 0], 0.92, 0, 0);
+    const whorls: ReadonlyArray<readonly [number, number, number, number, number]> = [
+      [0.28, 0.24 * wMul, -0.05, 4, 0.60],
+      [0.52, 0.19 * wMul, -0.04, 4, 0.74],
+      [0.74, 0.13 * wMul, -0.02, 3, 0.86],
+    ];
+    for (let wi = 0; wi < whorls.length; wi++) {
+      const [wy, wr, wDroop, wCount, wAo] = whorls[wi];
+      const root: V3 = [lean * (wy / 0.88), wy, 0];
+      for (let i = 0; i < wCount; i++) {
+        const a = rot + wi * 0.52 + (i / wCount) * TAU;
+        const tip: V3 = [root[0] + Math.cos(a) * wr, wy + wDroop, root[2] + Math.sin(a) * wr];
+        pushSimpleConiferBoughCard(verts, inds, root, tip, Math.max(0.08, 0.14 - wi * 0.022) * wMul, crownCenter, wAo);
+      }
+    }
+    pushSimpleLeafCard(verts, inds, [lean * 0.94, 0.88, 0], [0, 1, 0], [1, 0, 0], 0.11, 0.085 * wMul, [lean * 0.5, 0.68, 0], 0.94, 0, 0);
+    pushSimpleLeafCard(verts, inds, [lean * 0.94, 0.88, 0], [0, 1, 0], [0, 0, 1], 0.11, 0.085 * wMul, [lean * 0.5, 0.68, 0], 0.94, 0, 0);
   } else if (biome === 1) {
     const crownY = v === 1 ? 0.72 : 0.68;
     pushTaperedLimb(verts, inds, [0, 0, 0], [0, 0.52, 0], v === 0 ? 0.064 : 0.052, 0.026, 8, 0.44, 0.82);
@@ -624,7 +701,7 @@ function buildArchetypeLod1(verts: number[], inds: number[], archId: number): vo
   } else if (biome === 2) {
     const leanX = v === 1 ? 0.10 : 0, topY = v === 1 ? 0.78 : 0.72;
     pushTaperedLimb(verts, inds, [0, 0, 0], [leanX, topY, 0], 0.054, 0.024, 8, 0.40, 0.82);
-    pushSimpleLeafRosette(verts, inds, [leanX, topY + 0.02, 0], 0.24, 0.36, 0.26, 6, -0.32, rot, [leanX, topY, 0], 0.80, 0, 1);
+    pushSimpleLeafRosette(verts, inds, [leanX, topY + 0.02, 0], 0.24, 0.36, 0.26, 6, 1.02, rot, [leanX, topY, 0], 0.80, 0, 1);
     pushSimpleLeafCard(verts, inds, [leanX, topY + 0.16, 0], [1, 0, 0], [0, 0.45, 0.9], 0.28, 0.22, [leanX, topY, 0], 0.94, 0, 1);
     pushSimpleLeafCard(verts, inds, [leanX, topY + 0.16, 0], [0, 0, 1], [0.9, 0.45, 0], 0.28, 0.22, [leanX, topY, 0], 0.94, 0, 1);
   } else if (biome === 3) {
