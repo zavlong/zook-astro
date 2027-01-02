@@ -190,14 +190,15 @@ fn cs_emit_atmo_dust_splats(@builtin(global_invocation_id) gid: vec3<u32>) {
   let startEN = adWrapEN((hPos.xy - vec2<f32>(0.5)) * spanM * 2.0, anchorEN, spanM);
 
   // Exact `motes.js` + `dust.js` shared advection for wisp + paired tumbling seed
-  let speedBase = mix(1.4, 8.8, clamp(windStr / 1.4, 0.0, 1.25));
+  let speedNorm = pow(max(windStr, 0.0), 0.65);
+  let speedBase = 0.65 + speedNorm * 7.2;
   let drift = speedBase * 0.78;
   let life = r.g * 1.4 + 2.7;
   let age = fract(timeSec / life + r.r);
   let elapsed = age * life;
   let originEN = startEN - windDir * (life * drift * 0.5);
   let launch = smGust(originEN, timeSec - elapsed, windDir, windPerp, speedBase);
-  let phase = age * 8.0 + r.b * 37.0;
+  let phase = age * (2.6 + speedNorm * 4.5) + r.b * 37.0;
   let sway = sin(phase) * age * 0.37;
   let speed = (launch * 0.5 + r.b * 0.14 + 0.7) * drift;
   var xz = originEN + windDir * (elapsed * speed) + windPerp * sway;
@@ -252,7 +253,7 @@ fn cs_emit_atmo_dust_splats(@builtin(global_invocation_id) gid: vec3<u32>) {
   let fade = smoothstep(0.0, 0.18, age) * (1.0 - smoothstep(0.58, 1.0, age));
   let closeW = smoothstep(3.0, 7.0, wispDist);
   let cShad = adSampleCanopyShadow(xz.x, xz.y, max(0.0, wispY - gs.heightM));
-  let sunlit = smCloudBreaks(xz, timeSec, windDir, se.env.x) * dayFactor * cShad;
+  let sunlit = smCloudBreaks(xz, timeSec, windDir, se.env.x, windStr) * dayFactor * cShad;
   let lifted = fl.blow / (fl.wind + 1.0);
   let remaining = lifted * (plume.b * 0.66 + 0.5);
   let exposed = (0.55 + 0.45 * cShad);

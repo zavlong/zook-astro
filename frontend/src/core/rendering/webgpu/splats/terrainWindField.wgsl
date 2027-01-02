@@ -44,33 +44,37 @@ fn wfEvalStormWind2D(
   timeSec: f32, windStr: f32, gustTimes: vec4<f32>, seed: u32
 ) -> vec3<f32> {
   let wStr = clamp(windStr, 0.0, 2.2);
+  let speedNorm = pow(max(wStr, 0.0), 0.65);
   let wPerp = vec2<f32>(-windDir.y, windDir.x);
   let along = dot(posEN, windDir);
   let across = dot(posEN, wPerp);
 
+  let vBand0 = 0.6 + speedNorm * 6.8;
+  let vBand1 = 0.45 + speedNorm * 5.2;
+  let vBand2 = 0.35 + speedNorm * 3.6;
+
   // Band 0: 24 m domain-warped macro squalls
-  let p0 = vec3<f32>((along - timeSec * (5.2 + wStr * 4.4)) / 24.0, across / 24.0, timeSec * 0.14);
+  let p0 = vec3<f32>((along - timeSec * vBand0) / 24.0, across / 24.0, timeSec * (0.03 + speedNorm * 0.14));
   let nMacro = noise3D(p0, seed + 5101u);
   let warp = (nMacro - 0.5) * 1.45;
-  let wave0 = 0.5 + 0.5 * sin((along - timeSec * (5.8 + wStr * 4.6)) * 0.261799 + warp * 2.4);
+  let wave0 = 0.5 + 0.5 * sin((along - timeSec * (vBand0 * 1.06)) * 0.261799 + warp * 2.4);
   let sq0 = smoothstep(0.18, 0.88, nMacro * 0.72 + wave0 * 0.28);
 
   // Band 1: 9 m rolling gust waves carving dark bent troughs across grass & crowns
-  let p1 = vec3<f32>((along - timeSec * (4.4 + wStr * 3.8)) / 9.0 + warp * 0.65, across / 11.0 + warp * 0.45, timeSec * 0.28);
+  let p1 = vec3<f32>((along - timeSec * vBand1) / 9.0 + warp * 0.65, across / 11.0 + warp * 0.45, timeSec * (0.05 + speedNorm * 0.24));
   let nRoll = noise3D(p1, seed + 5387u);
-  let wave1 = 0.5 + 0.5 * sin((along - timeSec * (4.6 + wStr * 4.0)) * 0.698132 + warp * 2.8 + (nRoll - 0.5) * 2.2);
+  let wave1 = 0.5 + 0.5 * sin((along - timeSec * (vBand1 * 1.04)) * 0.698132 + warp * 2.8 + (nRoll - 0.5) * 2.2);
   let band1 = smoothstep(0.14, 0.92, wave1 * 0.62 + nRoll * 0.38);
 
   // Band 2: 3.5 m chaotic cross-wind eddies + travelling manual Space gust shockwave
-  let p2 = vec3<f32>((along - timeSec * (3.1 + wStr * 2.9)) / 3.5, across / 3.5 + timeSec * 0.35, timeSec * 0.52);
+  let p2 = vec3<f32>((along - timeSec * vBand2) / 3.5, across / 3.5 + timeSec * (0.06 + speedNorm * 0.28), timeSec * (0.08 + speedNorm * 0.38));
   let nEddy = noise3D(p2, seed + 5741u);
   let eddyAlong = (nEddy - 0.5) * 0.85;
-  let eddyCross = (nEddy - 0.5) * 1.45 + sin(across * 1.795196 + along * 0.42 - timeSec * (2.6 + wStr * 1.4) + warp * 3.1) * 0.42;
+  let eddyCross = (nEddy - 0.5) * 1.45 + sin(across * 1.795196 + along * 0.42 - timeSec * (0.45 + speedNorm * 1.45) + warp * 3.1) * 0.42;
   let gustImp = wfEvalGustImpulse(posEN, camEN, windDir, timeSec, gustTimes);
 
-  let windGate = min(1.0, wStr * 3.0);
-  let alongMag = windGate * 0.16 + wStr * (0.52 + 1.12 * sq0 + 1.05 * band1 + eddyAlong * 0.42) + gustImp * 1.48;
-  let crossMag = eddyCross * (windGate * 0.08 + wStr * 0.56 + gustImp * 0.34);
+  let alongMag = wStr * (0.48 + 0.96 * sq0 + 0.92 * band1 + eddyAlong * 0.38) + gustImp * 1.45;
+  let crossMag = eddyCross * (wStr * 0.48 + gustImp * 0.34);
   let windVec = windDir * max(0.0, alongMag) + wPerp * crossMag;
 
   let baseEnv = 0.14 + 0.56 * sq0 + 0.62 * band1 + 0.22 * nEddy;
@@ -97,14 +101,15 @@ fn wfEvalTreeCantileverSway(
   let w3 = wfEvalStormWind2D(treePosEN, camEN, wDir, timeSec, windStr, gustTimes, seed);
   let gustEnv = w3.z;
   let wStr = clamp(windStr, 0.0, 2.2);
+  let speedNorm = pow(max(wStr, 0.0), 0.65);
 
-  // Tree-specific natural cantilever sway resonance + outer-limb whip phase lag
+  // Height-dependent fundamental cantilever sway period (~4-7 s mature trees, ~3 s shrubs)
   let ph = tint * 12.56637;
-  let omega = clamp(2.05 - treeH * 0.042, 1.15, 2.05) + wStr * 0.42;
-  let oscAmp = min(1.0, wStr * 2.5) * 0.18 + gustEnv * 0.42;
+  let omega = clamp(6.8 / pow(max(treeH, 2.5), 0.72), 0.65, 1.85) * (0.88 + 0.22 * speedNorm);
+  let oscAmp = wStr * 0.18 + gustEnv * 0.28;
   let oscAlong = (sin(timeSec * omega + ph) * 0.65 + cos(timeSec * omega * 1.92 + ph * 1.7) * 0.35) * oscAmp;
   let oscCross = cos(timeSec * omega * 0.82 + ph * 1.3) * 0.52 * oscAmp;
-  let limbWhip = sin(timeSec * (omega * 2.15) + ph * 2.3 + rHoriz * 3.5 + yClamped * 1.8) * 0.20 * oscAmp * smoothstep(0.25, 0.75, yClamped);
+  let limbWhip = sin(timeSec * (omega * 1.45) + ph * 2.3 + rHoriz * 3.5 + yClamped * 1.8) * 0.14 * oscAmp * smoothstep(0.25, 0.75, yClamped);
   let totalEN = w3.xy + wDir * (oscAlong + limbWhip) + wPerp * oscCross;
 
   // EN (vx, vy) -> world (vx, 0, -vy) -> inverse yaw local (wx*cy + wz*sy, 0, -wx*sy + wz*cy)
@@ -114,9 +119,9 @@ fn wfEvalTreeCantileverSway(
   let locZ = -wx * sy + wz * cy;
 
   let stiffFac = clamp(0.88 / max(0.38, treeW / max(treeH, 1.0)), 0.72, 1.24);
-  let ampM = max(treeH, 0.5) * 0.036 * stiffFac * clamp(atmo, 0.0, 1.0) * select(1.0, 0.28, isShrub) * branchFlex;
+  let ampM = max(treeH, 0.5) * 0.028 * stiffFac * clamp(atmo, 0.0, 1.0) * select(1.0, 0.28, isShrub) * branchFlex;
   let rawDx = locX * ampM; let rawDz = locZ * ampM;
-  let maxDefl = max(treeH, 0.5) * 0.32;
+  let maxDefl = max(treeH, 0.5) * 0.24;
   let dHoriz = length(vec2<f32>(rawDx, rawDz));
   let cScale = select(1.0, maxDefl / dHoriz, dHoriz > maxDefl);
   let dx = rawDx * cScale; let dz = rawDz * cScale;

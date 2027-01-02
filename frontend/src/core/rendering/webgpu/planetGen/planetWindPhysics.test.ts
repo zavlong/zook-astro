@@ -114,4 +114,26 @@ describe('planetWindPhysics', () => {
     expect(calm.windCloudBoost).toBeLessThan(breezy.windCloudBoost);
     expect(breezy.windCloudBoost).toBeLessThan(gale.windCloudBoost);
   });
+
+  it('calibrates visualWindStrength gently for Fresh Breeze (~31 km/h) and strongly for Gale/Storm (~65-85 km/h)', () => {
+    const freshBreeze = resolveLocalWindFromClimate({
+      windE: 0.69,
+      windN: 0.0,
+      pressureBar: 1.0,
+      tempK: 288,
+      rotationBands: 3,
+    });
+    const storm = resolveLocalWindFromClimate({
+      windE: 1.0,
+      windN: 0.0,
+      pressureBar: 1.0,
+      tempK: 288,
+      rotationBands: 5,
+    });
+    expect(freshBreeze.windSpeedKmh).toBeGreaterThan(29);
+    expect(freshBreeze.windSpeedKmh).toBeLessThan(35);
+    expect(freshBreeze.visualWindStrength).toBeGreaterThan(0.15);
+    expect(freshBreeze.visualWindStrength).toBeLessThan(0.38);
+    expect(storm.visualWindStrength).toBeGreaterThan(0.65);
+  });
 });

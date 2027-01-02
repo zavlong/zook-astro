@@ -307,7 +307,7 @@ fn fs_water(in: WaterVSOut) -> @location(0) vec4<f32> {
 
   // Exact `storm-meadow/sea.js` 256-wave-packet spectrum + 16-step crest-to-trough parallax raymarch
   let gEff = clamp(u.planet.gravity, 0.12, 4.0) * 9.81;
-  let speed = 6.5;
+  let speed = 0.85 + pow(max(windStr, 0.0), 0.65) * 6.4;
   let ampScale = select(select(0.88, 0.72, isAmmonia), 0.46, isMethane) * (0.68 + windStr * 0.34);
   let flat = vec2<f32>(dot(in.patchXZ, side2), dot(in.patchXZ, wind2));
   let depthDamp = smoothstep(0.0, 2.8, depthM) * (1.0 - seaIceMask);
@@ -356,7 +356,7 @@ fn fs_water(in: WaterVSOut) -> @location(0) vec4<f32> {
   let slopeEN = side2 * gradient.x + wind2 * gradient.y;
   let normal = normalize(vec3<f32>(-slopeEN.x * (1.0 - seaIceMask), 1.0, slopeEN.y * (1.0 - seaIceMask)));
   let hitEN = side2 * hit.x + wind2 * hit.y;
-  let cloudSun = smCloudBreaks(hitEN, tSec, wind2, cloudCov);
+  let cloudSun = smCloudBreaks(hitEN, tSec, wind2, cloudCov, windStr);
 
   // Drifting surface algae blooms & Sargassum mats
   let hasBio = (u.flags.x > 0.5 || u.oceanShallow.w > 0.5) && isMolten < 0.5;

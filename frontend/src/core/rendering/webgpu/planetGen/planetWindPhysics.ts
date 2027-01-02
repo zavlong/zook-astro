@@ -141,8 +141,9 @@ export function resolveLocalWindFromClimate(input: LocalWindInput): LocalWindTel
   const tempK = Number.isFinite(input.tempK) && input.tempK > 0 ? input.tempK : 288;
   const rhoRatio = clamp((effP / 1.01325) * (288.0 / Math.max(40, tempK)), 0, 12.0);
   const effectiveSpeedMs = windSpeedMs * Math.sqrt(rhoRatio);
+  // Vogel aerodynamic drag torque normalized to ~80 km/h (22 m/s) Beaufort Storm gale (1.0).
   const visualWindStrength =
-    effectiveSpeedMs <= 0.01 ? 0 : clamp(Math.pow(effectiveSpeedMs / 11.0, 0.82), 0, 1.8);
+    effectiveSpeedMs <= 0.01 ? 0 : clamp(Math.pow(effectiveSpeedMs / 22.0, 1.55), 0, 1.8);
 
   // Meteorological FROM-bearing: eastward (+E) blows FROM the West (270° = 'W').
   const windBearingDeg = ((Math.atan2(-windDirE, -windDirN) * 180) / Math.PI + 360) % 360;

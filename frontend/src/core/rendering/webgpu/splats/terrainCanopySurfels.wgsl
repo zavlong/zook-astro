@@ -223,6 +223,7 @@ fn tcEmitTreeCanopy(treeIdx: u32, arch: u32, sliceIdx: u32, isLod0Pass: bool) {
   let treePosEN = vec2<f32>(inst.posAndHeight.x, inst.posAndHeight.z);
   let camEN = vec2<f32>(-u.tileRelCam.x, u.tileRelCam.z);
   let timeSec = se.env.y; let windStr = clamp(se.windMeta.x, 0.0, 1.8);
+  let speedNorm = pow(max(windStr, 0.0), 0.65);
   let atmo = clamp(u.cameraMeta.y, 0.0, 1.0); let seed = u.planet.planetSeed;
   let wDir = wfResolveWindDir(vec2<f32>(u.ice.w, u.atmo.w), seed);
   let wLocal = tcRotY(vec3<f32>(wDir.x, 0.0, -wDir.y), cy, -sy);
@@ -290,15 +291,15 @@ fn tcEmitTreeCanopy(treeIdx: u32, arch: u32, sliceIdx: u32, isLod0Pass: bool) {
     var driftFade: f32 = 1.0; var driftSpin: f32 = 0.0; var swayMul: f32 = 1.0;
     if (isDrifting) {
       let h2 = tcHash1(seedBase + i * 257u + 31u);
-      let ph = fract(timeSec * (0.09 + h2 * 0.08 + windStr * 0.04) + leafHash01);
-      let driftDist = ph * (0.30 + windStr * 0.48 + gustEnv * 0.24);
+      let ph = fract(timeSec * (0.035 + h2 * 0.035 + speedNorm * 0.055) + leafHash01);
+      let driftDist = ph * (0.18 + speedNorm * 0.48 + gustEnv * 0.22);
       uPos = vec3<f32>(
         uPos.x + wLocal.x * driftDist + sin(ph * 14.0 + h2 * 6.2831853) * 0.075,
         max(0.03, uPos.y * (1.0 - ph * 0.92)),
         uPos.z + wLocal.z * driftDist + cos(ph * 11.0 + leafHash01 * 6.2831853) * 0.06
       );
       driftFade = smoothstep(0.0, 0.08, ph) * (1.0 - smoothstep(0.86, 1.0, ph));
-      driftSpin = timeSec * (2.8 + h2 * 2.4) + leafHash01 * 6.2831853;
+      driftSpin = timeSec * (0.9 + h2 * 1.0 + speedNorm * 1.4) + leafHash01 * 6.2831853;
       swayMul = 1.0 - smoothstep(0.0, 0.25, ph);
     }
 
@@ -315,8 +316,10 @@ fn tcEmitTreeCanopy(treeIdx: u32, arch: u32, sliceIdx: u32, isLod0Pass: bool) {
     let qLean = select(vec4<f32>(0.0, 0.0, 0.0, 1.0), tcQuatAxisAngle(leanVec / max(leanAng, 1e-5), leanAng), leanAng > 1e-4);
     var qFinal = tcQuatMul(qYaw, tcQuatMul(qLean, localQ));
     if (!isWood && applyFlutter) {
-      let flutterRoll = sin(timeSec * (5.2 + windStr * 3.5) + leafHash01 * 24.0 + swayPh + gustEnv * 2.6) * (0.14 + windStr * 0.26 + gustEnv * 0.20) * atmo;
-      let flutterPitch = cos(timeSec * (4.1 + windStr * 2.8) + leafHash01 * 17.0 + swayPh * 1.3) * (0.08 + windStr * 0.14 + gustEnv * 0.12) * atmo;
+      let flutterFreq = 1.35 + speedNorm * 4.2;
+      let flutterAmp = (0.022 + windStr * 0.18 + gustEnv * 0.16) * atmo;
+      let flutterRoll = sin(timeSec * flutterFreq + leafHash01 * 24.0 + swayPh + gustEnv * 2.2) * flutterAmp;
+      let flutterPitch = cos(timeSec * (flutterFreq * 0.78) + leafHash01 * 17.0 + swayPh * 1.3) * (flutterAmp * 0.58);
       qFinal = tcQuatMul(qFinal, tcQuatMul(tcQuatAxisAngle(vec3<f32>(1.0, 0.0, 0.0), flutterRoll), tcQuatAxisAngle(vec3<f32>(0.0, 1.0, 0.0), flutterPitch)));
       if (isDrifting) { qFinal = tcQuatMul(tcQuatAxisAngle(vec3<f32>(0.60, 0.50, 0.6245), driftSpin), qFinal); }
     }

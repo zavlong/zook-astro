@@ -255,7 +255,9 @@ fn cs_emit_grass_splats(@builtin(global_invocation_id) gid: vec3<u32>) {
   let bVal = clamp(0.96 + 0.34 * tuftN, 0.58, 1.38) * (1.0 + 0.78 * single * (tgHash1(cellSeed + 3119u) - 0.5));
   let bTint = clamp(mix(mix(lushC, oliveC, dry), strawC, sere) * hueJit * bVal, vec3<f32>(0.01), vec3<f32>(0.92));
 
-  let leanG = smGrassLean(posEN, timeSec, windStr, se.gustTimes, windDir, windPerp, 6.5);
+  let speedNorm = pow(max(windStr, 0.0), 0.65);
+  let grassSpeed = 0.8 + speedNorm * 6.4;
+  let leanG = smGrassLean(posEN, timeSec, windStr, se.gustTimes, windDir, windPerp, grassSpeed);
   var wakeEN = vec2<f32>(0.0);
   for (var wi: u32 = 0u; wi < 3u; wi = wi + 1u) {
     let wk = select(select(se.wake0, se.wake1, wi == 1u), se.wake2, wi == 2u);
@@ -265,12 +267,13 @@ fn cs_emit_grass_splats(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
   }
   let flat = min(1.0, length(wakeEN));
-  let eddy = smField((posEN - windDir * (timeSec * 2.2)) * smCellsPer(1.55));
-  let restF = smField((posEN - windDir * (timeSec * 1.12)) * smCellsPer(0.96));
-  let flutter = eddy.a * 5.0 + timeSec * 5.5 + bladeAxis.x * 2.4;
+  let eddy = smField((posEN - windDir * (timeSec * (0.28 + speedNorm * 2.0))) * smCellsPer(1.55));
+  let restF = smField((posEN - windDir * (timeSec * (0.18 + speedNorm * 0.95))) * smCellsPer(0.96));
+  let flutter = eddy.a * 4.2 + timeSec * (1.1 + speedNorm * 3.8) + bladeAxis.x * 2.4;
   let flex = (restF.a * 0.6 + 0.7) * (bladeLen + 0.62);
-  let phase = bladeAxis.x * 13.0 + bladeAxis.z * 19.0 + timeSec * (4.5 - bladeLen * 3.0);
-  let idle = ((restF.rb - vec2<f32>(0.5)) * 0.55 + vec2<f32>(sin(phase), cos(phase)) * 0.085) * flex;
+  let phase = bladeAxis.x * 13.0 + bladeAxis.z * 19.0 + timeSec * ((1.2 + speedNorm * 2.4) - bladeLen * 0.9);
+  let idleAmp = 0.14 + 0.36 * min(1.0, speedNorm * 1.4);
+  let idle = ((restF.rb - vec2<f32>(0.5)) * (0.48 * idleAmp) + vec2<f32>(sin(phase), cos(phase)) * (0.065 * idleAmp)) * flex;
   let curveEN = (windDir * (leanG * (3.25 + 0.62 * sin(flutter))) + windPerp * ((eddy.g - 0.5) * 3.2 * leanG) + idle) * (1.0 - flat * 0.94) + wakeEN * 9.4;
   let bend = max(length(curveEN), 0.01); let way = curveEN / bend;
   let bendNorm = vec3<f32>(-way.y, 0.0, -way.x);
@@ -279,7 +282,7 @@ fn cs_emit_grass_splats(@builtin(global_invocation_id) gid: vec3<u32>) {
   let facing = clamp((dot(N, L) + 0.05) / 0.6, 0.0, 1.0);
   let shaded = (1.0 - facing) * 0.36;
   let back = pow(max(0.0, dot(viewDir, L)), 5.0);
-  let directSun = smCloudBreaks(posEN, timeSec, windDir, se.env.x) * sunVis;
+  let directSun = smCloudBreaks(posEN, timeSec, windDir, se.env.x, windStr) * sunVis;
   let farFade = 1.0 - smoothstep(92.0, 118.0, distFromCenter);
   let seedFade = 1.0 - smoothstep(20.0, 40.0, camDist);
   let headR = tgHash1(cellSeed + 5171u);

@@ -39,7 +39,7 @@ fn smGustSample(p: vec2<f32>, timeSec: f32) -> f32 {
 fn smGust(xz: vec2<f32>, timeSec: f32, wDir: vec2<f32>, wSide: vec2<f32>, speed: f32) -> f32 {
   let along = dot(xz, wDir) - timeSec * speed;
   let across = dot(xz, wSide);
-  let eddy = smField(vec2<f32>((along + timeSec * 1.3) * smCellsPer(3.2), across * smCellsPer(4.8)));
+  let eddy = smField(vec2<f32>((along + timeSec * (speed * 0.20)) * smCellsPer(3.2), across * smCellsPer(4.8)));
   let front = along + (eddy.b - 0.5) * 3.7 + across * 0.16;
   let broad = smGustSample(vec2<f32>(front, across), timeSec);
   let small = smField(vec2<f32>(front * smCellsPer(4.7), across * smCellsPer(5.7)) + vec2<f32>(0.41)).g;
@@ -106,9 +106,9 @@ fn smGrassLean(
 }
 
 // Drifting breaks in the clouds (`light.js` `breaks`), smoothly fading to 1.0 on clear worlds.
-fn smCloudBreaks(xz: vec2<f32>, timeSec: f32, wDir: vec2<f32>, cloudCov: f32) -> f32 {
+fn smCloudBreaks(xz: vec2<f32>, timeSec: f32, wDir: vec2<f32>, cloudCov: f32, windStr: f32) -> f32 {
   if (cloudCov <= 0.02) { return 1.0; }
-  let p = xz - wDir * (timeSec * 4.5);
+  let p = xz - wDir * (timeSec * (0.35 + pow(max(windStr, 0.0), 0.65) * 3.2));
   let wide = smField(p * smCellsPer(70.0)).r;
   let fine = smField(p * smCellsPer(24.0) + vec2<f32>(0.37)).g;
   let brk = smoothstep(0.47, 0.64, wide * 0.7 + fine * 0.3);
