@@ -92,7 +92,7 @@ func computeWindStripPenalty(magField MagneticField, xuv, ageGyr float64, hostPr
 	shieldDeficit := clamp((100.0-effShield)/100.0, 0.0, 1.0)
 	ageWindFactor := math.Min(2.4, 4.5/math.Max(0.3, ageGyr))
 	xuvWindBoost := 1.0 + 0.10*clamp(math.Pow(math.Max(0.05, xuv), 0.18), 0.0, 2.0)
-	return 1.0 + (0.18*mpExposure+0.14*shieldDeficit*mpExposure)*ageWindFactor*xuvWindBoost
+	return 1.0 + (0.11*mpExposure+0.08*shieldDeficit*mpExposure)*ageWindFactor*xuvWindBoost
 }
 
 // computePlanetaryMagneticField simulates intrinsic dipolar, ionic, and tidal dynamos.
@@ -156,7 +156,7 @@ func computePlanetaryMagneticField(p magneticFieldParams, h rngHelpers) Magnetic
 			biosphereImplication = "Unshielded surface; relies on host magnetosphere or ice crust."
 		}
 	} else {
-		coreFreezeTauGyr := 4.2 * math.Pow(p.massEarth, 1.25) * (1 + p.tidalW*0.3)
+		coreFreezeTauGyr := 6.8 * math.Pow(p.massEarth, 1.25) * (1 + p.tidalW*0.3)
 		isCoreLiquid := p.sysAgeGyr <= coreFreezeTauGyr
 		isFastSpin := p.rotHours <= 96
 
@@ -177,7 +177,7 @@ func computePlanetaryMagneticField(p magneticFieldParams, h rngHelpers) Magnetic
 			coreState = "Molten Core (Weak Coriolis)"
 			radiationLevel = "Moderate"
 			auroraDescription = "Weak Airglow"
-			biosphereImplication = "Weak shielding leads to atmospheric stripping unless surface pressure is high."
+			biosphereImplication = "Weak dipole shielding; a substantial atmosphere (>= 0.35 bar) still filters radiation enough for complex surface life."
 		} else {
 			hasActiveDynamo = false
 			surfaceFieldGauss = jsToFixed(h.rand(0.0001, 0.0015), 4)
@@ -185,7 +185,7 @@ func computePlanetaryMagneticField(p magneticFieldParams, h rngHelpers) Magnetic
 			coreState = "Solidified Fe-Ni Core"
 			radiationLevel = "Extreme"
 			auroraDescription = "None (Crustal Remnants)"
-			biosphereImplication = "Unshielded surface; stellar wind strips light gases, though radiotolerant unicellular microbial crusts and algal mats can thrive across landmasses."
+			biosphereImplication = "No active dipole; thin atmospheres stay exposed to radiation, while substantial atmospheres (>= 0.35 bar) still shield complex surface ecosystems."
 		}
 	}
 

@@ -13,10 +13,10 @@ func buildAmmoniaBiosphereDesc(
 ) string {
 	bioNH3Complex := "Unicellular"
 	if !ctx.isWhiteDwarf {
-		ageCut := 3.5
+		ageCut := 2.6
 		prob := defaultComplexProb
 		if ctx.isFGKStar {
-			ageCut = 2.6
+			ageCut = 1.9
 			prob = gkComplexProb
 		}
 		if ctx.z.Age >= ageCut && h.random() < prob {
@@ -61,17 +61,17 @@ func synthesizeCoolAtmo(
 			*pC = pCNH3
 			isContinentalNH3 := b.iceFrac < 0.04
 			hasIcebergContinents := !isContinentalNH3 && (tSub < 242 || h.random() < 0.78)
-			bioNH3Chance := 0.28
+			bioNH3Chance := 0.36
 			if ctx.isNeutronOrBH {
 				bioNH3Chance = 0
 			} else if ctx.isWhiteDwarf {
 				bioNH3Chance = 0.008
 			} else if ctx.isFGKStar {
-				bioNH3Chance = 0.42
+				bioNH3Chance = 0.52
 			}
-			minAge := 2.0
+			minAge := 1.6
 			if ctx.isFGKStar {
-				minAge = 1.5
+				minAge = 1.2
 			}
 			bioNH3 := ctx.z.Age >= minAge && h.random() < bioNH3Chance
 			if bioNH3 {
@@ -79,7 +79,8 @@ func synthesizeCoolAtmo(
 				if st.teq+ghDelta(*pC, *pN, pH, pMBio, 0, *pNH3, 0, st.teq, st.grav) <= 265 {
 					*pM = pMBio
 				}
-				desc := buildAmmoniaBiosphereDesc(ctx, isContinentalNH3, hasIcebergContinents, magField.ShieldingEfficiencyPct >= 50, 0.58, 0.45, h)
+				nh3Shielded := magField.ShieldingEfficiencyPct >= 15 || (*pC+*pN+pH+*pM+*pNH3) >= 0.40
+				desc := buildAmmoniaBiosphereDesc(ctx, isContinentalNH3, hasIcebergContinents, nh3Shielded, 0.68, 0.55, h)
 				*biosphereDesc = &desc
 				st.atmoType = "N2-NH3-CH4 Cryo-Biosphere Sky (Ammonia Life)"
 				if isContinentalNH3 || hasIcebergContinents {
@@ -186,21 +187,22 @@ func synthesizeCryogenicAtmo(
 		*pNH3 = math.Max(*pNH3, jsToFixed(*pN*0.025, 4))
 		isContinentalNH3 := b.iceFrac < 0.04
 		hasIcebergContinents := !isContinentalNH3 && (tOuter < 242 || h.random() < 0.78)
-		bioNH3OuterChance := 0.25
+		bioNH3OuterChance := 0.32
 		if ctx.isNeutronOrBH {
 			bioNH3OuterChance = 0
 		} else if ctx.isWhiteDwarf {
 			bioNH3OuterChance = 0.008
 		} else if ctx.isFGKStar {
-			bioNH3OuterChance = 0.38
+			bioNH3OuterChance = 0.46
 		}
-		minAge := 2.0
+		minAge := 1.6
 		if ctx.isFGKStar {
-			minAge = 1.5
+			minAge = 1.2
 		}
 		bioNH3 := ctx.z.Age >= minAge && h.random() < bioNH3OuterChance
 		if bioNH3 {
-			desc := buildAmmoniaBiosphereDesc(ctx, isContinentalNH3, hasIcebergContinents, magField.ShieldingEfficiencyPct >= 50, 0.55, 0.42, h)
+			nh3OuterShielded := magField.ShieldingEfficiencyPct >= 15 || (*pN+pH+*pM+*pNH3) >= 0.40
+			desc := buildAmmoniaBiosphereDesc(ctx, isContinentalNH3, hasIcebergContinents, nh3OuterShielded, 0.65, 0.52, h)
 			*biosphereDesc = &desc
 			st.atmoType = "H2-N2-NH3 Cryo-Biosphere Sky (Ammonia Life)"
 			if isContinentalNH3 || hasIcebergContinents {

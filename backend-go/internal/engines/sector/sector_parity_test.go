@@ -210,13 +210,19 @@ func TestAutoCivilizationParity(t *testing.T) {
 	// homeworlds exceed 325 K after the runaway greenhouse fix.
 	hotDesertSystems := map[string]bool{}
 	for _, h := range fx.HabitableSystemIDs {
-		hasMulti, hasTerr := false, false
+		hasMulti, hasTerr, hasAmmonia, hasWaterHZ := false, false, false, false
 		for _, ht := range h.HabitableTypes {
 			if ht == "Multicellular Life" {
 				hasMulti = true
 			}
 			if ht == "Terrestrial Life" {
 				hasTerr = true
+			}
+			if ht == "Ammonia World" {
+				hasAmmonia = true
+			}
+			if ht == "Water HZ" {
+				hasWaterHZ = true
 			}
 		}
 		if !hasMulti {
@@ -243,14 +249,19 @@ func TestAutoCivilizationParity(t *testing.T) {
 		if hasTerr {
 			surfT := 288.0
 			pCls := "Temperate Aquatic Terrestrial World"
-			if hotDesertSystems[h.ID] {
+			solv := "H2O"
+			if hasAmmonia && !hasWaterHZ {
+				surfT = 224.0
+				pCls = "Cryo-Ammonia Terrestrial"
+				solv = "NH3-H2O"
+			} else if hotDesertSystems[h.ID] {
 				surfT = 335.0
 				pCls = "Hot Aquatic Terrestrial World"
 			}
 			bodies[planetSlot-1] = ZoneBody{
 				Kind: "planet", PlanetClass: pCls,
 				RockFrac: 0.85, SurfaceTempK: surfT,
-				Hydrosphere: &Hydrosphere{State: "Liquid Oceans & Continents", Solvent: "H2O", CoveragePct: &covLand, Biosphere: &bioStr},
+				Hydrosphere: &Hydrosphere{State: "Liquid Oceans & Continents", Solvent: solv, CoveragePct: &covLand, Biosphere: &bioStr},
 			}
 		} else {
 			bodies[planetSlot-1] = ZoneBody{

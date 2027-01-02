@@ -31,7 +31,7 @@
               "category": "White Dwarf (Init 2.62 M☉)",
               "mass": 0.716,
               "lum": "2.95e-1",
-              "lumNum": 0.29537108437709597,
+              "lumNum": 0.295371084377096,
               "radius": 0.0113,
               "Teff": 40042,
               "logg": 8.19,
@@ -112,7 +112,7 @@
             {
               "title": "Star A (DA1)",
               "mass": 0.716,
-              "lum": 0.29537108437709597,
+              "lum": 0.295371084377096,
               "age": 3.8,
               "feh": 0.08,
               "a_in": 0.0299,
@@ -166,7 +166,7 @@
           {
             "title": "Star A (DA1)",
             "mass": 0.716,
-            "lum": 0.29537108437709597,
+            "lum": 0.295371084377096,
             "a_in": 0.0299,
             "a_out": 1.71,
             "a_snow": 1.467,
@@ -224,7 +224,7 @@
                 "T_atm": 536.8,
                 "surfaceTempK": 536.8,
                 "greenhouseK": 0,
-                "muMin": 702.6,
+                "muMin": 614,
                 "albedo": 0.27,
                 "pressureBar": 0,
                 "sudarskyClass": null,
@@ -252,7 +252,7 @@
                   "shieldingEfficiencyPct": 2,
                   "radiationLevel": "Extreme",
                   "auroraDescription": "None (Crustal Remnants)",
-                  "biosphereImplication": "Unshielded surface; stellar wind strips light gases, though radiotolerant unicellular microbial crusts and algal mats can thrive across landmasses."
+                  "biosphereImplication": "No active dipole; thin atmospheres stay exposed to radiation, while substantial atmospheres (\u003e= 0.35 bar) still shield complex surface ecosystems."
                 },
                 "hostStarTeff": 3844,
                 "hostStarCategory": "Main Sequence",
@@ -283,7 +283,7 @@
                 "T_atm": 441.7,
                 "surfaceTempK": 441.7,
                 "greenhouseK": 0,
-                "muMin": 509.9,
+                "muMin": 447,
                 "albedo": 0.27,
                 "pressureBar": 0,
                 "sudarskyClass": null,
@@ -311,7 +311,7 @@
                   "shieldingEfficiencyPct": 4,
                   "radiationLevel": "Extreme",
                   "auroraDescription": "None (Crustal Remnants)",
-                  "biosphereImplication": "Unshielded surface; stellar wind strips light gases, though radiotolerant unicellular microbial crusts and algal mats can thrive across landmasses."
+                  "biosphereImplication": "No active dipole; thin atmospheres stay exposed to radiation, while substantial atmospheres (\u003e= 0.35 bar) still shield complex surface ecosystems."
                 },
                 "hostStarTeff": 3844,
                 "hostStarCategory": "Main Sequence",
@@ -342,7 +342,7 @@
                 "T_atm": 370.3,
                 "surfaceTempK": 370.3,
                 "greenhouseK": 0,
-                "muMin": 325.2,
+                "muMin": 285.7,
                 "albedo": 0.25,
                 "pressureBar": 0,
                 "sudarskyClass": null,
@@ -370,7 +370,7 @@
                   "shieldingEfficiencyPct": 5,
                   "radiationLevel": "Extreme",
                   "auroraDescription": "None (Crustal Remnants)",
-                  "biosphereImplication": "Unshielded surface; stellar wind strips light gases, though radiotolerant unicellular microbial crusts and algal mats can thrive across landmasses."
+                  "biosphereImplication": "No active dipole; thin atmospheres stay exposed to radiation, while substantial atmospheres (\u003e= 0.35 bar) still shield complex surface ecosystems."
                 },
                 "hostStarTeff": 3844,
                 "hostStarCategory": "Main Sequence",
@@ -401,7 +401,7 @@
                 "T_atm": 326.4,
                 "surfaceTempK": 326.4,
                 "greenhouseK": 0,
-                "muMin": 215.6,
+                "muMin": 189.5,
                 "albedo": 0.17,
                 "pressureBar": 0,
                 "sudarskyClass": null,
@@ -429,7 +429,7 @@
                   "shieldingEfficiencyPct": 3,
                   "radiationLevel": "Extreme",
                   "auroraDescription": "None (Crustal Remnants)",
-                  "biosphereImplication": "Unshielded surface; stellar wind strips light gases, though radiotolerant unicellular microbial crusts and algal mats can thrive across landmasses."
+                  "biosphereImplication": "No active dipole; thin atmospheres stay exposed to radiation, while substantial atmospheres (\u003e= 0.35 bar) still shield complex surface ecosystems."
                 },
                 "hostStarTeff": 3844,
                 "hostStarCategory": "Main Sequence",
@@ -460,7 +460,7 @@
                 "T_atm": 266.8,
                 "surfaceTempK": 266.8,
                 "greenhouseK": 0,
-                "muMin": 143.8,
+                "muMin": 126.5,
                 "albedo": 0.16,
                 "pressureBar": 0,
                 "sudarskyClass": null,
@@ -488,7 +488,7 @@
                   "shieldingEfficiencyPct": 2,
                   "radiationLevel": "Extreme",
                   "auroraDescription": "None (Crustal Remnants)",
-                  "biosphereImplication": "Unshielded surface; stellar wind strips light gases, though radiotolerant unicellular microbial crusts and algal mats can thrive across landmasses."
+                  "biosphereImplication": "No active dipole; thin atmospheres stay exposed to radiation, while substantial atmospheres (\u003e= 0.35 bar) still shield complex surface ecosystems."
                 },
                 "hostStarTeff": 3844,
                 "hostStarCategory": "Main Sequence",
@@ -570,7 +570,7 @@
                     "greenhouseK": 0,
                     "tidalW": 0,
                     "tidalFluxWm2": 0,
-                    "muMin": 2336930.1,
+                    "muMin": 2058033.8,
                     "pressureBar": 0,
                     "atmosphereType": "Vacuum",
                     "gases": {},
@@ -929,7 +929,7 @@
                     "greenhouseK": 0,
                     "tidalW": 0,
                     "tidalFluxWm2": 0,
-                    "muMin": 146.4,
+                    "muMin": 129.4,
                     "pressureBar": 0,
                     "atmosphereType": "Continuous Fluid Envelope",
                     "gases": {
@@ -983,7 +983,7 @@
                     "greenhouseK": 0,
                     "tidalW": 0,
                     "tidalFluxWm2": 0,
-                    "muMin": 86.3,
+                    "muMin": 76.3,
                     "pressureBar": 0,
                     "atmosphereType": "Continuous Fluid Envelope",
                     "gases": {
@@ -1103,7 +1103,7 @@
               "category": "Main Sequence",
               "mass": 0.434,
               "lum": 0.03,
-              "lumNum": 0.029744812361095975,
+              "lumNum": 0.029744812361095968,
               "radius": 0.441,
               "Teff": 3612,
               "logg": 4.79,
@@ -1184,7 +1184,7 @@
             {
               "title": "Star A (M1V)",
               "mass": 0.434,
-              "lum": 0.029744812361095975,
+              "lum": 0.029744812361095968,
               "age": 9.4,
               "feh": -0.45,
               "a_in": 0.015,
@@ -1272,7 +1272,7 @@
           {
             "title": "Star A (M1V)",
             "mass": 0.434,
-            "lum": 0.029744812361095975,
+            "lum": 0.029744812361095968,
             "a_in": 0.015,
             "a_out": 8.83,
             "a_snow": 0.466,
@@ -1280,8 +1280,8 @@
             "probs": {
               "A": 0.7640021151624595,
               "B": 0.000002807210492973717,
-              "C": 0.05015808360370869,
-              "D": 0.18583699402333895
+              "C": 0.050158083603708645,
+              "D": 0.18583699402333897
             },
             "diskMassEarth": 563,
             "bodies": [
@@ -1307,7 +1307,7 @@
                 "T_atm": 538.9,
                 "surfaceTempK": 538.9,
                 "greenhouseK": 0,
-                "muMin": 354.5,
+                "muMin": 332.8,
                 "albedo": 0.26,
                 "pressureBar": 0,
                 "sudarskyClass": null,
@@ -1335,7 +1335,7 @@
                   "shieldingEfficiencyPct": 3,
                   "radiationLevel": "Extreme",
                   "auroraDescription": "None (Crustal Remnants)",
-                  "biosphereImplication": "Unshielded surface; stellar wind strips light gases, though radiotolerant unicellular microbial crusts and algal mats can thrive across landmasses."
+                  "biosphereImplication": "No active dipole; thin atmospheres stay exposed to radiation, while substantial atmospheres (\u003e= 0.35 bar) still shield complex surface ecosystems."
                 },
                 "hostStarTeff": 3612,
                 "hostStarCategory": "Main Sequence",
@@ -1366,7 +1366,7 @@
                 "T_atm": 444.8,
                 "surfaceTempK": 444.8,
                 "greenhouseK": 0,
-                "muMin": 217.7,
+                "muMin": 204.5,
                 "albedo": 0.21,
                 "pressureBar": 0,
                 "sudarskyClass": null,
@@ -1394,7 +1394,7 @@
                   "shieldingEfficiencyPct": 1,
                   "radiationLevel": "Extreme",
                   "auroraDescription": "None (Crustal Remnants)",
-                  "biosphereImplication": "Unshielded surface; stellar wind strips light gases, though radiotolerant unicellular microbial crusts and algal mats can thrive across landmasses."
+                  "biosphereImplication": "No active dipole; thin atmospheres stay exposed to radiation, while substantial atmospheres (\u003e= 0.35 bar) still shield complex surface ecosystems."
                 },
                 "hostStarTeff": 3612,
                 "hostStarCategory": "Main Sequence",
@@ -1425,7 +1425,7 @@
                 "T_atm": 368.2,
                 "surfaceTempK": 368.2,
                 "greenhouseK": 0,
-                "muMin": 174.8,
+                "muMin": 164.4,
                 "albedo": 0.23,
                 "pressureBar": 0,
                 "sudarskyClass": null,
@@ -1453,7 +1453,7 @@
                   "shieldingEfficiencyPct": 3,
                   "radiationLevel": "Extreme",
                   "auroraDescription": "None (Crustal Remnants)",
-                  "biosphereImplication": "Unshielded surface; stellar wind strips light gases, though radiotolerant unicellular microbial crusts and algal mats can thrive across landmasses."
+                  "biosphereImplication": "No active dipole; thin atmospheres stay exposed to radiation, while substantial atmospheres (\u003e= 0.35 bar) still shield complex surface ecosystems."
                 },
                 "hostStarTeff": 3612,
                 "hostStarCategory": "Main Sequence",
@@ -1484,7 +1484,7 @@
                 "T_atm": 305.3,
                 "surfaceTempK": 305.3,
                 "greenhouseK": 0,
-                "muMin": 120.5,
+                "muMin": 113.4,
                 "albedo": 0.27,
                 "pressureBar": 0,
                 "sudarskyClass": null,
@@ -1512,7 +1512,7 @@
                   "shieldingEfficiencyPct": 3,
                   "radiationLevel": "Extreme",
                   "auroraDescription": "None (Crustal Remnants)",
-                  "biosphereImplication": "Unshielded surface; stellar wind strips light gases, though radiotolerant unicellular microbial crusts and algal mats can thrive across landmasses."
+                  "biosphereImplication": "No active dipole; thin atmospheres stay exposed to radiation, while substantial atmospheres (\u003e= 0.35 bar) still shield complex surface ecosystems."
                 },
                 "hostStarTeff": 3612,
                 "hostStarCategory": "Main Sequence",
@@ -1543,7 +1543,7 @@
                 "T_atm": 277.6,
                 "surfaceTempK": 277.6,
                 "greenhouseK": 0,
-                "muMin": 79.9,
+                "muMin": 75.3,
                 "albedo": 0.2,
                 "pressureBar": 0,
                 "sudarskyClass": null,
@@ -1571,7 +1571,7 @@
                   "shieldingEfficiencyPct": 5,
                   "radiationLevel": "Extreme",
                   "auroraDescription": "None (Crustal Remnants)",
-                  "biosphereImplication": "Unshielded surface; stellar wind strips light gases, though radiotolerant unicellular microbial crusts and algal mats can thrive across landmasses."
+                  "biosphereImplication": "No active dipole; thin atmospheres stay exposed to radiation, while substantial atmospheres (\u003e= 0.35 bar) still shield complex surface ecosystems."
                 },
                 "hostStarTeff": 3612,
                 "hostStarCategory": "Main Sequence",
@@ -1610,8 +1610,8 @@
             "probs": {
               "A": 0.7191649637665124,
               "B": 7.578882089195387e-10,
-              "C": 0.0016516421611546192,
-              "D": 0.27918339331444486
+              "C": 0.0016516421611546194,
+              "D": 0.2791833933144448
             },
             "diskMassEarth": 444,
             "bodies": [
@@ -1637,7 +1637,7 @@
                 "T_atm": 430.9,
                 "surfaceTempK": 430.9,
                 "greenhouseK": 0,
-                "muMin": 539.9,
+                "muMin": 506.8,
                 "albedo": 0.26,
                 "pressureBar": 0,
                 "sudarskyClass": null,
@@ -1665,7 +1665,7 @@
                   "shieldingEfficiencyPct": 3,
                   "radiationLevel": "Extreme",
                   "auroraDescription": "None (Crustal Remnants)",
-                  "biosphereImplication": "Unshielded surface; stellar wind strips light gases, though radiotolerant unicellular microbial crusts and algal mats can thrive across landmasses."
+                  "biosphereImplication": "No active dipole; thin atmospheres stay exposed to radiation, while substantial atmospheres (\u003e= 0.35 bar) still shield complex surface ecosystems."
                 },
                 "hostStarTeff": 3236,
                 "hostStarCategory": "Main Sequence",
@@ -1696,7 +1696,7 @@
                 "T_atm": 382.9,
                 "surfaceTempK": 382.9,
                 "greenhouseK": 0,
-                "muMin": 438.4,
+                "muMin": 411.9,
                 "albedo": 0.25,
                 "pressureBar": 0,
                 "sudarskyClass": null,
@@ -1724,7 +1724,7 @@
                   "shieldingEfficiencyPct": 4,
                   "radiationLevel": "Extreme",
                   "auroraDescription": "None (Crustal Remnants)",
-                  "biosphereImplication": "Unshielded surface; stellar wind strips light gases, though radiotolerant unicellular microbial crusts and algal mats can thrive across landmasses."
+                  "biosphereImplication": "No active dipole; thin atmospheres stay exposed to radiation, while substantial atmospheres (\u003e= 0.35 bar) still shield complex surface ecosystems."
                 },
                 "hostStarTeff": 3236,
                 "hostStarCategory": "Main Sequence",
@@ -1755,7 +1755,7 @@
                 "T_atm": 330.3,
                 "surfaceTempK": 330.3,
                 "greenhouseK": 0,
-                "muMin": 283.2,
+                "muMin": 266.2,
                 "albedo": 0.15,
                 "pressureBar": 0,
                 "sudarskyClass": null,
@@ -1783,7 +1783,7 @@
                   "shieldingEfficiencyPct": 2,
                   "radiationLevel": "Extreme",
                   "auroraDescription": "None (Crustal Remnants)",
-                  "biosphereImplication": "Unshielded surface; stellar wind strips light gases, though radiotolerant unicellular microbial crusts and algal mats can thrive across landmasses."
+                  "biosphereImplication": "No active dipole; thin atmospheres stay exposed to radiation, while substantial atmospheres (\u003e= 0.35 bar) still shield complex surface ecosystems."
                 },
                 "hostStarTeff": 3236,
                 "hostStarCategory": "Main Sequence",
@@ -1814,7 +1814,7 @@
                 "T_atm": 258.8,
                 "surfaceTempK": 258.8,
                 "greenhouseK": 0,
-                "muMin": 204.3,
+                "muMin": 192.2,
                 "albedo": 0.27,
                 "pressureBar": 0,
                 "sudarskyClass": null,
@@ -1842,7 +1842,7 @@
                   "shieldingEfficiencyPct": 1,
                   "radiationLevel": "Extreme",
                   "auroraDescription": "None (Crustal Remnants)",
-                  "biosphereImplication": "Unshielded surface; stellar wind strips light gases, though radiotolerant unicellular microbial crusts and algal mats can thrive across landmasses."
+                  "biosphereImplication": "No active dipole; thin atmospheres stay exposed to radiation, while substantial atmospheres (\u003e= 0.35 bar) still shield complex surface ecosystems."
                 },
                 "hostStarTeff": 3236,
                 "hostStarCategory": "Main Sequence",
@@ -1873,7 +1873,7 @@
                 "T_atm": 239,
                 "surfaceTempK": 239,
                 "greenhouseK": 0,
-                "muMin": 74.9,
+                "muMin": 70.6,
                 "albedo": 0.16,
                 "pressureBar": 0,
                 "sudarskyClass": null,
@@ -1901,7 +1901,7 @@
                   "shieldingEfficiencyPct": 4,
                   "radiationLevel": "Extreme",
                   "auroraDescription": "None (Crustal Remnants)",
-                  "biosphereImplication": "Unshielded surface; stellar wind strips light gases, though radiotolerant unicellular microbial crusts and algal mats can thrive across landmasses."
+                  "biosphereImplication": "No active dipole; thin atmospheres stay exposed to radiation, while substantial atmospheres (\u003e= 0.35 bar) still shield complex surface ecosystems."
                 },
                 "hostStarTeff": 3236,
                 "hostStarCategory": "Main Sequence",
@@ -1932,7 +1932,7 @@
                 "T_atm": 206.5,
                 "surfaceTempK": 263.6,
                 "greenhouseK": 57.1,
-                "muMin": 25.3,
+                "muMin": 23.8,
                 "albedo": 0.24,
                 "pressureBar": 2.107,
                 "sudarskyClass": null,
@@ -2033,7 +2033,7 @@
                   "shieldingEfficiencyPct": 4,
                   "radiationLevel": "Extreme",
                   "auroraDescription": "None (Crustal Remnants)",
-                  "biosphereImplication": "Unshielded surface; stellar wind strips light gases, though radiotolerant unicellular microbial crusts and algal mats can thrive across landmasses."
+                  "biosphereImplication": "No active dipole; thin atmospheres stay exposed to radiation, while substantial atmospheres (\u003e= 0.35 bar) still shield complex surface ecosystems."
                 },
                 "hostStarTeff": 3236,
                 "hostStarCategory": "Main Sequence",
@@ -2153,7 +2153,7 @@
               "A": 0.6385564658802662,
               "B": 0,
               "C": 0,
-              "D": 0.36144353411973373
+              "D": 0.3614435341197338
             },
             "diskMassEarth": 35,
             "bodies": [
@@ -2179,7 +2179,7 @@
                 "T_atm": 69.5,
                 "surfaceTempK": 69.5,
                 "greenhouseK": 0,
-                "muMin": 141.6,
+                "muMin": 133.7,
                 "albedo": 0.16,
                 "pressureBar": 0,
                 "sudarskyClass": null,
@@ -2207,7 +2207,7 @@
                   "shieldingEfficiencyPct": 4,
                   "radiationLevel": "Extreme",
                   "auroraDescription": "None (Crustal Remnants)",
-                  "biosphereImplication": "Unshielded surface; stellar wind strips light gases, though radiotolerant unicellular microbial crusts and algal mats can thrive across landmasses."
+                  "biosphereImplication": "No active dipole; thin atmospheres stay exposed to radiation, while substantial atmospheres (\u003e= 0.35 bar) still shield complex surface ecosystems."
                 },
                 "hostStarTeff": 737,
                 "hostStarCategory": "Brown Dwarf (64.3 MJ)",
@@ -2238,7 +2238,7 @@
                 "T_atm": 56.1,
                 "surfaceTempK": 56.1,
                 "greenhouseK": 0,
-                "muMin": 106.7,
+                "muMin": 100.7,
                 "albedo": 0.26,
                 "pressureBar": 0,
                 "sudarskyClass": null,
@@ -2266,7 +2266,7 @@
                   "shieldingEfficiencyPct": 2,
                   "radiationLevel": "Extreme",
                   "auroraDescription": "None (Crustal Remnants)",
-                  "biosphereImplication": "Unshielded surface; stellar wind strips light gases, though radiotolerant unicellular microbial crusts and algal mats can thrive across landmasses."
+                  "biosphereImplication": "No active dipole; thin atmospheres stay exposed to radiation, while substantial atmospheres (\u003e= 0.35 bar) still shield complex surface ecosystems."
                 },
                 "hostStarTeff": 737,
                 "hostStarCategory": "Brown Dwarf (64.3 MJ)",
@@ -2297,7 +2297,7 @@
                 "T_atm": 40.8,
                 "surfaceTempK": 41.2,
                 "greenhouseK": 0.4,
-                "muMin": 40.7,
+                "muMin": 38.4,
                 "albedo": 0.52,
                 "pressureBar": 0,
                 "sudarskyClass": null,
@@ -2325,7 +2325,7 @@
                   "shieldingEfficiencyPct": 1,
                   "radiationLevel": "Extreme",
                   "auroraDescription": "None (Crustal Remnants)",
-                  "biosphereImplication": "Unshielded surface; stellar wind strips light gases, though radiotolerant unicellular microbial crusts and algal mats can thrive across landmasses."
+                  "biosphereImplication": "No active dipole; thin atmospheres stay exposed to radiation, while substantial atmospheres (\u003e= 0.35 bar) still shield complex surface ecosystems."
                 },
                 "hostStarTeff": 737,
                 "hostStarCategory": "Brown Dwarf (64.3 MJ)",
@@ -2356,7 +2356,7 @@
                 "T_atm": 34.3,
                 "surfaceTempK": 34.3,
                 "greenhouseK": 0,
-                "muMin": 26.1,
+                "muMin": 24.6,
                 "albedo": 0.45,
                 "pressureBar": 0.016,
                 "sudarskyClass": null,
@@ -2386,7 +2386,7 @@
                   "shieldingEfficiencyPct": 1,
                   "radiationLevel": "Extreme",
                   "auroraDescription": "None (Crustal Remnants)",
-                  "biosphereImplication": "Unshielded surface; stellar wind strips light gases, though radiotolerant unicellular microbial crusts and algal mats can thrive across landmasses."
+                  "biosphereImplication": "No active dipole; thin atmospheres stay exposed to radiation, while substantial atmospheres (\u003e= 0.35 bar) still shield complex surface ecosystems."
                 },
                 "hostStarTeff": 737,
                 "hostStarCategory": "Brown Dwarf (64.3 MJ)",
@@ -2417,7 +2417,7 @@
                 "T_atm": 28.1,
                 "surfaceTempK": 28.1,
                 "greenhouseK": 0,
-                "muMin": 17.3,
+                "muMin": 16.3,
                 "albedo": 0.54,
                 "pressureBar": 0.023,
                 "sudarskyClass": null,
@@ -2447,7 +2447,7 @@
                   "shieldingEfficiencyPct": 2,
                   "radiationLevel": "Extreme",
                   "auroraDescription": "None (Crustal Remnants)",
-                  "biosphereImplication": "Unshielded surface; stellar wind strips light gases, though radiotolerant unicellular microbial crusts and algal mats can thrive across landmasses."
+                  "biosphereImplication": "No active dipole; thin atmospheres stay exposed to radiation, while substantial atmospheres (\u003e= 0.35 bar) still shield complex surface ecosystems."
                 },
                 "hostStarTeff": 737,
                 "hostStarCategory": "Brown Dwarf (64.3 MJ)",
@@ -2857,7 +2857,7 @@
                 "T_atm": 513,
                 "surfaceTempK": 513,
                 "greenhouseK": 0,
-                "muMin": 134.4,
+                "muMin": 108.8,
                 "albedo": 0.2,
                 "pressureBar": 0,
                 "sudarskyClass": null,
@@ -2885,7 +2885,7 @@
                   "shieldingEfficiencyPct": 8,
                   "radiationLevel": "Extreme",
                   "auroraDescription": "Weak Airglow",
-                  "biosphereImplication": "Weak shielding leads to atmospheric stripping unless surface pressure is high."
+                  "biosphereImplication": "Weak dipole shielding; a substantial atmosphere (\u003e= 0.35 bar) still filters radiation enough for complex surface life."
                 },
                 "hostStarTeff": 4100,
                 "hostStarCategory": "Main Sequence",
@@ -3234,7 +3234,7 @@
                 "T_atm": 510,
                 "surfaceTempK": 510,
                 "greenhouseK": 0,
-                "muMin": 484.9,
+                "muMin": 398.8,
                 "albedo": 0.26,
                 "pressureBar": 0,
                 "sudarskyClass": null,
@@ -3263,7 +3263,7 @@
                   "radiationLevel": "High",
                   "auroraDescription": "Weak Airglow",
                   "auroralOvalLatDeg": 42,
-                  "biosphereImplication": "Weak shielding leads to atmospheric stripping unless surface pressure is high."
+                  "biosphereImplication": "Weak dipole shielding; a substantial atmosphere (\u003e= 0.35 bar) still filters radiation enough for complex surface life."
                 },
                 "hostStarTeff": 5114,
                 "hostStarCategory": "Main Sequence",
@@ -3338,7 +3338,7 @@
               "category": "White Dwarf (Init 1.20 M☉)",
               "mass": 0.588,
               "lum": "2.61e-2",
-              "lumNum": 0.026102212858905422,
+              "lumNum": 0.026102212858905464,
               "radius": 0.0121,
               "Teff": 21130,
               "logg": 8.04,
@@ -3351,7 +3351,7 @@
               "category": "White Dwarf (Init 1.21 M☉)",
               "mass": 0.589,
               "lum": "2.43e-2",
-              "lumNum": 0.024320513752564984,
+              "lumNum": 0.024320513752564974,
               "radius": 0.0121,
               "Teff": 20765,
               "logg": 8.04,
@@ -3423,7 +3423,7 @@
             {
               "title": "Star B (DA2)",
               "mass": 0.588,
-              "lum": 0.026102212858905422,
+              "lum": 0.026102212858905464,
               "age": 10.5,
               "feh": -0.95,
               "a_in": 0.015,
@@ -3440,7 +3440,7 @@
             {
               "title": "Star C (DA2)",
               "mass": 0.589,
-              "lum": 0.024320513752564984,
+              "lum": 0.024320513752564974,
               "age": 10.5,
               "feh": -0.95,
               "a_in": 0.015,
@@ -3485,8 +3485,8 @@
             "probs": {
               "A": 0.67824829204492,
               "B": 0.00000399170261247353,
-              "C": 0.05349636735617382,
-              "D": 0.26825134889629376
+              "C": 0.05349636735617388,
+              "D": 0.2682513488962937
             },
             "diskMassEarth": 8603,
             "bodies": [
@@ -3512,7 +3512,7 @@
           {
             "title": "Star B (DA2)",
             "mass": 0.588,
-            "lum": 0.026102212858905422,
+            "lum": 0.026102212858905464,
             "a_in": 0.015,
             "a_out": 40.15,
             "a_snow": 0.436,
@@ -3558,7 +3558,7 @@
           {
             "title": "Star C (DA2)",
             "mass": 0.589,
-            "lum": 0.024320513752564984,
+            "lum": 0.024320513752564974,
             "a_in": 0.015,
             "a_out": 5.13,
             "a_snow": 0.421,
@@ -3590,7 +3590,7 @@
               "A": 0.6194765093616443,
               "B": 9.514119231100818e-20,
               "C": 5.151995763997522e-8,
-              "D": 0.38052343911839803
+              "D": 0.3805234391183979
             },
             "diskMassEarth": 138,
             "bodies": [
@@ -3627,7 +3627,7 @@
                 "T_atm": 261.9,
                 "surfaceTempK": 261.9,
                 "greenhouseK": 0,
-                "muMin": 1099.7,
+                "muMin": 1040.3,
                 "albedo": 0.17,
                 "pressureBar": 0,
                 "sudarskyClass": null,
@@ -3655,7 +3655,7 @@
                   "shieldingEfficiencyPct": 1,
                   "radiationLevel": "Extreme",
                   "auroraDescription": "None (Crustal Remnants)",
-                  "biosphereImplication": "Unshielded surface; stellar wind strips light gases, though radiotolerant unicellular microbial crusts and algal mats can thrive across landmasses."
+                  "biosphereImplication": "No active dipole; thin atmospheres stay exposed to radiation, while substantial atmospheres (\u003e= 0.35 bar) still shield complex surface ecosystems."
                 },
                 "hostStarTeff": 3263,
                 "hostStarCategory": "Main Sequence",
@@ -3697,7 +3697,7 @@
                 "T_atm": 135.3,
                 "surfaceTempK": 135.3,
                 "greenhouseK": 0,
-                "muMin": 87.6,
+                "muMin": 83.1,
                 "albedo": 0.37,
                 "pressureBar": 0,
                 "sudarskyClass": null,
@@ -3725,7 +3725,7 @@
                   "shieldingEfficiencyPct": 4,
                   "radiationLevel": "Extreme",
                   "auroraDescription": "None (Crustal Remnants)",
-                  "biosphereImplication": "Unshielded surface; stellar wind strips light gases, though radiotolerant unicellular microbial crusts and algal mats can thrive across landmasses."
+                  "biosphereImplication": "No active dipole; thin atmospheres stay exposed to radiation, while substantial atmospheres (\u003e= 0.35 bar) still shield complex surface ecosystems."
                 },
                 "hostStarTeff": 3263,
                 "hostStarCategory": "Main Sequence",

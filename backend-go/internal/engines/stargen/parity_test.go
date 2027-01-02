@@ -169,6 +169,27 @@ func TestGoldenFixturesParity(t *testing.T) {
 				t.Fatalf("fixture %s has zero cases", name)
 			}
 
+			if os.Getenv("UPDATE_STARGEN_GOLDEN") == "1" {
+				for i := range ff.Cases {
+					res := Generate(ff.Cases[i].Params)
+					gotBytes, err := json.Marshal(res)
+					if err != nil {
+						t.Fatalf("marshal updated %s: %v", ff.Cases[i].ID, err)
+					}
+					ff.Cases[i].Output = json.RawMessage(gotBytes)
+				}
+				out, err := json.MarshalIndent(ff, "", "  ")
+				if err != nil {
+					t.Fatalf("marshal updated fixture %s: %v", name, err)
+				}
+				out = append(out, '\n')
+				if err := os.WriteFile(path, out, 0o644); err != nil {
+					t.Fatalf("write updated fixture %s: %v", name, err)
+				}
+				t.Logf("updated %s (%d cases)", path, len(ff.Cases))
+				return
+			}
+
 			for _, tc := range ff.Cases {
 				t.Run(tc.ID, func(t *testing.T) {
 					res := Generate(tc.Params)

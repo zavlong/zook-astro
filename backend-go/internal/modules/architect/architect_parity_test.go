@@ -129,12 +129,36 @@ func TestGoldenParitySystemExports(t *testing.T) {
 	binarySys := binaryFix.Cases[0].Output
 
 	gotSE := ExportSystemAsSpaceEngineSc(unarySys)
-	assertLineParity(t, "SpaceEngine (.sc) Unary Export", gotSE, expFix.SystemExports.SpaceEngineSc)
-
 	gotStellaris := ExportSystemAsStellarisInitializer(unarySys)
-	assertLineParity(t, "Stellaris Initializer Unary Export", gotStellaris, expFix.SystemExports.StellarisInitializerTxt)
-
 	gotBinStellaris := ExportSystemAsStellarisInitializer(binarySys)
+
+	if os.Getenv("UPDATE_ARCHITECT_GOLDEN") == "1" {
+		expFix.SystemExports.SpaceEngineSc = gotSE
+		expFix.SystemExports.StellarisInitializerTxt = gotStellaris
+		expFix.SystemExports.BinaryStellarisInitializerTxt = gotBinStellaris
+		parsedList := ParseStellarisInitializerScript(gotStellaris)
+		if len(parsedList) != 1 {
+			t.Fatalf("expected 1 parsed initializer when updating fixture, got %d", len(parsedList))
+		}
+		expFix.StellarisSystemRoundTrip.ParsedInitializer = parsedList[0]
+		expFix.StellarisSystemRoundTrip.ReconstructedDefaultConfig = ConvertStellarisInitializerToRealisticSystem(parsedList[0], DefaultStellarisImportConfig())
+		telCfg := DefaultStellarisImportConfig()
+		telCfg.PreferCommentedStargenTelemetry = true
+		expFix.StellarisSystemRoundTrip.ReconstructedWithCommentTelemetry = ConvertStellarisInitializerToRealisticSystem(parsedList[0], telCfg)
+		out, err := json.MarshalIndent(expFix, "", "  ")
+		if err != nil {
+			t.Fatalf("marshal updated exports_stellaris_spaceengine.json: %v", err)
+		}
+		out = append(out, '\n')
+		if err := os.WriteFile(filepath.Join("..", "..", "parity", "fixtures", "exports_stellaris_spaceengine.json"), out, 0o644); err != nil {
+			t.Fatalf("write updated exports_stellaris_spaceengine.json: %v", err)
+		}
+		t.Logf("updated exports_stellaris_spaceengine.json")
+		return
+	}
+
+	assertLineParity(t, "SpaceEngine (.sc) Unary Export", gotSE, expFix.SystemExports.SpaceEngineSc)
+	assertLineParity(t, "Stellaris Initializer Unary Export", gotStellaris, expFix.SystemExports.StellarisInitializerTxt)
 	assertLineParity(t, "Stellaris Initializer Binary Export", gotBinStellaris, expFix.SystemExports.BinaryStellarisInitializerTxt)
 }
 

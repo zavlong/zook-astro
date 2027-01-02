@@ -77,7 +77,7 @@ const NONE_RESULT: BiosphereClassification = {
 function canSupportComplexTerrestrialFlora(input: ClassifyBiosphereInput): boolean {
   if (input.isNoSurface || input.isMolten) return false;
   // Vacuum / ultra-thin atmosphere cannot sustain vascular land plants.
-  if (input.pressureBar < 0.06) return false;
+  if (input.pressureBar < 0.04) return false;
   // Toxic sulfuric / condensed CO2 / cryogenic hydrocarbon / Venusian shrouds.
   if (input.isVenusianShroud || HOSTILE_SOLVENTS.has(input.solventKey)) return false;
 
@@ -87,7 +87,7 @@ function canSupportComplexTerrestrialFlora(input: ClassifyBiosphereInput): boole
 
   // Water/brine/perchlorate/CO2-aqueous terrestrial flora require liquid-range warmth.
   if (input.isIcy && input.tempK < input.freezingPointK + 2) return false;
-  if (input.tempK < 266 || input.tempK >= 345) return false;
+  if (input.tempK < 258 || input.tempK >= 348) return false;
   return true;
 }
 

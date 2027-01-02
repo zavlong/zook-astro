@@ -113,5 +113,16 @@ describe('classifyPlanetBiosphere', () => {
     expect(nh3.tier).toBe('terrestrial-complex');
     expect(nh3.hasTerrestrialFlora).toBe(true);
     expect(nh3.hasMarineFlora).toBe(true);
+
+    const boreal = classifyPlanetBiosphere({
+      ...BASE,
+      biosphereRaw: 'Active Multicellular Aerobic (O2-N2) Continental & Marine Biosphere',
+      tempK: 260,
+      pressureBar: 0.8,
+      isIcy: false,
+    });
+    expect(boreal.tier).toBe('terrestrial-complex');
+    expect(boreal.hasTerrestrialFlora).toBe(true);
+    expect(boreal.hasMarineFlora).toBe(true);
   });
 });

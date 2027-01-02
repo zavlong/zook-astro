@@ -216,9 +216,9 @@ func buildSingleMoon(
 				if ctx.isWhiteDwarf {
 					desc = "Active Unicellular Exomoon Ammoniated Cryo-Microbial Biosphere (White Dwarf Relic)"
 				} else {
-					ageCut, pMul := 3.5, 0.40
+					ageCut, pMul := 2.6, 0.50
 					if ctx.isFGKStar {
-						ageCut, pMul = 2.6, 0.54
+						ageCut, pMul = 1.9, 0.64
 					}
 					if ctx.z.Age >= ageCut && h.random() < pMul {
 						desc = "Active Multicellular Exomoon Ammoniated (NH3-H2O) Cryo-Biosphere"
@@ -282,17 +282,17 @@ func buildSingleMoon(
 			}
 			pW := jsToFixed(math.Max(pSatW, pN*wFrac), 3)
 			pC := solveCO2ForTargetTemp(targetT, mTatm, pN, 0, 0, pW, 0, 0, mGrav, 0.0005, 2.5)
-			mBioWaterChance := 0.65
+			mBioWaterChance := 0.76
 			if ctx.isNeutronOrBH {
 				mBioWaterChance = 0
 			} else if ctx.isWhiteDwarf {
 				mBioWaterChance = 0.02
 			} else if ctx.isFGKStar {
-				mBioWaterChance = 0.86
+				mBioWaterChance = 0.92
 			}
-			minAge := 1.5
+			minAge := 1.1
 			if ctx.isFGKStar {
-				minAge = 1.0
+				minAge = 0.75
 			}
 			pO := 0.0
 			if ctx.z.Age >= minAge && pC < 1.2 && h.random() < mBioWaterChance {
@@ -303,9 +303,9 @@ func buildSingleMoon(
 				if ctx.isWhiteDwarf {
 					desc = "Active Unicellular Exomoon Microbial Relic Biosphere (Radiotolerant)"
 				} else {
-					ageCut := 3.0
+					ageCut := 2.2
 					if ctx.isFGKStar {
-						ageCut = 2.2
+						ageCut = 1.5
 					}
 					if ctx.z.Age >= ageCut {
 						desc = "Active Multicellular Exomoon Aerobic O2-N2 Biosphere"

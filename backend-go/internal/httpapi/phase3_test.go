@@ -227,6 +227,44 @@ func TestWiredStarGenEmpiresAutoParity(t *testing.T) {
 	}
 
 	grid := sector.GenerateSectorHexGrid(fx.SectorConfig)
+	if os.Getenv("UPDATE_EMPIRES_GOLDEN") == "1" {
+		fx.SectorStats = grid.Stats
+		fx.HabitableSystemIDs = nil
+		for _, s := range grid.Systems {
+			if len(s.HabitableTypes) > 0 {
+				fx.HabitableSystemIDs = append(fx.HabitableSystemIDs, struct {
+					ID             string   `json:"id"`
+					Name           string   `json:"name"`
+					Coord          string   `json:"coord"`
+					HabitableTypes []string `json:"habitableTypes"`
+				}{
+					ID:             s.ID,
+					Name:           s.Name,
+					Coord:          s.Coord,
+					HabitableTypes: s.HabitableTypes,
+				})
+			}
+		}
+		for i, tc := range fx.Cases {
+			fx.Cases[i].Empires = sector.AutoGenerateCivilizationsForSector(
+				grid.Systems,
+				grid.Hyperlanes,
+				fx.SectorConfig.Seed,
+				tc.TerrestrialSpawnChance,
+				tc.OceanSpawnChance,
+			)
+		}
+		out, err := json.MarshalIndent(fx, "", "  ")
+		if err != nil {
+			t.Fatalf("marshal updated empires_auto.json: %v", err)
+		}
+		out = append(out, '\n')
+		if err := os.WriteFile(filepath.Join("..", "parity", "fixtures", "empires_auto.json"), out, 0o644); err != nil {
+			t.Fatalf("write updated empires_auto.json: %v", err)
+		}
+		t.Logf("updated empires_auto.json (habitableCount=%d)", fx.SectorStats.HabitableCount)
+		return
+	}
 	if grid.Stats != fx.SectorStats {
 		t.Fatalf("sectorStats mismatch with wired stargen:\n got=%+v\nwant=%+v", grid.Stats, fx.SectorStats)
 	}
