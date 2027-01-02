@@ -89,16 +89,82 @@ function pushVert(verts: number[], p: V3, n: V3, partId: number, ao: number, uv:
   return idx;
 }
 
-function pushFaceTriUV(
-  verts: number[], inds: number[], a: V3, b: V3, c: V3,
-  partId: number, aoA: number, aoB: number, aoC: number, uvA: V2, uvB: V2, uvC: V2
+function pushSmoothIndexedShell(
+  verts: number[],
+  inds: number[],
+  rings: ReadonlyArray<ReadonlyArray<V3>>,
+  ringAos: ReadonlyArray<number>,
+  botCenter: V3,
+  botAo: number,
+  topCenter: V3,
+  topAo: number
 ): void {
-  const n = norm3(cross3(sub3(b, a), sub3(c, a)));
-  inds.push(
-    pushVert(verts, a, n, partId, aoA, uvA),
-    pushVert(verts, b, n, partId, aoB, uvB),
-    pushVert(verts, c, n, partId, aoC, uvC)
-  );
+  const numRings = rings.length;
+  const sides = rings[0].length;
+  const localPos: V3[] = [];
+  const localAo: number[] = [];
+  const localUv: V2[] = [];
+  const ringIds: number[][] = [];
+  const localTris: Array<[number, number, number]> = [];
+
+  for (let r = 0; r < numRings; r++) {
+    const vFrac = 0.22 + (r / Math.max(1, numRings - 1)) * 0.66;
+    const ids: number[] = [];
+    for (let i = 0; i < sides; i++) {
+      ids.push(localPos.length);
+      localPos.push(rings[r][i]);
+      localAo.push(ringAos[r]);
+      localUv.push([i / sides, vFrac]);
+    }
+    ringIds.push(ids);
+  }
+
+  const botId = localPos.length;
+  localPos.push(botCenter);
+  localAo.push(botAo);
+  localUv.push([0.5, 0.12]);
+
+  const topId = localPos.length;
+  localPos.push(topCenter);
+  localAo.push(topAo);
+  localUv.push([0.5, 0.96]);
+
+  // Verified outward CCW winding around +Y axis where ring angle increases via (cos(a), y, sin(a))
+  for (let r = 0; r < numRings - 1; r++) {
+    const lo = ringIds[r], hi = ringIds[r + 1];
+    for (let i = 0; i < sides; i++) {
+      const j = (i + 1) % sides;
+      localTris.push([lo[i], hi[i], hi[j]]);
+      localTris.push([lo[i], hi[j], lo[j]]);
+    }
+  }
+  const topRing = ringIds[numRings - 1];
+  for (let i = 0; i < sides; i++) {
+    const j = (i + 1) % sides;
+    localTris.push([topRing[i], topId, topRing[j]]);
+  }
+  const botRing = ringIds[0];
+  for (let i = 0; i < sides; i++) {
+    const j = (i + 1) % sides;
+    localTris.push([botRing[i], botRing[j], botId]);
+  }
+
+  const nAccum = new Float32Array(localPos.length * 3);
+  for (const [a, b, c] of localTris) {
+    const fn = cross3(sub3(localPos[b], localPos[a]), sub3(localPos[c], localPos[a]));
+    nAccum[a * 3] += fn[0]; nAccum[a * 3 + 1] += fn[1]; nAccum[a * 3 + 2] += fn[2];
+    nAccum[b * 3] += fn[0]; nAccum[b * 3 + 1] += fn[1]; nAccum[b * 3 + 2] += fn[2];
+    nAccum[c * 3] += fn[0]; nAccum[c * 3 + 1] += fn[1]; nAccum[c * 3 + 2] += fn[2];
+  }
+
+  const baseIdx = verts.length / FLOATS_PER_VERT;
+  for (let i = 0; i < localPos.length; i++) {
+    const n = norm3([nAccum[i * 3], nAccum[i * 3 + 1], nAccum[i * 3 + 2]]);
+    pushVert(verts, localPos[i], n, 1, localAo[i], localUv[i]);
+  }
+  for (const [a, b, c] of localTris) {
+    inds.push(baseIdx + a, baseIdx + b, baseIdx + c);
+  }
 }
 
 interface OrganicTubeOpts {
@@ -296,53 +362,80 @@ function pushSimpleLeafRosette(
 function pushConeTier(
   verts: number[], inds: number[], y0: number, y1: number, r: number, sides: number, rot: number, ao0: number, ao1: number
 ): void {
-  const apex: V3 = [0, y1, 0], botC: V3 = [0, y0, 0];
-  for (let i = 0; i < sides; i++) {
-    const a0 = rot + (i / sides) * TAU, a1 = rot + ((i + 1) / sides) * TAU;
-    const p0: V3 = [Math.cos(a0) * r, y0, Math.sin(a0) * r], p1: V3 = [Math.cos(a1) * r, y0, Math.sin(a1) * r];
-    pushFaceTriUV(verts, inds, p0, apex, p1, 1, ao0, ao1, ao0, [i / sides, 0.2], [0.5, 0.9], [(i + 1) / sides, 0.2]);
-    pushFaceTriUV(verts, inds, p0, p1, botC, 1, ao0 * 0.82, ao0 * 0.82, ao0 * 0.66, [0.5, 0.5], [0.6, 0.5], [0.5, 0.6]);
+  const segs = Math.max(sides, 10);
+  const fracs = [0.0, 0.30, 0.62, 0.86];
+  const rScales = [1.0, 0.72, 0.42, 0.16];
+  const rings: V3[][] = [];
+  const ringAos: number[] = [];
+  for (let k = 0; k < fracs.length; k++) {
+    const t = fracs[k];
+    const y = y0 + (y1 - y0) * t;
+    const rad = r * rScales[k];
+    const ring: V3[] = [];
+    for (let i = 0; i < segs; i++) {
+      const a = rot + (i / segs) * TAU;
+      const boughWave = 1.0 + Math.sin(a * 5.0 + t * 2.1) * 0.06 * (1.0 - t * 0.5);
+      ring.push([Math.cos(a) * rad * boughWave, y, Math.sin(a) * rad * boughWave]);
+    }
+    rings.push(ring);
+    ringAos.push(ao0 + (ao1 - ao0) * t);
   }
+  pushSmoothIndexedShell(verts, inds, rings, ringAos, [0, y0, 0], ao0 * 0.68, [0, y1, 0], ao1);
 }
 
 function pushFacetedDome(
   verts: number[], inds: number[], center: V3, rx: number, ry: number, sides: number, rot: number, aoBot: number, aoMid: number, aoTop: number
 ): void {
-  const top: V3 = [center[0], clamp01(center[1] + ry), center[2]];
-  const bot: V3 = [center[0], Math.max(0.02, center[1] - ry * 0.72), center[2]];
-  const ringTop: V3[] = [], ringBot: V3[] = [];
-  for (let i = 0; i < sides; i++) {
-    const a = rot + (i / sides) * TAU, ca = Math.cos(a), sa = Math.sin(a);
-    ringTop.push([center[0] + ca * rx * 0.78, clamp01(center[1] + ry * 0.36), center[2] + sa * rx * 0.78]);
-    ringBot.push([center[0] + ca * rx, Math.max(0.02, center[1] - ry * 0.16), center[2] + sa * rx]);
+  const segs = Math.max(sides, 12);
+  const latFracs = [-0.62, -0.22, 0.22, 0.60, 0.88];
+  const rings: V3[][] = [];
+  const ringAos: number[] = [];
+  for (let k = 0; k < latFracs.length; k++) {
+    const s = latFracs[k];
+    const lat = s * Math.PI * 0.5;
+    const ringR = Math.max(0.18, Math.cos(lat));
+    const y = Math.max(0.02, clamp01(center[1] + Math.sin(lat) * ry));
+    const ring: V3[] = [];
+    for (let i = 0; i < segs; i++) {
+      const a = rot + (i / segs) * TAU;
+      const lobe = 1.0 + Math.sin(a * 3.0 + k * 0.9) * 0.05 + Math.cos(a * 5.0 - k * 0.7) * 0.03;
+      ring.push([center[0] + Math.cos(a) * rx * ringR * lobe, y, center[2] + Math.sin(a) * rx * ringR * lobe]);
+    }
+    rings.push(ring);
+    const t = k / (latFracs.length - 1);
+    ringAos.push(t < 0.5 ? aoBot + (aoMid - aoBot) * (t * 2) : aoMid + (aoTop - aoMid) * ((t - 0.5) * 2));
   }
-  for (let i = 0; i < sides; i++) {
-    const j = (i + 1) % sides, u0 = i / sides, u1 = (i + 1) / sides;
-    pushFaceTriUV(verts, inds, ringTop[i], top, ringTop[j], 1, aoMid, aoTop, aoMid, [u0, 0.7], [0.5, 0.95], [u1, 0.7]);
-    pushFaceTriUV(verts, inds, ringBot[i], ringTop[i], ringTop[j], 1, aoBot, aoMid, aoMid, [u0, 0.3], [u0, 0.7], [u1, 0.7]);
-    pushFaceTriUV(verts, inds, ringBot[i], ringTop[j], ringBot[j], 1, aoBot, aoMid, aoBot, [u0, 0.3], [u1, 0.7], [u1, 0.3]);
-    pushFaceTriUV(verts, inds, ringBot[i], ringBot[j], bot, 1, aoBot * 0.85, aoBot * 0.85, aoBot * 0.65, [u0, 0.3], [u1, 0.3], [0.5, 0.1]);
-  }
+  const botY = Math.max(0.02, center[1] - ry * 0.88);
+  const topY = clamp01(center[1] + ry);
+  pushSmoothIndexedShell(verts, inds, rings, ringAos, [center[0], botY, center[2]], aoBot * 0.68, [center[0], topY, center[2]], aoTop);
 }
 
 function pushFlatCrown(
   verts: number[], inds: number[], ox: number, oz: number, y0: number, y1: number, rBot: number, rTop: number,
   sides: number, rot: number, aoBot: number, aoTop: number
 ): void {
-  const yMid = y0 + (y1 - y0) * 0.62, topC: V3 = [ox, y1, oz], botC: V3 = [ox, y0, oz];
-  const rMid: V3[] = [], rUp: V3[] = [];
-  for (let i = 0; i < sides; i++) {
-    const a = rot + (i / sides) * TAU, ca = Math.cos(a), sa = Math.sin(a);
-    rMid.push([ox + ca * rBot, yMid, oz + sa * rBot]);
-    rUp.push([ox + ca * rTop, y1 - (y1 - y0) * 0.14, oz + sa * rTop]);
+  const segs = Math.max(sides, 12);
+  const h = y1 - y0;
+  const ringDefs: Array<[number, number, number]> = [
+    [y0 + h * 0.16, rBot * 0.76, aoBot * 0.88],
+    [y0 + h * 0.50, rBot * 1.02, aoBot * 1.02],
+    [y0 + h * 0.78, (rBot + rTop) * 0.51, (aoBot + aoTop) * 0.52],
+    [y1 - h * 0.08, rTop * 0.86, aoTop * 0.96],
+  ];
+  const rings: V3[][] = [];
+  const ringAos: number[] = [];
+  for (let k = 0; k < ringDefs.length; k++) {
+    const [ry, rad, rAo] = ringDefs[k];
+    const ring: V3[] = [];
+    for (let i = 0; i < segs; i++) {
+      const a = rot + (i / segs) * TAU;
+      const lobe = 1.0 + Math.sin(a * 4.0 + k * 0.6) * 0.045;
+      ring.push([ox + Math.cos(a) * rad * lobe, ry, oz + Math.sin(a) * rad * lobe]);
+    }
+    rings.push(ring);
+    ringAos.push(rAo);
   }
-  for (let i = 0; i < sides; i++) {
-    const j = (i + 1) % sides;
-    pushFaceTriUV(verts, inds, rUp[i], topC, rUp[j], 1, aoTop * 0.94, aoTop, aoTop * 0.94, [0.2, 0.8], [0.5, 0.95], [0.8, 0.8]);
-    pushFaceTriUV(verts, inds, rMid[i], rUp[i], rUp[j], 1, aoBot * 1.05, aoTop * 0.94, aoTop * 0.94, [0.2, 0.4], [0.2, 0.8], [0.8, 0.8]);
-    pushFaceTriUV(verts, inds, rMid[i], rUp[j], rMid[j], 1, aoBot * 1.05, aoTop * 0.94, aoBot * 1.05, [0.2, 0.4], [0.8, 0.8], [0.8, 0.4]);
-    pushFaceTriUV(verts, inds, rMid[i], rMid[j], botC, 1, aoBot * 0.82, aoBot * 0.82, aoBot * 0.65, [0.2, 0.4], [0.8, 0.4], [0.5, 0.15]);
-  }
+  pushSmoothIndexedShell(verts, inds, rings, ringAos, [ox, y0, oz], aoBot * 0.66, [ox, y1, oz], aoTop);
 }
 
 function buildArchetypeLod0(verts: number[], inds: number[], archId: number): void {
@@ -518,28 +611,28 @@ function buildArchetypeLod1(verts: number[], inds: number[], archId: number): vo
   if (biome === 0) {
     const lean = v === 2 ? 0.06 : 0;
     const wMul = v === 1 ? 1.2 : 1;
-    pushTaperedLimb(verts, inds, [0, 0, 0], [lean, 0.88, 0], 0.044, 0.016, 3, 0.42, 0.80);
+    pushTaperedLimb(verts, inds, [0, 0, 0], [lean, 0.88, 0], 0.044, 0.016, 8, 0.42, 0.80);
     pushSimpleLeafRosette(verts, inds, [lean * 0.34, 0.34, 0], 0.16 * wMul, 0.25 * wMul, 0.22, 3, -0.45, rot, [lean * 0.5, 0.52, 0], 0.60, 0, 0);
     pushSimpleLeafRosette(verts, inds, [lean * 0.60, 0.60, 0], 0.10 * wMul, 0.21 * wMul, 0.20, 3, -0.42, rot + 0.52, [lean * 0.5, 0.56, 0], 0.78, 0, 0);
     pushSimpleLeafCard(verts, inds, [lean * 0.82, 0.82, 0], [1, 0, 0], [0, 1, 0], 0.16 * wMul, 0.18, [lean * 0.5, 0.62, 0], 0.92, 0, 0);
     pushSimpleLeafCard(verts, inds, [lean * 0.82, 0.82, 0], [0, 0, 1], [0, 1, 0], 0.16 * wMul, 0.18, [lean * 0.5, 0.62, 0], 0.92, 0, 0);
   } else if (biome === 1) {
     const crownY = v === 1 ? 0.72 : 0.68;
-    pushTaperedLimb(verts, inds, [0, 0, 0], [0, 0.52, 0], v === 0 ? 0.064 : 0.052, 0.026, 4, 0.44, 0.82);
+    pushTaperedLimb(verts, inds, [0, 0, 0], [0, 0.52, 0], v === 0 ? 0.064 : 0.052, 0.026, 8, 0.44, 0.82);
     pushSimpleLeafRosette(verts, inds, [0, crownY - 0.06, 0], 0.22, 0.30, 0.26, 4, 0.30, rot, [0, crownY, 0], 0.72, 1, 0);
     pushSimpleLeafRosette(verts, inds, [0, crownY + 0.12, 0], 0.10, 0.28, 0.24, 3, 0.62, rot + 0.55, [0, crownY, 0], 0.88, 1, 0);
   } else if (biome === 2) {
     const leanX = v === 1 ? 0.10 : 0, topY = v === 1 ? 0.78 : 0.72;
-    pushTaperedLimb(verts, inds, [0, 0, 0], [leanX, topY, 0], 0.054, 0.024, 4, 0.40, 0.82);
+    pushTaperedLimb(verts, inds, [0, 0, 0], [leanX, topY, 0], 0.054, 0.024, 8, 0.40, 0.82);
     pushSimpleLeafRosette(verts, inds, [leanX, topY + 0.02, 0], 0.24, 0.36, 0.26, 6, -0.32, rot, [leanX, topY, 0], 0.80, 0, 1);
     pushSimpleLeafCard(verts, inds, [leanX, topY + 0.16, 0], [1, 0, 0], [0, 0.45, 0.9], 0.28, 0.22, [leanX, topY, 0], 0.94, 0, 1);
     pushSimpleLeafCard(verts, inds, [leanX, topY + 0.16, 0], [0, 0, 1], [0.9, 0.45, 0], 0.28, 0.22, [leanX, topY, 0], 0.94, 0, 1);
   } else if (biome === 3) {
     const r0 = v === 1 ? 0.095 : 0.044;
-    pushTaperedLimb(verts, inds, [0, 0, 0], [0, 0.52, 0], r0, r0 * 0.54, 4, 0.46, 0.82);
+    pushTaperedLimb(verts, inds, [0, 0, 0], [0, 0.52, 0], r0, r0 * 0.54, 8, 0.46, 0.82);
     for (let i = 0; i < 3; i++) {
       const a = rot + (i / 3) * TAU;
-      pushTaperedLimb(verts, inds, [0, 0.44, 0], [Math.cos(a) * 0.24, 0.68, Math.sin(a) * 0.24], r0 * 0.35, 0.015, 3, 0.68, 0.84);
+      pushTaperedLimb(verts, inds, [0, 0.44, 0], [Math.cos(a) * 0.24, 0.68, Math.sin(a) * 0.24], r0 * 0.35, 0.015, 6, 0.68, 0.84);
     }
     pushSimpleLeafRosette(verts, inds, [0, 0.72, 0], 0.24, 0.32, 0.20, 4, 0.88, rot, [0, 0.70, 0], 0.84, 1, 1);
     pushSimpleLeafCard(verts, inds, [0, 0.82, 0], [1, 0, 0], [0, 0.22, 1], 0.34, 0.22, [0, 0.72, 0], 0.94, 1, 1);
@@ -547,7 +640,7 @@ function buildArchetypeLod1(verts: number[], inds: number[], archId: number): vo
   } else {
     for (let i = 0; i < 3; i++) {
       const a = rot + (i / 3) * TAU;
-      pushTaperedLimb(verts, inds, [0, 0, 0], [Math.cos(a) * 0.14, 0.24, Math.sin(a) * 0.14], 0.032, 0.016, 3, 0.40, 0.74);
+      pushTaperedLimb(verts, inds, [0, 0, 0], [Math.cos(a) * 0.14, 0.24, Math.sin(a) * 0.14], 0.032, 0.016, 6, 0.40, 0.74);
     }
     pushSimpleLeafRosette(verts, inds, [0, 0.28, 0], 0.18, 0.28, 0.24, 4, 0.28, rot, [0, 0.30, 0], 0.72, 1, 1);
     pushSimpleLeafCard(verts, inds, [0, 0.42, 0], [1, 0, 0], [0, 0.55, 0.84], 0.28, 0.22, [0, 0.32, 0], 0.90, 1, 1);
@@ -560,20 +653,20 @@ function buildArchetypeLod2(verts: number[], inds: number[], archId: number): vo
   const v = archId % 3;
   const rot = v * 0.5;
   if (biome === 0) {
-    pushTaperedLimb(verts, inds, [0, 0, 0], [0, 0.24, 0], 0.044, 0.028, 3, 0.44, 0.72);
-    pushConeTier(verts, inds, 0.12, 1.00, v === 1 ? 0.34 : 0.29, 4, rot, 0.60, 0.96);
+    pushTaperedLimb(verts, inds, [0, 0, 0], [0, 0.24, 0], 0.044, 0.028, 8, 0.44, 0.72);
+    pushConeTier(verts, inds, 0.12, 1.00, v === 1 ? 0.34 : 0.29, 10, rot, 0.60, 0.96);
   } else if (biome === 1) {
-    pushTaperedLimb(verts, inds, [0, 0, 0], [0, 0.48, 0], 0.056, 0.030, 3, 0.46, 0.80);
-    pushFacetedDome(verts, inds, [0, 0.69, 0], v === 0 ? 0.44 : 0.40, 0.30, 5, rot, 0.62, 0.86, 0.96);
+    pushTaperedLimb(verts, inds, [0, 0, 0], [0, 0.48, 0], 0.056, 0.030, 8, 0.46, 0.80);
+    pushFacetedDome(verts, inds, [0, 0.69, 0], v === 0 ? 0.44 : 0.40, 0.30, 12, rot, 0.62, 0.86, 0.96);
   } else if (biome === 2) {
-    pushTaperedLimb(verts, inds, [0, 0, 0], [0, 0.68, 0], 0.052, 0.028, 3, 0.44, 0.78);
-    pushFlatCrown(verts, inds, 0, 0, 0.62, 0.98, 0.54, 0.40, 5, rot, 0.64, 0.96);
+    pushTaperedLimb(verts, inds, [0, 0, 0], [0, 0.68, 0], 0.052, 0.028, 8, 0.44, 0.78);
+    pushFlatCrown(verts, inds, 0, 0, 0.62, 0.98, 0.54, 0.40, 12, rot, 0.64, 0.96);
   } else if (biome === 3) {
-    pushTaperedLimb(verts, inds, [0, 0, 0], [0, 0.64, 0], 0.050, 0.028, 3, 0.46, 0.80);
-    pushFlatCrown(verts, inds, 0, 0, 0.62, 0.86, 0.56, 0.46, 5, rot, 0.66, 0.96);
+    pushTaperedLimb(verts, inds, [0, 0, 0], [0, 0.64, 0], 0.050, 0.028, 8, 0.46, 0.80);
+    pushFlatCrown(verts, inds, 0, 0, 0.62, 0.86, 0.56, 0.46, 12, rot, 0.66, 0.96);
   } else {
-    pushFacetedDome(verts, inds, [0.10, 0.22, 0.04], 0.34, 0.28, 5, rot, 0.58, 0.84, 0.96);
-    pushFacetedDome(verts, inds, [-0.10, 0.20, -0.06], 0.30, 0.26, 5, rot + 0.6, 0.56, 0.82, 0.94);
+    pushFacetedDome(verts, inds, [0.10, 0.22, 0.04], 0.34, 0.28, 12, rot, 0.58, 0.84, 0.96);
+    pushFacetedDome(verts, inds, [-0.10, 0.20, -0.06], 0.30, 0.26, 12, rot + 0.6, 0.56, 0.82, 0.94);
   }
 }
 

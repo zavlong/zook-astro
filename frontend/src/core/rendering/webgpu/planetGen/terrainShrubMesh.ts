@@ -62,32 +62,63 @@ function pushSmoothStem(
   p1: V3,
   r0: number,
   r1: number,
-  sides: number,
+  _sides: number,
   ao0: number,
   ao1: number
 ): void {
-  const axis = norm3(sub3(p1, p0));
-  const ref: V3 = Math.abs(axis[1]) > 0.9 ? [1, 0, 0] : [0, 1, 0];
-  const u = norm3(cross3(ref, axis));
-  const v = norm3(cross3(axis, u));
-  for (let i = 0; i < sides; i++) {
-    const u0 = i / sides;
-    const u1 = (i + 1) / sides;
-    const a0 = u0 * Math.PI * 2;
-    const a1 = u1 * Math.PI * 2;
-    const c0 = Math.cos(a0), s0 = Math.sin(a0);
-    const c1 = Math.cos(a1), s1 = Math.sin(a1);
-    const d0: V3 = [u[0] * c0 + v[0] * s0, u[1] * c0 + v[1] * s0, u[2] * c0 + v[2] * s0];
-    const d1: V3 = [u[0] * c1 + v[0] * s1, u[1] * c1 + v[1] * s1, u[2] * c1 + v[2] * s1];
-    const b0: V3 = [p0[0] + d0[0] * r0, p0[1] + d0[1] * r0, p0[2] + d0[2] * r0];
-    const b1: V3 = [p0[0] + d1[0] * r0, p0[1] + d1[1] * r0, p0[2] + d1[2] * r0];
-    const t0: V3 = [p1[0] + d0[0] * r1, p1[1] + d0[1] * r1, p1[2] + d0[2] * r1];
-    const t1: V3 = [p1[0] + d1[0] * r1, p1[1] + d1[1] * r1, p1[2] + d1[2] * r1];
-    const ib0 = pushVert(verts, b0, d0, 0.0, ao0, [u0, clamp01(p0[1])]);
-    const ib1 = pushVert(verts, b1, d1, 0.0, ao0, [u1, clamp01(p0[1])]);
-    const it0 = pushVert(verts, t0, d0, 0.0, ao1, [u0, clamp01(p1[1])]);
-    const it1 = pushVert(verts, t1, d1, 0.0, ao1, [u1, clamp01(p1[1])]);
-    inds.push(ib0, it1, it0, ib0, ib1, it1);
+  const segs = 3;
+  const sides = 8;
+  // Gentle natural outward bow along a quadratic Bezier control point
+  const dx = p1[0] - p0[0];
+  const dz = p1[2] - p0[2];
+  const ctrl: V3 = [
+    (p0[0] + p1[0]) * 0.5 + dx * 0.22,
+    (p0[1] + p1[1]) * 0.5 + Math.hypot(dx, dz) * 0.14,
+    (p0[2] + p1[2]) * 0.5 + dz * 0.22,
+  ];
+  const pts: V3[] = [];
+  const rads: number[] = [];
+  for (let k = 0; k <= segs; k++) {
+    const t = k / segs;
+    const u = 1 - t;
+    pts.push([
+      u * u * p0[0] + 2 * u * t * ctrl[0] + t * t * p1[0],
+      u * u * p0[1] + 2 * u * t * ctrl[1] + t * t * p1[1],
+      u * u * p0[2] + 2 * u * t * ctrl[2] + t * t * p1[2],
+    ]);
+    rads.push(r0 + (r1 - r0) * Math.pow(t, 0.85));
+  }
+  const ringStarts: number[] = [];
+  for (let k = 0; k <= segs; k++) {
+    const axis = norm3(sub3(pts[Math.min(segs, k + 1)], pts[Math.max(0, k - 1)]));
+    const ref: V3 = Math.abs(axis[1]) > 0.9 ? [1, 0, 0] : [0, 1, 0];
+    const u = norm3(cross3(ref, axis));
+    const v = norm3(cross3(axis, u));
+    const t = k / segs;
+    const ao = ao0 + (ao1 - ao0) * t;
+    const p = pts[k];
+    const rad = rads[k];
+    ringStarts.push(verts.length / FLOATS_PER_VERT);
+    for (let i = 0; i <= sides; i++) {
+      const uf = i / sides;
+      const a = uf * Math.PI * 2;
+      const ca = Math.cos(a), sa = Math.sin(a);
+      const d: V3 = [u[0] * ca + v[0] * sa, u[1] * ca + v[1] * sa, u[2] * ca + v[2] * sa];
+      pushVert(
+        verts,
+        [p[0] + d[0] * rad, p[1] + d[1] * rad, p[2] + d[2] * rad],
+        d,
+        0.0,
+        ao,
+        [uf, clamp01(p[1])]
+      );
+    }
+  }
+  for (let k = 0; k < segs; k++) {
+    const rs0 = ringStarts[k], rs1 = ringStarts[k + 1];
+    for (let i = 0; i < sides; i++) {
+      inds.push(rs0 + i, rs1 + i + 1, rs1 + i, rs0 + i, rs0 + i + 1, rs1 + i + 1);
+    }
   }
 }
 
@@ -116,21 +147,34 @@ function pushOctCard(
   const ring: number[] = [];
   for (let i = 0; i < oct.length; i++) {
     const [ox, oy] = oct[i];
-    const px = center[0] + rN[0] * ox * halfW + uN[0] * oy * halfH;
-    const py = clamp01(center[1] + rN[1] * ox * halfW + uN[1] * oy * halfH);
-    const pz = center[2] + rN[2] * ox * halfW + uN[2] * oy * halfH;
+    // Soft organic 3D cupping/arching so close-up fronds curve smoothly instead of flat cards
+    const r2 = ox * ox + oy * oy;
+    const cup = -r2 * 0.22 * Math.min(halfW, halfH);
+    const px = center[0] + rN[0] * ox * halfW + uN[0] * oy * halfH + cardN[0] * cup;
+    const py = clamp01(center[1] + rN[1] * ox * halfW + uN[1] * oy * halfH + cardN[1] * cup);
+    const pz = center[2] + rN[2] * ox * halfW + uN[2] * oy * halfH + cardN[2] * cup;
+    const bentCardN = norm3([
+      cardN[0] + rN[0] * ox * 0.36 + uN[0] * oy * 0.36,
+      cardN[1] + rN[1] * ox * 0.36 + uN[1] * oy * 0.36,
+      cardN[2] + rN[2] * ox * 0.36 + uN[2] * oy * 0.36,
+    ]);
     const outV = norm3([px, py + 0.25, pz]);
-    const n = norm3([outV[0] * 0.72 + cardN[0] * 0.28, outV[1] * 0.72 + cardN[1] * 0.28, outV[2] * 0.72 + cardN[2] * 0.28]);
+    const n = norm3([outV[0] * 0.62 + bentCardN[0] * 0.38, outV[1] * 0.62 + bentCardN[1] * 0.38, outV[2] * 0.62 + bentCardN[2] * 0.38]);
     ring.push(pushVert(verts, [px, py, pz], n, 1.0, clamp01(aoBase + oy * 0.1 + 0.05), [
       uvMinX + (ox * 0.46 + 0.5) * uvSpan,
       uvMinY + (oy * 0.46 + 0.5) * uvSpan,
     ]));
   }
-  const cN = norm3([center[0], center[1] + 0.28, center[2]]);
-  const cIdx = pushVert(verts, [center[0], clamp01(center[1]), center[2]], cN, 1.0, clamp01(aoBase - 0.06), [
-    uvMinX + 0.5 * uvSpan,
-    uvMinY + 0.5 * uvSpan,
-  ]);
+  const cLift = 0.08 * Math.min(halfW, halfH);
+  const cN = norm3([center[0] + cardN[0] * 0.25, center[1] + 0.32 + cardN[1] * 0.25, center[2] + cardN[2] * 0.25]);
+  const cIdx = pushVert(
+    verts,
+    [center[0] + cardN[0] * cLift, clamp01(center[1] + cardN[1] * cLift), center[2] + cardN[2] * cLift],
+    cN,
+    1.0,
+    clamp01(aoBase - 0.06),
+    [uvMinX + 0.5 * uvSpan, uvMinY + 0.5 * uvSpan]
+  );
   for (let i = 0; i < 8; i++) {
     inds.push(cIdx, ring[i], ring[(i + 1) % 8]);
   }

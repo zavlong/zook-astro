@@ -69,7 +69,7 @@ const ROCK_VARIANT_COUNT: u32 = 4u;
 const ROCK_MAX_PER_VAR: u32 = 4096u;
 const ROCK_SCATTER_RADIUS_M: f32 = 312.0;
 
-const ICE_VARIANT_COUNT: u32 = 2u;
+const ICE_VARIANT_COUNT: u32 = 4u;
 const ICE_MAX_PER_VAR: u32 = 2048u;
 const ICE_SCATTER_RADIUS_M: f32 = 2016.0;
 
@@ -479,10 +479,14 @@ fn cs_place_icebergs(@builtin(global_invocation_id) gid: vec3<u32>) {
   }
 
   let hVar = hash3f(ce, cn, faceId + 7, seed + 31687u);
-  let variantId = select(1u, 0u, hVar < 0.58);
+  let variantId = select(select(select(3u, 2u, hVar < 0.80), 1u, hVar < 0.58), 0u, hVar < 0.34);
   let bergScale = mix(0.50, 1.0, bergBand);
   let bergH = clamp((8.0 + hJit.x * 20.0) * bergScale, 6.0, 30.0);
-  let bergW = select(1.15 + hJit.y * 0.85, 1.45 + hJit.y * 0.95, variantId == 0u);
+  let bergW = select(
+    select(1.18 + hJit.y * 0.78, 1.32 + hJit.y * 0.82, variantId == 2u),
+    select(1.10 + hJit.y * 0.75, 1.52 + hJit.y * 0.92, variantId == 0u),
+    variantId <= 1u
+  );
 
   let slot = atomicAdd(&iceIndirectArgs[variantId * 5u + 1u], 1u);
   if (slot >= ICE_MAX_PER_VAR) {
@@ -798,7 +802,8 @@ fn evalIcebergVertex(in: PropVSIn, instanceIdx: u32, isLod1: bool) -> IceVSOut {
   let roll = cos(t * 0.31 + phase * 2.3) * 0.028;
 
   var lp = vec3<f32>(in.pos.x * bergW, in.pos.y * bergH, in.pos.z * bergW);
-  var ln = normalize(in.normal);
+  // Inverse-transpose normal scaling for non-uniform (bergW, bergH, bergW) stretch
+  var ln = normalize(in.normal / vec3<f32>(max(bergW, 0.01), max(bergH, 0.01), max(bergW, 0.01)));
   // Apply small pitch around X then roll around Z
   let cp = cos(pitch); let sp = sin(pitch);
   lp = vec3<f32>(lp.x, lp.y * cp - lp.z * sp, lp.y * sp + lp.z * cp);
@@ -833,14 +838,14 @@ fn evalIcebergVertex(in: PropVSIn, instanceIdx: u32, isLod1: bool) -> IceVSOut {
 fn fs_iceberg(in: IceVSOut) -> @location(0) vec4<f32> {
   let waterH = in.waterMeta.x;
   let camDist = in.waterMeta.z;
-  let detailFade = 1.0 - smoothstep(28.0, 210.0, camDist);
+  let detailFade = 1.0 - smoothstep(140.0, 950.0, camDist);
 
   // Triplanar photographic cryo-ice (`ice_glacial` layer 10) & snow crust (`snow_crust` layer 7)
   let baseN = normalize(in.worldNormal);
   let triW3 = pow(abs(baseN), vec3<f32>(4.0));
   let triW = triW3 / max(1e-4, triW3.x + triW3.y + triW3.z);
   let iceUv = in.objPos * vec3<f32>(1.15, 1.85, 1.15) + vec3<f32>(in.waterMeta.y * 0.37);
-  let iceMip = clamp(log2(max(1.0, camDist * 0.08)), 0.0, 6.0);
+  let iceMip = clamp(log2(max(1.0, camDist * 0.035)), 0.0, 4.5);
   let iceAlb = textureSampleLevel(pbrAlbedoTex, pbrSampler, iceUv.xy, 10, iceMip) * triW.z
     + textureSampleLevel(pbrAlbedoTex, pbrSampler, iceUv.yz, 10, iceMip) * triW.x
     + textureSampleLevel(pbrAlbedoTex, pbrSampler, iceUv.xz, 10, iceMip) * triW.y;
@@ -856,7 +861,14 @@ fn fs_iceberg(in: IceVSOut) -> @location(0) vec4<f32> {
     let tVecI = normalize(cross(upRefI, baseN));
     let bVecI = normalize(cross(baseN, tVecI));
     let nPertI = normalize(tVecI * tN.x + bVecI * tN.y + baseN * max(0.28, tN.z));
-    N = normalize(mix(baseN, nPertI, detailFade * 0.82));
+    // Subtle wind-sculpted snow-drift micro-relief so tabular tops aren't flat white
+    let driftP = in.objPos * vec3<f32>(3.6, 5.2, 3.6) + vec3<f32>(in.waterMeta.y * 0.71);
+    let drift0 = fbm3p(driftP);
+    let driftX = fbm3p(driftP + vec3<f32>(0.14, 0.0, 0.0));
+    let driftZ = fbm3p(driftP + vec3<f32>(0.0, 0.0, 0.14));
+    let snowDriftN = normalize(baseN + vec3<f32>(drift0 - driftX, 0.0, drift0 - driftZ) * 1.45);
+    let topBlend = clamp(smoothstep(0.55, 0.85, baseN.y) * 0.65 + in.aux.x * 0.35, 0.0, 1.0);
+    N = normalize(mix(baseN, mix(nPertI, snowDriftN, topBlend * 0.65), detailFade * 0.82));
   }
 
   let L = normalize(u.sunDir.xyz);

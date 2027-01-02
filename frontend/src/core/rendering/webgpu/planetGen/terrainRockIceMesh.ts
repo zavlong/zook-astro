@@ -3,11 +3,12 @@
  *
  * Pure CPU geometry builder (zero external assets) emitting closed outward-CCW
  * meshes for GPU-instanced `drawIndexedIndirect` rendering:
- *   - Rocks: 4 subdivided icosphere variants (LOD0 subdiv 2, LOD1 subdiv 1)
- *     deformed with deterministic 3D Voronoi (F2 - F1 fracture ridges) + fBm noise
- *     and slightly flattened bottoms so they sit naturally sunk 15–25% into ground.
- *   - Icebergs: 2 wide fractured prism/disc variants with horizontal Voronoi/ridged
- *     notches AND a deep tapered underwater keel extending down to `y ≈ -1.55`.
+ *   - Rocks: 4 subdivided icosphere variants (LOD0 subdiv 4, LOD1 subdiv 2)
+ *     deformed with smooth oblique cleave planes + 3D Voronoi/fBm noise, shared
+ *     indexed smooth vertex normals, and flattened bottoms anchored 15–25% into ground.
+ *   - Icebergs: 4 sculpted subdivided icosphere variants (LOD0 subdiv 4, LOD1 subdiv 2)
+ *     with smooth-min beveled glacial cleave planes, waterline erosion notches,
+ *     deep tapered keels (`y ≈ -1.55`), and shared indexed smooth vertex normals.
  *
  * Shared vertex layout (`PROP_VERTEX_STRIDE = 32` bytes / 8 floats):
  *   pos.xyz (12 B) | normal.xyz (12 B) | aux.xy (8 B: height01/snowMask, crevice/facetAO)
@@ -21,7 +22,7 @@ export const ROCK_MAX_PER_VARIANT = 4096;
 export const ROCK_INSTANCE_STRIDE = 48; // 3 × vec4<f32>
 
 export const ICEBERG_GRID_SIDE = 128;
-export const ICEBERG_VARIANT_COUNT = 2;
+export const ICEBERG_VARIANT_COUNT = 4;
 export const ICEBERG_MAX_PER_VARIANT = 2048;
 export const ICEBERG_INSTANCE_STRIDE = 32; // 2 × vec4<f32>
 
@@ -122,24 +123,14 @@ function voronoi3(x: number, y: number, z: number, seed: number): [number, numbe
   return [f1, f2 - f1];
 }
 
-function pushFaceTri(
-  verts: number[],
-  inds: number[],
-  a: V3,
-  b: V3,
-  c: V3,
-  auxA: readonly [number, number],
-  auxB: readonly [number, number],
-  auxC: readonly [number, number]
-): void {
-  const n = norm3(cross3(sub3(b, a), sub3(c, a)));
-  const base = verts.length / 8;
-  verts.push(
-    a[0], a[1], a[2], n[0], n[1], n[2], auxA[0], auxA[1],
-    b[0], b[1], b[2], n[0], n[1], n[2], auxB[0], auxB[1],
-    c[0], c[1], c[2], n[0], n[1], n[2], auxC[0], auxC[1]
-  );
-  inds.push(base, base + 1, base + 2);
+function smoothMin(a: number, b: number, k: number): number {
+  const h = Math.max(k - Math.abs(a - b), 0.0) / k;
+  return Math.min(a, b) - h * h * k * 0.25;
+}
+
+function smoothstep(edge0: number, edge1: number, x: number): number {
+  const t = clamp((x - edge0) / (edge1 - edge0), 0.0, 1.0);
+  return t * t * (3.0 - 2.0 * t);
 }
 
 /** Generates a unit icosphere with outward CCW triangle winding. */
@@ -285,78 +276,143 @@ function buildRockVariant(verts: number[], inds: number[], spec: RockSpec, subdi
   }
 }
 
-function buildIcebergKeelPrism(
-  verts: number[],
-  inds: number[],
-  sides: number,
-  rx: number,
-  rz: number,
-  topY: number,
-  peakBoost: number,
-  seed: number
-): void {
-  // Multi-ring vertical profile from deep tapered keel (-1.55) up to fractured top plateau
-  const ringYs = [-1.55, -0.96, -0.36, 0.0, 0.36, topY];
-  const ringRadScale = [0.24, 0.64, 0.90, 1.02, 0.96, 0.88];
-  const rings: V3[][] = [];
+interface IcebergSpec {
+  seed: number;
+  rx: number;
+  rz: number;
+  topY: number;
+  keelY: number;
+  cleaveCount: number;
+  notchAmp: number;
+  mode: 'tabular' | 'crest' | 'terraced' | 'twin';
+}
 
-  for (let r = 0; r < ringYs.length; r++) {
-    const yBase = ringYs[r];
-    const rS = ringRadScale[r];
-    const ring: V3[] = [];
-    for (let i = 0; i < sides; i++) {
-      const a = (i / sides) * Math.PI * 2 + (r === 0 ? 0.15 : 0.0);
-      const ca = Math.cos(a), sa = Math.sin(a);
-      // Horizontal Voronoi/ridged perimeter fracture notches
-      const [, vEdge] = voronoi3(ca * 2.1, yBase * 1.4, sa * 2.1, seed);
-      const nFrac = fbm3(ca * 2.8, yBase * 2.2, sa * 2.8, seed + 211, 2);
-      const notch = 0.78 + clamp(vEdge * 1.2, 0.0, 0.36) + (nFrac - 0.5) * 0.22;
-      let y = yBase;
-      if (r === ringYs.length - 1) {
-        // Slight ridged top undulation / asymmetric crest for Variant 1
-        y += (nFrac - 0.45) * 0.18 + Math.max(0, ca * 0.6 + sa * 0.4) * peakBoost;
-      } else if (r === 4) {
-        y += (nFrac - 0.5) * 0.12;
+const ICEBERG_SPECS: ReadonlyArray<IcebergSpec> = [
+  // 0: Wide tabular glacial plateau with wind-carved snow top & beveled shoulders
+  { seed: 7013, rx: 0.94, rz: 0.78, topY: 0.78, keelY: -1.52, cleaveCount: 7, notchAmp: 0.11, mode: 'tabular' },
+  // 1: Asymmetric glacial crest / sweeping ridge spire
+  { seed: 9127, rx: 0.80, rz: 0.66, topY: 0.98, keelY: -1.56, cleaveCount: 6, notchAmp: 0.14, mode: 'crest' },
+  // 2: Terraced weathered dome / sculpted saddle shelf
+  { seed: 11251, rx: 0.86, rz: 0.74, topY: 0.88, keelY: -1.50, cleaveCount: 7, notchAmp: 0.13, mode: 'terraced' },
+  // 3: Twin-peak fjord berg with smooth snow saddle between crests
+  { seed: 13417, rx: 0.92, rz: 0.72, topY: 0.94, keelY: -1.58, cleaveCount: 8, notchAmp: 0.12, mode: 'twin' },
+];
+
+function buildIcebergVariant(verts: number[], inds: number[], spec: IcebergSpec, subdiv: number): void {
+  const { positions, triangles } = buildIcosphere(subdiv);
+  const vCount = positions.length;
+  const deformed: V3[] = new Array(vCount);
+  const creaseAOs: number[] = new Array(vCount);
+
+  // Build beveled oblique glacial cleave planes blended with smoothMin so shoulders stay soft
+  const cuts: Array<[number, number, number, number]> = [];
+  for (let c = 0; c < spec.cleaveCount; c++) {
+    const a = c * 2.39996 + spec.seed * 0.113;
+    const tilt = (hash3(c, spec.seed, 19, 607) - 0.18) * 0.56;
+    const side = Math.sqrt(Math.max(0.05, 1.0 - tilt * tilt));
+    const dist = 0.72 + hash3(c, spec.seed, 37, 859) * 0.20;
+    cuts.push([side * Math.cos(a), tilt * 0.65, side * Math.sin(a), dist]);
+  }
+
+  for (let i = 0; i < vCount; i++) {
+    const p = positions[i];
+    // Horizontal radial profile shaped by smooth-min cleave planes + Voronoi/fBm erosion
+    let s = 1.08;
+    let planeProximity = 0.0;
+    for (let c = 0; c < cuts.length; c++) {
+      const cut = cuts[c];
+      const d = p[0] * cut[0] + p[1] * cut[1] + p[2] * cut[2];
+      if (d > 1e-4) {
+        const hit = cut[3] / d;
+        const diff = Math.abs(s - hit);
+        if (diff < 0.22) {
+          planeProximity = Math.max(planeProximity, 1.0 - diff / 0.22);
+        }
+        s = smoothMin(s, hit, 0.20);
       }
-      ring.push([ca * rx * rS * notch, y, sa * rz * rS * notch]);
     }
-    rings.push(ring);
-  }
+    s = clamp(s, 0.58, 1.06);
 
-  // Side walls across all vertical tiers (outward CCW)
-  for (let r = 0; r < rings.length - 1; r++) {
-    const lo = rings[r];
-    const hi = rings[r + 1];
-    const snowLo = r >= 4 ? 0.35 : 0.0;
-    const snowHi = r >= 4 ? 0.90 : 0.0;
-    const aoLo = r < 2 ? 0.46 : r === 2 ? 0.58 : 0.72;
-    const aoHi = r < 1 ? 0.56 : r < 3 ? 0.74 : 0.94;
-    for (let i = 0; i < sides; i++) {
-      const j = (i + 1) % sides;
-      // Right-handed +Y up outward CCW: lo[i] -> hi[i] -> hi[j], lo[i] -> hi[j] -> lo[j]
-      pushFaceTri(verts, inds, lo[i], hi[i], hi[j], [snowLo, aoLo], [snowHi, aoHi], [snowHi, aoHi]);
-      pushFaceTri(verts, inds, lo[i], hi[j], lo[j], [snowLo, aoLo], [snowHi, aoHi], [snowLo, aoLo]);
+    const [f1, edge] = voronoi3(p[0] * 1.9, p[1] * 1.5, p[2] * 1.9, spec.seed);
+    const nBroad = fbm3(p[0] * 1.85, p[1] * 1.6, p[2] * 1.85, spec.seed + 211, 3);
+    const nFine = fbm3(p[0] * 4.4, p[1] * 3.8, p[2] * 4.4, spec.seed + 577, 2) - 0.5;
+    const glacialShelf = Math.sin(p[1] * 9.5 + nBroad * 3.2) * 0.025;
+    const ridgeCrease = clamp(1.0 - edge * 1.5, 0.0, 1.0);
+
+    // Map sphere latitude smoothly to underwater keel (-1.55) .. above-water sculpt (+topY)
+    let x = p[0];
+    let z = p[2];
+    let y: number;
+    let radScale: number;
+
+    if (p[1] >= 0.0) {
+      const hFrac = p[1]; // 0 at waterline .. 1 at top pole
+      // Full shoulders near waterline, gently tapering at top edge
+      if (spec.mode === 'tabular') {
+        const shoulder = Math.pow(hFrac, 0.56);
+        const undul = (nBroad - 0.5) * 0.14 + nFine * 0.04;
+        y = spec.topY * (shoulder * 0.86 + hFrac * 0.14) + undul * smoothstep(0.15, 0.75, hFrac);
+        radScale = 1.0 - 0.14 * smoothstep(0.55, 1.0, hFrac);
+      } else if (spec.mode === 'crest') {
+        const ridgeDir = clamp(p[0] * 0.65 + p[2] * 0.45 + 0.35, 0.0, 1.2);
+        const peakShape = Math.pow(hFrac, 0.72) * (0.62 + ridgeDir * 0.46);
+        y = spec.topY * peakShape + (nBroad - 0.48) * 0.15 + nFine * 0.04;
+        radScale = 1.0 - 0.28 * smoothstep(0.38, 1.0, hFrac);
+      } else if (spec.mode === 'terraced') {
+        const stepBias = Math.sin(hFrac * Math.PI * 2.0) * 0.055;
+        y = spec.topY * (Math.pow(hFrac, 0.62) + stepBias) + (nBroad - 0.5) * 0.13 + nFine * 0.035;
+        radScale = 1.0 - 0.22 * smoothstep(0.45, 1.0, hFrac);
+      } else {
+        // Twin-peak fjord berg with smooth central snow saddle
+        const lobeA = Math.exp(-Math.pow((p[0] + 0.44) * 2.1, 2) - Math.pow((p[2] - 0.12) * 2.1, 2));
+        const lobeB = Math.exp(-Math.pow((p[0] - 0.46) * 2.0, 2) - Math.pow((p[2] + 0.18) * 2.0, 2));
+        const saddleBoost = 0.58 + (lobeA * 0.46 + lobeB * 0.38);
+        y = spec.topY * Math.pow(hFrac, 0.66) * saddleBoost + (nBroad - 0.5) * 0.12 + nFine * 0.04;
+        radScale = 1.0 - 0.20 * smoothstep(0.42, 1.0, hFrac);
+      }
+      // Subtle waterline wave-erosion undercut just above y=0
+      const waveNotch = Math.exp(-Math.pow((y - 0.04) / 0.12, 2)) * 0.085;
+      radScale *= 1.0 - waveNotch;
+    } else {
+      const kFrac = -p[1]; // 0 at waterline .. 1 at keel tip
+      y = spec.keelY * Math.pow(kFrac, 0.88) + (nBroad - 0.5) * 0.10 * (1.0 - kFrac * 0.5);
+      // Taper gracefully below water to a deep submerged keel
+      const keelTaper = 1.0 - 0.72 * Math.pow(kFrac, 1.25);
+      const subNotch = Math.exp(-Math.pow((y + 0.05) / 0.16, 2)) * 0.07;
+      radScale = keelTaper * (1.0 - subNotch);
     }
+
+    const erosion = (nBroad - 0.5) * spec.notchAmp * 1.45 - ridgeCrease * spec.notchAmp * 0.45 + glacialShelf + nFine * 0.04 - f1 * 0.025;
+    const totalR = s * radScale * (0.94 + erosion);
+    // Keep horizontal footprint natural while preserving full radius at equator
+    x = x * spec.rx * totalR / Math.max(0.42, Math.hypot(p[0], p[2]) * 0.42 + 0.58);
+    z = z * spec.rz * totalR / Math.max(0.42, Math.hypot(p[0], p[2]) * 0.42 + 0.58);
+
+    deformed[i] = [x, y, z];
+    const waterAO = 1.0 - Math.exp(-Math.pow(y / 0.22, 2)) * 0.18;
+    const keelAO = y < 0 ? 0.52 + 0.48 * clamp(1.0 + y / Math.abs(spec.keelY), 0.0, 1.0) : 1.0;
+    creaseAOs[i] = clamp(waterAO * keelAO * (1.0 - ridgeCrease * 0.24 - planeProximity * 0.08), 0.38, 1.0);
   }
 
-  // Top plateau cap (outward +Y CCW: top[i] -> topC -> top[j])
-  const topRing = rings[rings.length - 1];
-  const topC: V3 = [
-    peakBoost > 0.1 ? 0.14 * rx : 0.0,
-    topY + (peakBoost > 0.1 ? peakBoost * 1.12 : 0.06),
-    peakBoost > 0.1 ? 0.08 * rz : 0.0,
-  ];
-  for (let i = 0; i < sides; i++) {
-    const j = (i + 1) % sides;
-    pushFaceTri(verts, inds, topRing[i], topC, topRing[j], [0.95, 0.94], [1.0, 1.0], [0.95, 0.94]);
+  // Shared indexed smooth area-weighted vertex normals (zero hard flat facets)
+  const nAccum = new Float32Array(vCount * 3);
+  for (const [a, b, c] of triangles) {
+    const fn = cross3(sub3(deformed[b], deformed[a]), sub3(deformed[c], deformed[a]));
+    nAccum[a * 3] += fn[0]; nAccum[a * 3 + 1] += fn[1]; nAccum[a * 3 + 2] += fn[2];
+    nAccum[b * 3] += fn[0]; nAccum[b * 3 + 1] += fn[1]; nAccum[b * 3 + 2] += fn[2];
+    nAccum[c * 3] += fn[0]; nAccum[c * 3 + 1] += fn[1]; nAccum[c * 3 + 2] += fn[2];
   }
 
-  // Submerged tapered keel bottom cap (outward -Y CCW: bot[i] -> bot[j] -> botC)
-  const botRing = rings[0];
-  const botC: V3 = [0, -1.62, 0];
-  for (let i = 0; i < sides; i++) {
-    const j = (i + 1) % sides;
-    pushFaceTri(verts, inds, botRing[i], botRing[j], botC, [0.0, 0.42], [0.0, 0.42], [0.0, 0.36]);
+  const baseVert = verts.length / 8;
+  for (let i = 0; i < vCount; i++) {
+    const d = deformed[i];
+    const n = norm3([nAccum[i * 3], nAccum[i * 3 + 1], nAccum[i * 3 + 2]]);
+    // Smooth snow-cap mask on upper facing surfaces well above waterline
+    const snowMask = clamp(smoothstep(0.42, 0.80, n[1]) * smoothstep(0.08, 0.36, d[1]), 0.0, 1.0);
+    verts.push(d[0], d[1], d[2], n[0], n[1], n[2], snowMask, creaseAOs[i]);
+  }
+  for (const [a, b, c] of triangles) {
+    inds.push(baseVert + a, baseVert + b, baseVert + c);
   }
 }
 
@@ -388,21 +444,15 @@ export function createProceduralIcebergAtlasMeshes(): {
   lod0: PropAtlasMeshData;
   lod1: PropAtlasMeshData;
 } {
-  const build = (isLod0: boolean): PropAtlasMeshData => {
+  const build = (subdiv: number): PropAtlasMeshData => {
     const verts: number[] = [];
     const inds: number[] = [];
     const variantRanges: PropVariantRange[] = [];
-
-    // Variant 0: Wide flat-topped tabular prism/disc + deep tapered keel
-    const f0 = inds.length;
-    buildIcebergKeelPrism(verts, inds, isLod0 ? 14 : 8, 0.84, 0.68, 0.72, 0.04, 7013);
-    variantRanges.push({ variantId: 0, firstIndex: f0, indexCount: inds.length - f0 });
-
-    // Variant 1: Fractured ridged disc / asymmetric glacial crest + deep tapered keel
-    const f1 = inds.length;
-    buildIcebergKeelPrism(verts, inds, isLod0 ? 14 : 8, 0.74, 0.62, 0.44, 0.50, 9127);
-    variantRanges.push({ variantId: 1, firstIndex: f1, indexCount: inds.length - f1 });
-
+    for (let v = 0; v < ICEBERG_SPECS.length; v++) {
+      const firstIndex = inds.length;
+      buildIcebergVariant(verts, inds, ICEBERG_SPECS[v], subdiv);
+      variantRanges.push({ variantId: v, firstIndex, indexCount: inds.length - firstIndex });
+    }
     return {
       vertices: new Float32Array(verts),
       indices: new Uint32Array(inds),
@@ -411,5 +461,5 @@ export function createProceduralIcebergAtlasMeshes(): {
       variantRanges,
     };
   };
-  return { lod0: build(true), lod1: build(false) };
+  return { lod0: build(4), lod1: build(2) };
 }
