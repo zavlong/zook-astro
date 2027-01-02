@@ -65,7 +65,7 @@ export const GalaxySectorTooltip: React.FC<GalaxySectorTooltipProps> = React.mem
     return (
       <div
         ref={tooltipRef}
-        className="zk-overlay-panel absolute top-0 left-0 z-40 pointer-events-none w-60 p-2.5 text-[11px] font-mono text-ink will-change-transform"
+        className="zk-overlay-panel !bg-[#080d16]/[0.92] !backdrop-blur-xl !border-line-strong/90 !shadow-2xl rounded-lg absolute top-0 left-0 z-40 pointer-events-none w-60 p-2.5 text-[11px] font-mono text-ink will-change-transform"
         style={{ transform: 'translate3d(-9999px, -9999px, 0)' }}
       >
         <div className="flex items-start justify-between gap-2 mb-1.5">

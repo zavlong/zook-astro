@@ -92,22 +92,26 @@ fn twSeaBandSample(p: vec2<f32>, span: f32, height: f32, offset: vec2<f32>, tSec
   return TwBandSample(grad, dot(f.ba, ph));
 }
 
-fn twSkylight(reflected: vec3<f32>, tSec: f32, wind2: vec2<f32>, dayFactor: f32, atmo: f32, speedNorm: f32) -> vec3<f32> {
+fn twSkylight(reflected: vec3<f32>, tSec: f32, wind2: vec2<f32>, dayFactor: f32, atmo: f32, speedNorm: f32, cloudCov: f32, surfRough: f32) -> vec3<f32> {
   let drift = wind2 * (tSec * (0.00018 + speedNorm * 0.0012) + 0.167);
+  let skyLod = mix(1.2, 3.2, clamp(surfRough * 1.25, 0.0, 1.0));
   let deck = reflected.xz / (max(0.0, reflected.y) + 0.27) * 0.213;
-  let mass = textureSampleLevel(stormCloudTex, stormSampler, deck * 0.64 - drift, 3.8) - vec4<f32>(0.5);
-  let curl = (textureSampleLevel(stormCloudTex, stormSampler, deck * 1.36 - drift + mass.rg * 0.18, 3.8) - vec4<f32>(0.5)).ba;
-  let fold = deck + curl * 0.07 - drift;
-  let body = textureSampleLevel(stormCloudTex, stormSampler, fold * 1.56, 3.8) - vec4<f32>(0.5);
-  let shade = smoothstep(-0.18, 0.25, body.b + mass.a * 0.75);
-  let cloudDark = mix(vec3<f32>(0.015, 0.025, 0.048), mix(u.atmo.rgb * 0.22, vec3<f32>(0.084, 0.127, 0.165), 0.70), dayFactor * max(0.25, atmo));
-  let cloudLit = mix(vec3<f32>(0.032, 0.046, 0.072), mix(u.skyHorizon.rgb * 0.72, vec3<f32>(0.271, 0.313, 0.34), 0.58), dayFactor * max(0.25, atmo));
-  let horizCol = mix(vec3<f32>(0.022, 0.034, 0.064), mix(u.skyHorizon.rgb * 0.78, vec3<f32>(0.355, 0.416, 0.465), 0.52), dayFactor * max(0.25, atmo));
-  let cover = smoothstep(-0.07, 0.51, reflected.y + body.b * 0.27);
+  let mass = textureSampleLevel(stormCloudTex, stormSampler, deck * 0.64 - drift, skyLod) - vec4<f32>(0.5);
+  let curl = (textureSampleLevel(stormCloudTex, stormSampler, deck * 1.36 - drift + mass.rg * 0.12, skyLod) - vec4<f32>(0.5)).ba;
+  let fold = deck + curl * 0.045 - drift;
+  let body = textureSampleLevel(stormCloudTex, stormSampler, fold * 1.62, max(0.8, skyLod - 0.5)) - vec4<f32>(0.5);
+  let shade = smoothstep(-0.22, 0.28, body.b + mass.a * 0.72);
+  let cloudDark = mix(vec3<f32>(0.015, 0.025, 0.048), mix(u.atmo.rgb * 0.26, vec3<f32>(0.10, 0.145, 0.19), 0.65), dayFactor * max(0.25, atmo));
+  let cloudLit = mix(vec3<f32>(0.032, 0.046, 0.072), mix(u.skyHorizon.rgb * 0.86, vec3<f32>(0.34, 0.38, 0.42), 0.48), dayFactor * max(0.25, atmo));
+  let upMix = smoothstep(0.0, 0.75, max(0.0, reflected.y));
+  let clearZen = mix(vec3<f32>(0.016, 0.026, 0.056), mix(u.atmo.rgb * vec3<f32>(0.24, 0.48, 0.92), vec3<f32>(0.14, 0.28, 0.56), 0.40), dayFactor * max(0.25, atmo));
+  let horizCol = mix(vec3<f32>(0.022, 0.034, 0.064), mix(u.skyHorizon.rgb * 0.84, vec3<f32>(0.36, 0.42, 0.48), 0.44), dayFactor * max(0.25, atmo));
+  let skyGrad = mix(horizCol, clearZen, upMix);
+  let cover = smoothstep(-0.04, 0.44, reflected.y + body.b * 0.24) * smoothstep(0.08, 0.65, cloudCov) * smoothstep(-0.08, 0.24, body.b + mass.a * 0.65 + (cloudCov - 0.35) * 0.55);
   let aurAlign = max(0.0, dot(normalize(reflected), u.auroraDir.xyz));
   let aurBand = smoothstep(0.02, 0.32, reflected.y) * (1.0 - smoothstep(0.55, 0.92, reflected.y));
   let aurSky = u.auroraLight.rgb * (0.38 + 1.15 * pow(aurAlign, 2.2) * (0.35 + 0.65 * aurBand));
-  return mix(horizCol, mix(cloudLit, cloudDark, shade), cover) + aurSky;
+  return mix(skyGrad, mix(cloudLit, cloudDark, shade), clamp(cover, 0.0, 0.92)) + aurSky;
 }
 
 @vertex
@@ -354,13 +358,16 @@ fn fs_water(in: WaterVSOut) -> @location(0) vec4<f32> {
   let p = hit + shift.rg * 2.15 + group.ba * 6.2;
 
   let foamPoint = p - vec2<f32>(0.0, tSec * speed * 0.58);
-  let spray = textureSampleLevel(stormCloudTex, stormSampler, foamPoint * vec2<f32>(0.122, 0.15) + shift.br * 0.32, max(0.0, waterLod - 2.9)) - vec4<f32>(0.5);
-  let eddy = textureSampleLevel(stormCloudTex, stormSampler, (p - vec2<f32>(0.0, tSec * speed * 0.33)) * vec2<f32>(0.58, 0.406) + spray.ba * 0.29, max(0.0, waterLod - 1.2)) - vec4<f32>(0.5);
+  let foamRot = twRot2(foamPoint, 0.72) * 1.35 + shift.gr * 0.18;
+  let sprayA = textureSampleLevel(stormCloudTex, stormSampler, foamPoint * vec2<f32>(0.135, 0.145) + shift.br * 0.18, max(0.0, waterLod - 2.9)) - vec4<f32>(0.5);
+  let sprayB = textureSampleLevel(stormCloudTex, stormSampler, foamRot * 0.115, max(0.0, waterLod - 2.7)) - vec4<f32>(0.5);
+  let spray = sprayA * 0.58 + sprayB * 0.42;
+  let eddy = textureSampleLevel(stormCloudTex, stormSampler, (p - vec2<f32>(0.0, tSec * speed * 0.33)) * vec2<f32>(0.52, 0.46) + spray.ba * 0.18, max(0.0, waterLod - 1.2)) - vec4<f32>(0.5);
 
   let strength = windStr * (group.g * 0.6 + shift.b * 0.33 + 1.0);
-  let capillary = smoothstep(0.01, 0.14, windStr) * 0.16;
+  let capillary = smoothstep(0.01, 0.14, windStr) * 0.18;
   let roughness = (capillary + strength * 0.58) * (surface * 0.29 + 1.0) * (1.0 - seaIceMask);
-  let small = (eddy.rg + spray.gb) * 0.38;
+  let small = (eddy.rg * 1.18 + spray.gb * 0.85) * 0.42;
   let gradient = longW.gradient + medW.gradient + small * roughness;
   let slopeEN = side2 * gradient.x + wind2 * gradient.y;
   let normal = normalize(vec3<f32>(-slopeEN.x * (1.0 - seaIceMask), 1.0, slopeEN.y * (1.0 - seaIceMask)));
@@ -408,7 +415,7 @@ fn fs_water(in: WaterVSOut) -> @location(0) vec4<f32> {
   let lateral = dot(refEN, vec2<f32>(sunward.y, -sunward.x));
 
   let csmWater = envEvalCsmShadow(in.relPos, dist, normal, L);
-  let skyAnalytic = twSkylight(reflected, tSec, wind2, dayFactor, atmo, speedNorm);
+  let skyAnalytic = twSkylight(reflected, tSec, wind2, dayFactor, atmo, speedNorm, cloudCov, roughness);
   let skyIbl = envSampleSpecularIbl(reflected, 0.06);
   let sky = mix(skyAnalytic, skyIbl * 0.85 + skyAnalytic * 0.22, clamp(envU.iblMeta.y * 0.72, 0.0, 0.78));
   let light = (group.a * 0.52 + shift.a * 0.2 + 1.06) * (0.45 + 0.55 * cloudSun * csmWater);

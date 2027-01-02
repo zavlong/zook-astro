@@ -370,7 +370,13 @@ fn tcEmitTreeCanopy(treeIdx: u32, arch: u32, sliceIdx: u32, isLod0Pass: bool) {
       } else if (isAccent) {
         if (biome == 0u) { leafTint = clamp(mix(leafTint, u.ice.rgb * 0.92, 0.72 * max(cryoFac, 0.35)), vec3<f32>(0.01), vec3<f32>(0.94)); }
         else if (biome == 1u) { let tc = clamp(floraPig * mix(vec3<f32>(1.24, 0.92, 0.84), vec3<f32>(0.88, 0.84, 1.22), leafHash01), vec3<f32>(0.02), vec3<f32>(0.94)); leafTint = clamp(mix(leafTint, tc, 0.50), vec3<f32>(0.01), vec3<f32>(0.94)); duskGlow = tc * nightBio * 0.42; }
-        else if (isShrub) { let bc = clamp(floraPig * mix(vec3<f32>(1.28, 0.94, 1.06), vec3<f32>(1.18, 1.14, 0.78), leafHash01), vec3<f32>(0.04), vec3<f32>(0.94)); leafTint = bc; duskGlow = bc * nightBio * 0.42; }
+        else if (isShrub) {
+          let bc = clamp(floraPig * mix(vec3<f32>(1.28, 0.94, 1.06), vec3<f32>(1.18, 1.14, 0.78), leafHash01), vec3<f32>(0.04), vec3<f32>(0.94));
+          leafTint = bc;
+          // Faint cool moonlit/aurora petal sheen (~5-9%) on normal/Aurora worlds; never a bright glowing lamp
+          let moonAurTint = mix(vec3<f32>(0.72, 0.82, 1.0), normalize(u.auroraLight.rgb + vec3<f32>(0.02)), clamp(u.auroraLight.w * 1.4, 0.0, 0.75));
+          duskGlow = bc * moonAurTint * nightBio * (0.045 + 0.045 * clamp(u.auroraLight.w, 0.0, 1.0));
+        }
         else { leafTint = clamp(leafTint * vec3<f32>(1.10, 1.08, 0.92), vec3<f32>(0.01), vec3<f32>(0.92)); }
       }
       // Exact `wind-maple/sunlight.js` two-sided leaf reflection, backlighting & saturation boost

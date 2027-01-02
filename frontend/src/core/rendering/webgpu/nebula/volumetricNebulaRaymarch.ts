@@ -251,14 +251,14 @@ export function createVolumetricNebulaRaymarchMaterial(
 
           If(isFine.and(rhoCore.greaterThan(0.18)), () => {
             const g = evalHighFreqGrit(pW, noiseTex, drift);
-            rhoCore.mulAssign(float(0.42).add(g.grit.mul(1.85)).add(g.ridge.mul(0.75)));
+            rhoCore.mulAssign(float(0.36).add(g.grit.mul(2.15)).add(g.ridge.mul(0.95)));
           });
 
           // Ink-black silhouette clumps: high extinction (up to 42×), fiery golden crepuscular rays
           coreSigma.assign(rhoCore.mul(4.2));
           const goldFire = mix(u.uAccentColor, vec3(1.0, 0.86, 0.48), 0.52).toConst();
           coreFireRgb.assign(
-            goldFire.mul(fireCore.mul(1.85).add(rayCore.mul(1.65)))
+            goldFire.mul(fireCore.mul(1.95).add(rayCore.mul(2.15)))
               .mul(float(0.32).add(direct.rgb.mul(1.65)))
               .mul(exciteMul)
           );
@@ -271,8 +271,8 @@ export function createVolumetricNebulaRaymarchMaterial(
         const veinRgb = vec3(0.0).toVar();
 
         If(hasPrev.equal(int(1)).and(u.uMorphology.notEqual(int(6))), () => {
-          const wIn = select(isFine, float(0.011), float(0.022)).toConst();
-          const wOut = select(isFine, float(0.0085), float(0.018)).toConst();
+          const wIn = select(isFine, float(0.0082), float(0.019)).toConst();
+          const wOut = select(isFine, float(0.014), float(0.022)).toConst();
           innerBand.assign(evalTentBand(prevIn, curIn, wIn, footprint));
           outerBand.assign(evalTentBand(prevOut, curOut, wOut, footprint));
           foldBand.assign(evalTentBand(prevFold, curFold, float(0.007), footprint));
@@ -292,9 +292,9 @@ export function createVolumetricNebulaRaymarchMaterial(
 
             const lightningCol = mix(u.uAccentColor, vec3(1.0, 0.56, 0.14), 0.52).toConst();
             const veinPower = innerBand.mul(float(0.95).add(0.85)).add(smoothstep(0.10, 0.01, abs(curIn)).mul(0.45)).toConst();
-            const sharpSpine = pow(clamp(spine, 0.0, 1.0), float(1.25)).toConst();
+            const sharpSpine = pow(clamp(spine, 0.0, 1.0), float(1.45)).toConst();
             veinRgb.assign(
-              lightningCol.mul(sharpSpine.mul(5.8).add(narrow.mul(1.85)).add(broad.mul(0.18)))
+              lightningCol.mul(sharpSpine.mul(7.2).add(narrow.mul(2.15)).add(broad.mul(0.10)))
                 .mul(veinPower)
                 .mul(filMul)
                 .mul(exciteMul)
@@ -304,15 +304,17 @@ export function createVolumetricNebulaRaymarchMaterial(
           });
         });
 
-        // Deep saturated turquoise cavity so molten-gold veins pop cleanly; gossamer glass wings
+        // Deep saturated turquoise cavity so molten-gold veins pop cleanly; gossamer softly feathered outer wings
         const plasmaCol = mix(u.uOuterColor, u.uInnerColor, smoothstep(0.16, 0.68, temp)).toConst();
         const wingCol = mix(u.uOuterColor, vec3(0.56, 0.44, 0.96), 0.38).toConst();
         const rimGold = mix(u.uAccentColor, vec3(1.0, 0.90, 0.68), 0.48).toConst();
+        const outerFeather = select(isNebula, float(1.0).sub(smoothstep(0.68, 0.99, length(pUnit))), float(1.0)).toConst();
 
         const volPlasma = plasmaCol.mul(xiField).mul(vec3(0.03).add(direct.rgb.mul(0.52)).add(glaze.mul(0.14))).mul(u.uEmissionScale).mul(exciteMul).mul(0.52).toConst();
-        const glassWings = wingCol.mul(outerBand.mul(0.96).add(veilField.mul(0.11)))
+        const glassWings = wingCol.mul(outerBand.mul(0.68).add(veilField.mul(0.08)))
           .mul(float(0.22).add(portalLight.mul(0.88)).add(glaze.mul(0.68)))
           .mul(u.uEmissionScale)
+          .mul(outerFeather)
           .toConst();
         const innerSilk = mix(u.uInnerColor, rimGold, 0.38).mul(foldBand.mul(0.62).add(innerBand.mul(0.48)))
           .mul(float(0.22).add(directLum.mul(0.86)).add(glaze.mul(0.36)))

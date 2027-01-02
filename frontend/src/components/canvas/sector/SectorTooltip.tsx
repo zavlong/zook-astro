@@ -12,7 +12,7 @@ export const SectorTooltip: React.FC<SectorTooltipProps> = ({
 }) => {
   return (
     <div
-      className="zk-overlay-panel absolute z-30 pointer-events-none px-2.5 py-2 text-xs font-mono text-ink"
+      className="zk-overlay-panel !bg-[#080d16]/[0.92] !backdrop-blur-xl !border-line-strong/90 !shadow-2xl rounded-lg absolute z-30 pointer-events-none px-2.5 py-2 text-xs font-mono text-ink"
       style={{ left: `${position.x}px`, top: `${position.y}px` }}
     >
       <div className="font-semibold text-accent text-[11px] leading-tight">

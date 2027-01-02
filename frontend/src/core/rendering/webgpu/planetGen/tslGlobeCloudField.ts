@@ -12,7 +12,7 @@ import type * as THREE from 'three';
 import type { Node } from 'three/webgpu';
 import {
   If, abs, acos, atan, clamp, cos, cross, exp, float,
-  max, min, mix, normalize, sin, smoothstep, vec3,
+  max, min, mix, normalize, pow, sin, smoothstep, vec3,
 } from 'three/tsl';
 import { loadCubeAtlasTexel, noise3 } from '../splats/gslGlobeSurfaceRelief';
 
@@ -58,41 +58,58 @@ export function evalOrbitalCloudMacro(
   const adv = rotY3(localDir, timeSec.mul(zonalSpeed));
 
   const seedVec = vec3(seedShift, seedShift.mul(-0.42), seedShift.mul(0.71));
-  const s1 = adv.mul(3.6).add(seedVec).add(vec3(0.0, timeSec.mul(0.003), timeSec.mul(-0.0022)));
+  const s1 = adv.mul(5.8).add(seedVec).add(vec3(0.0, timeSec.mul(0.003), timeSec.mul(-0.0022)));
   const w1 = vec3(
     noise3(s1).sub(0.5),
     noise3(s1.add(vec3(5.2, -3.1, 4.7))).sub(0.5),
     noise3(s1.add(vec3(-4.4, 2.8, -5.3))).sub(0.5)
   );
   const curl1 = cross(adv, w1);
-  const s2 = adv.mul(8.4).add(curl1.mul(2.15)).add(seedVec.mul(1.6)).add(vec3(timeSec.mul(-0.0045), timeSec.mul(0.002), timeSec.mul(0.0055)));
-  const w2 = vec3(
-    noise3(s2).sub(0.5),
-    noise3(s2.add(vec3(3.7, -6.1, 2.9))).sub(0.5),
-    noise3(s2.add(vec3(-2.5, 4.9, -3.8))).sub(0.5)
-  );
-  const curl2 = cross(adv, w2);
-
-  const coriolis = float(0.18).add(abs(localDir.y).mul(0.48));
-  const warped = normalize(adv.add(curl1.mul(coriolis)).add(curl2.mul(0.18)));
-
-  const bandY = mix(float(3.4), float(8.8), bandFactor);
-  const p = vec3(
-    warped.x.mul(3.7).add(seedShift),
-    warped.y.mul(bandY).sub(seedShift.mul(0.35)),
-    warped.z.mul(3.7).add(seedShift.mul(0.65))
-  );
-  const n0 = noise3(p);
-  const n1 = noise3(p.mul(2.25).add(vec3(4.3, -2.7, 1.9)));
-  const n2 = noise3(p.mul(4.85).add(vec3(-3.1, 6.2, -2.4)));
-  const fbm = n0.mul(0.48).add(n1.mul(0.32)).add(n2.mul(0.20));
-  const ridge = float(1.0).sub(abs(n1.mul(2.0).sub(1.0))).mul(0.08);
-  const rotBase = fbm.add(ridge).sub(0.04).toVar();
+  const absLat = abs(localDir.y);
+  const coriolis = float(0.16).add(absLat.mul(0.62));
+  const warped = normalize(adv.add(curl1.mul(coriolis))).toVar();
 
   if (detailed) {
-    const n3 = noise3(p.mul(10.0).add(vec3(2.4, -5.1, 4.8)));
-    const worley = worley3Fast(warped.mul(7.2).add(seedVec.mul(0.75)));
-    rotBase.assign(mix(rotBase.add(n3.mul(0.09)), worley, float(0.28)));
+    const s2 = adv.mul(14.0).add(curl1.mul(2.15)).add(seedVec.mul(1.6)).add(vec3(timeSec.mul(-0.0045), timeSec.mul(0.002), timeSec.mul(0.0055)));
+    const w2 = vec3(
+      noise3(s2).sub(0.5),
+      noise3(s2.add(vec3(3.7, -6.1, 2.9))).sub(0.5),
+      noise3(s2.add(vec3(-2.5, 4.9, -3.8))).sub(0.5)
+    );
+    const curl2 = cross(adv, w2);
+    warped.assign(normalize(adv.add(curl1.mul(coriolis)).add(curl2.mul(0.16))));
+  }
+
+  // 1. Mid-latitude synoptic frontal arcs & compact spiral comma cyclones.
+  const bandY = mix(float(5.2), float(11.5), bandFactor);
+  const pFront = vec3(
+    warped.x.mul(6.2).add(seedShift),
+    warped.y.mul(bandY).sub(seedShift.mul(0.35)),
+    warped.z.mul(6.2).add(seedShift.mul(0.65))
+  );
+  const nF0 = noise3(pFront);
+  const nF1 = noise3(pFront.mul(2.15).add(vec3(4.3, -2.7, 1.9)));
+  const nF2 = noise3(pFront.mul(4.65).add(vec3(-3.1, 6.2, -2.4)));
+  const frontArc = pow(max(float(0.0), float(1.0).sub(abs(nF0.mul(2.0).sub(1.0)))), 1.65);
+  const frontMask = frontArc.mul(mix(float(0.45), float(1.18), nF1)).mul(0.84).add(nF2.mul(0.24));
+  const midLatW = smoothstep(0.24, 0.56, absLat);
+
+  // 2. Equatorial ITCZ convective belt & subtropical Hadley dry subsidence clearing.
+  const itczBelt = exp(absLat.mul(absLat).mul(-18.0));
+  const itczCells = smoothstep(0.28, 0.78, nF1.mul(0.62).add(nF2.mul(0.38))).mul(itczBelt);
+  const dryD = absLat.sub(0.42);
+  const dryBelt = exp(dryD.mul(dryD).mul(-32.0));
+
+  // 3. Base global FBM blended with frontal arcs, ITCZ clusters & Hadley dry belts.
+  const baseFbm = nF0.mul(0.42).add(nF1.mul(0.34)).add(nF2.mul(0.24));
+  const synMix = mix(baseFbm, max(baseFbm.mul(0.65), frontMask), midLatW.mul(0.75));
+  const rotBase = clamp(synMix.mul(float(1.0).sub(dryBelt.mul(0.28))).add(itczCells.mul(0.36)), 0.0, 1.0).toVar();
+
+  if (detailed) {
+    const pFine = warped.mul(15.5).add(seedVec.mul(0.85));
+    const nFine = noise3(pFine);
+    const worley = worley3Fast(warped.mul(18.0).add(seedVec.mul(0.75)));
+    rotBase.assign(mix(rotBase.mul(float(0.82).add(nFine.mul(0.34))), worley, float(0.24)));
   }
 
   // Tidally locked substellar super-cyclone centered on +Z
@@ -175,8 +192,8 @@ export function evalOrbitalCastCloudShadow(opts: OrbitalCastCloudShadowOptions):
       const cL = rotY3(opts.localL, driftNeg);
       const shroudW = smoothstep(0.88, 0.96, cloudCov);
       const invSinSun = float(1.0).div(max(float(0.26), opts.rawNdl));
-      const shOffA = min(float(0.055), float(0.019).mul(invSinSun));
-      const shOffB = min(float(0.085), float(0.034).mul(invSinSun));
+      const shOffA = min(float(0.028), float(0.009).mul(invSinSun));
+      const shOffB = min(float(0.044), float(0.017).mul(invSinSun));
       const shDirA = normalize(cDir.add(cL.mul(shOffA)));
       const shDirB = normalize(cDir.add(cL.mul(shOffB)));
 
@@ -188,7 +205,7 @@ export function evalOrbitalCastCloudShadow(opts: OrbitalCastCloudShadowOptions):
         const tex = opts.atlasTexture;
         If(opts.hasAtlas.greaterThan(0.5), () => {
           const shAtlas = clamp(loadCubeAtlasTexel(tex, shDirA, opts.uLayers0, opts.uLayers1).a, 0.0, 1.0);
-          shField.assign(mix(shAtlas, shField, float(0.68)));
+          shField.assign(clamp(shField.mul(mix(float(0.58), float(1.36), shAtlas)), 0.0, 1.0));
         });
       }
 

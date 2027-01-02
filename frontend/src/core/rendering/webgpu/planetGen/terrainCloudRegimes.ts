@@ -72,8 +72,8 @@ export function deriveGroundCloudRegime(input: GroundCloudRegimeInput): GroundCl
   const baseAltKm = clamp(
     (0.125 * dewDepK + 0.72) * mix(0.86, 1.24, clamp(invGravScale - 0.5, 0, 1))
       + thinAtmo * 0.48 - denseAtmo * 0.25,
-    1.15,
-    3.4
+    1.05,
+    3.5
   );
 
   // 2. Environmental lapse rate cools parcels from surface -> cloud base -> mid-cloud layer.
@@ -121,8 +121,8 @@ export function deriveGroundCloudRegime(input: GroundCloudRegimeInput): GroundCl
     cirrusWeight = clamp(cirrusWeight * 0.55, 0.14, 1.35);
   }
 
-  const convDepthKm = (1.65 + capeNorm * 1.75 + anvilWeight * 1.40 - stratusWeight * 0.48 - iceFrac * 0.45) * invGravScale;
-  const topAltKm = clamp(baseAltKm + Math.max(1.3, convDepthKm), 3.6, 6.8);
+  const convDepthKm = (2.1 + capeNorm * 3.8 + anvilWeight * 5.6 - stratusWeight * 0.9 - iceFrac * 0.85) * invGravScale;
+  const topAltKm = clamp(baseAltKm + Math.max(1.8, convDepthKm), 3.8, 13.2);
 
   // Cellular edge erosion & turbulent micro-billow noise scaling.
   const moltenBoost = input.isMolten ? 0.26 : 0.0;

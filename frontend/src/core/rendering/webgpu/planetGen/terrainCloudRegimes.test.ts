@@ -109,6 +109,16 @@ describe('deriveGroundCloudRegime', () => {
     expect(storm.regimeC[1]).toBeGreaterThan(calm.regimeC[1]);
     expect(storm.regimeC[2]).toBeGreaterThan(calm.regimeC[2]);
     expect(storm.regimeC[3]).toBeGreaterThan(calm.regimeC[3]);
+    expect(storm.regimeB[1]).toBeGreaterThan(9.5);
+  });
+
+  it('keeps subpolar Cryo Glacier cloud tops shallow while Storm reaches the tropopause', () => {
+    const cryoGlacier = deriveGroundCloudRegime({
+      moisture: 0.60, tempK: 277, freezingK: 273.15, pressureBar: 1.0,
+      gravityG: 1.0, windStrength: 0.85, cloudCoverage: 0.50,
+      hasLiquid: true, isMolten: false, rotationBands: 3,
+    });
+    expect(cryoGlacier.regimeB[1]).toBeLessThan(6.0);
   });
 
   it('keeps all 12 regime floats finite and strictly within shader bounds', () => {
@@ -123,10 +133,10 @@ describe('deriveGroundCloudRegime', () => {
     expect(molten.regimeC[0]).toBe(0.0);
     expect(molten.regimeA[0]).toBeGreaterThanOrEqual(0.65);
     expect(molten.regimeA[2]).toBeGreaterThanOrEqual(0.88);
-    expect(molten.regimeB[0]).toBeGreaterThanOrEqual(1.15);
-    expect(molten.regimeB[0]).toBeLessThanOrEqual(3.4);
-    expect(molten.regimeB[1]).toBeGreaterThanOrEqual(3.6);
-    expect(molten.regimeB[1]).toBeLessThanOrEqual(6.8);
+    expect(molten.regimeB[0]).toBeGreaterThanOrEqual(1.05);
+    expect(molten.regimeB[0]).toBeLessThanOrEqual(3.5);
+    expect(molten.regimeB[1]).toBeGreaterThanOrEqual(3.8);
+    expect(molten.regimeB[1]).toBeLessThanOrEqual(13.2);
     expect(molten.regimeB[2]).toBeGreaterThanOrEqual(0.32);
     expect(molten.regimeB[2]).toBeLessThanOrEqual(0.78);
     expect(molten.regimeB[3]).toBeGreaterThanOrEqual(0.75);

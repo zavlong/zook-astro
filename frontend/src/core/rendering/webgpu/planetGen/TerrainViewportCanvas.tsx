@@ -733,6 +733,7 @@ export const TerrainViewportCanvas = React.forwardRef<
       cameraMode,
       eyeHeightM,
       timeOfDayDeg,
+      rawRadiusM,
       resolvedRadiusM,
       pressureBar,
       auroraIntensity,
@@ -767,6 +768,7 @@ export const TerrainViewportCanvas = React.forwardRef<
       cameraMode,
       eyeHeightM,
       timeOfDayDeg,
+      rawRadiusM,
       resolvedRadiusM,
       pressureBar,
       auroraIntensity,
@@ -1802,7 +1804,7 @@ export const TerrainViewportCanvas = React.forwardRef<
           gfx.volumetricSplats !== 'off' &&
           Boolean(g.splatRes && g.splatState && g.propState);
         const splatBudget = useHybridSplats ? resolveSplatBudget(gfx, 'webgpu') : null;
-        sf[68] = p.resolvedRadiusM * 0.001;
+        sf[68] = p.rawRadiusM * 0.001;
         sf[69] = p.palette.isNoSurface ? 1 : 0;
         // Keep continuous raymarched volumetric clouds active even when splat cloud fringes are enabled
         sf[70] = cloudsQualityToInt(gfx.cloudsQuality);

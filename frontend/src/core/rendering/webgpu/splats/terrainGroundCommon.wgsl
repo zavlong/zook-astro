@@ -175,7 +175,10 @@ fn tgSampleGroundPbr(
   let uvB = vec2<f32>(uvA.x * 1.49 + uvA.y * 0.19, uvA.y * 1.49 - uvA.x * 0.19);
   let sHumus = textureSampleLevel(pbrAlbedoTex, pbrSampler, uvA, PBR_SOIL_HUMUS, mipLvl);
   let sLitter = textureSampleLevel(pbrAlbedoTex, pbrSampler, uvB, PBR_SOIL_LITTER, mipLvl);
-  let sSand = textureSampleLevel(pbrAlbedoTex, pbrSampler, uvA * 0.85, PBR_SAND_REGOLITH, mipLvl);
+  let sSandA = textureSampleLevel(pbrAlbedoTex, pbrSampler, uvA * 0.85, PBR_SAND_REGOLITH, mipLvl);
+  let sSandB = textureSampleLevel(pbrAlbedoTex, pbrSampler, uvB * 0.48 + vec2<f32>(0.37, -0.21), PBR_SAND_REGOLITH, mipLvl);
+  let sandBlend = smoothstep(0.25, 0.75, smField(posEN * smCellsPer(7.5)).g);
+  let sSand = mix(sSandA, sSandB, sandBlend * 0.58);
   let sRockBase = textureSampleLevel(pbrAlbedoTex, pbrSampler, uvA * 0.72, rockLayer, mipLvl);
   let sIceCliff = textureSampleLevel(pbrAlbedoTex, pbrSampler, uvA * 0.72, PBR_ICE_GLACIAL, mipLvl);
   let sRock = mix(sRockBase, sIceCliff, clamp(snowW * cliffW * 0.85, 0.0, 1.0));

@@ -327,11 +327,13 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
   let grassCol = mix(u.landLow.rgb * vec3<f32>(1.06, 1.04, 0.74), u.flora.rgb * vec3<f32>(1.14, 1.08, 0.68), 0.58);
   let scorchedCol = mix(u.landLow.rgb * vec3<f32>(1.18, 0.92, 0.68), u.landHigh.rgb * vec3<f32>(1.08, 0.84, 0.62), 0.35);
   let tundraMask = (1.0 - smootherstep(-8.0, 6.0, dT)) * hasFreeze;
+  let beachTopM = max(0.9, 3.8 + n16 * 2.6 + n4 * 1.1);
   let beachMask =
-    (1.0 - smootherstep(0.0, 0.065, altNorm)) *
+    (1.0 - smootherstep(-0.25, beachTopM, in.groundHeightM)) *
+    (1.0 - cliffMask * 0.82) *
     hasOceanNow *
     (1.0 - isMolten) *
-    (1.0 - landSnowMask * 0.7);
+    (1.0 - landSnowMask * 0.72);
   let wetShoreMask =
     smoothstep(-1.4, 0.35, waterDepth) *
     (1.0 - smoothstep(0.35, 2.2, waterDepth)) *

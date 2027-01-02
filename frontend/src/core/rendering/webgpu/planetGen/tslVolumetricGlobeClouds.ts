@@ -2,7 +2,7 @@
  * Zook Astro — True 3D Volumetric Raymarched Orbital Globe Clouds (WebGPU + WebGL2)
  *
  * Replaces discrete 450k orbital cloud splats with a continuous spherical-shell
- * Perlin-Worley raymarcher (`R_INNER = 1.016`, `R_OUTER = 1.048`):
+ * Perlin-Worley raymarcher (`R_INNER = 1.007`, `R_OUTER = 1.015`):
  *   - 0 ms worker startup, ~0 MB VRAM, zero sorting overhead
  *   - Analytical ray-sphere intersection with screen-space IGN jitter & empty-space skip
  *   - 4-step Beer-Lambert sun-march + multi-scatter + powder effect + eclipse darkening
@@ -27,8 +27,8 @@ import { evalOrbitalCloudMacro, rotY3, worley3Fast } from './tslGlobeCloudField'
 import type { PlanetParams } from './planetParams';
 import type { PlanetVisualPalette } from './planetParamsBuilder';
 
-export const VOLUMETRIC_CLOUD_R_INNER = 1.016;
-export const VOLUMETRIC_CLOUD_R_OUTER = 1.032;
+export const VOLUMETRIC_CLOUD_R_INNER = 1.007;
+export const VOLUMETRIC_CLOUD_R_OUTER = 1.015;
 export const VOLUMETRIC_CLOUD_THICKNESS = VOLUMETRIC_CLOUD_R_OUTER - VOLUMETRIC_CLOUD_R_INNER;
 
 export interface TSLVolCloudValueRef<T> {
@@ -106,11 +106,11 @@ function sampleShellDensity(
   uLayers1: Node<'vec4'>,
   detailed: boolean
 ): Node<'float'> {
-  const macro = evalOrbitalCloudMacro(cDir, seedShift, bandFactor, timeSec, isLocked, shroudW, false).toVar();
+  const macro = evalOrbitalCloudMacro(cDir, seedShift, bandFactor, timeSec, isLocked, shroudW, detailed).toVar();
   if (atlasTexture) {
     If(hasAtlas.greaterThan(0.5), () => {
       const aCol = clamp(loadCubeAtlasTexel(atlasTexture, cDir, uLayers0, uLayers1).a, 0.0, 1.0);
-      macro.assign(mix(aCol, macro, float(0.68)));
+      macro.assign(clamp(macro.mul(mix(float(0.58), float(1.36), aCol)), 0.0, 1.0));
     });
   }
 
@@ -118,10 +118,10 @@ function sampleShellDensity(
   const towerH = mix(float(0.48), float(0.88), smoothstep(0.32, 0.85, macro));
   const cumProf = smoothstep(0.02, 0.16, hFrac).mul(float(1.0).sub(smoothstep(towerH.mul(0.46), towerH, hFrac)));
   const cumThresh = mix(float(0.76), float(0.22), cov);
-  const cumRaw = smoothstep(cumThresh.sub(0.05), min(float(0.98), cumThresh.add(0.24)), macro).toVar();
+  const cumRaw = smoothstep(cumThresh.sub(0.09), min(float(0.99), cumThresh.add(0.36)), macro).toVar();
 
   if (detailed) {
-    const wBillow = worley3Fast(cDir.mul(11.5).add(vec3(0.0, hFrac.mul(3.4), seedShift.mul(1.8))));
+    const wBillow = worley3Fast(cDir.mul(22.0).add(vec3(0.0, hFrac.mul(3.4), seedShift.mul(1.8))));
     const erode = float(1.0).sub(wBillow).mul(mix(float(0.18), float(0.38), hFrac)).mul(float(1.0).sub(cumRaw.mul(0.55)));
     cumRaw.assign(clamp(cumRaw.sub(erode).add(wBillow.mul(0.12).mul(hFrac)), 0.0, 1.0));
   }
@@ -129,7 +129,7 @@ function sampleShellDensity(
 
   // High wispy cirrus veil (0.70..0.98)
   const cirProf = smoothstep(0.68, 0.82, hFrac).mul(float(1.0).sub(smoothstep(0.90, 0.99, hFrac)));
-  const cirDens = smoothstep(mix(float(0.82), float(0.36), cov), float(0.98), macro).mul(cirProf).mul(0.32);
+  const cirDens = smoothstep(mix(float(0.82), float(0.36), cov), float(0.98), macro).mul(cirProf).mul(0.44);
 
   // Venusian / Titan super-rotating global multi-deck shroud
   const shroudProf = smoothstep(0.05, 0.25, hFrac).mul(float(1.0).sub(smoothstep(0.75, 0.98, hFrac)));
@@ -191,7 +191,7 @@ function buildVolCloudNode(atlasTexture: THREE.DataArrayTexture | null): Node<'v
         const tNearStop = min(tOut1, max(tOut0, mix(tSolidHit, tIn0, step(float(0.0), discIn))));
         const tEnd = select(hitsSolid, tNearStop, tOut1).toConst();
 
-        const pathLen = min(float(0.095), tEnd.sub(tOut0)).toConst();
+        const pathLen = min(float(0.055), tEnd.sub(tOut0)).toConst();
         If(pathLen.greaterThan(float(0.001)), () => {
           const stepsF = clamp(uSteps, 8.0, 24.0);
           const stepsI = int(stepsF.add(0.5));
@@ -242,7 +242,7 @@ function buildVolCloudNode(atlasTexture: THREE.DataArrayTexture | null): Node<'v
             If(dens.greaterThan(float(0.008)), () => {
               // 4-step sun-march tuned for high-albedo white sunlit cumulus + subtle crevice shadows.
               const tau = float(0.0).toVar();
-              const sunOffs = [0.006, 0.014, 0.026, 0.044] as const;
+              const sunOffs = [0.003, 0.007, 0.013, 0.022] as const;
               const sunWs = [0.18, 0.28, 0.38, 0.50] as const;
               for (let j = 0; j < 4; j++) {
                 const sp = pos.add(localL.mul(sunOffs[j]));
@@ -293,7 +293,7 @@ function buildVolCloudNode(atlasTexture: THREE.DataArrayTexture | null): Node<'v
               const nightCol = vec3(0.005, 0.008, 0.016).add(vec3(uAtmoColor).mul(0.006));
               const stepCol = mix(nightCol, termCol, dayWrap).add(silver).add(comp);
 
-              const densityGain = mix(float(84.0), float(118.0), shroudW);
+              const densityGain = mix(float(92.0), float(146.0), shroudW);
               const stepAlpha = float(1.0).sub(exp(dens.mul(dt).mul(densityGain).negate()));
               accRgb.addAssign(stepCol.mul(trans).mul(stepAlpha));
               trans.mulAssign(float(1.0).sub(stepAlpha));

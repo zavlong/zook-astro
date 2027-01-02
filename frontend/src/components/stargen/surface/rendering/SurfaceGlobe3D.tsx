@@ -513,7 +513,7 @@ const SurfaceGlobeScene: React.FC<GlobeSceneProps> = ({
     if (cloudFallbackHandle) cloudFallbackHandle.uniforms.cloudCoverage.value = cov;
     if (volumetricCloudHandle) {
       volumetricCloudHandle.uniforms.cloudCoverage.value = cov;
-      volumetricCloudHandle.uniforms.solidRadius.value = useFullPlanetSplats ? 1.015 : 1.001;
+      volumetricCloudHandle.uniforms.solidRadius.value = useFullPlanetSplats ? 1.008 : 1.001;
       volumetricCloudHandle.uniforms.steps.value = cloudSteps;
     }
   }, [atlasHandle, fallbackHandle, cloudAtlasHandle, cloudFallbackHandle, volumetricCloudHandle, visualPalette.isNoSurface, cloudCoverage, useSplatClouds, useFullPlanetSplats, displayLayer, gfx.cloudsQuality, gfx.terrainDetail]);

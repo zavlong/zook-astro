@@ -113,17 +113,17 @@ export function evalJwstStar6Pt(
   const spikeAxis = (c: number, s: number) => {
     const rx = abs(uP.mul(c).sub(vP.mul(s))).toConst();
     const ry = abs(uP.mul(s).add(vP.mul(c))).toConst();
-    return exp(ry.mul(ry).mul(-5200.0)).mul(exp(rx.mul(-11.5)));
+    return exp(ry.mul(ry).mul(-9500.0)).mul(exp(rx.mul(-15.5)));
   };
 
   const spikes = spikeAxis(0.9781, 0.2079)
     .add(spikeAxis(0.3090, 0.9511))
     .add(spikeAxis(-0.6691, 0.7431))
-    .mul(0.82)
+    .mul(0.62)
     .toConst();
 
-  const core = exp(distSq.div(float(radiusScale * radiusScale)).mul(-3200.0)).mul(4.8).toConst();
-  const halo = exp(distSq.div(float(radiusScale * radiusScale)).mul(-190.0)).mul(0.32).toConst();
+  const core = exp(distSq.div(float(radiusScale * radiusScale)).mul(-6400.0)).mul(5.6).toConst();
+  const halo = exp(distSq.div(float(radiusScale * radiusScale)).mul(-440.0)).mul(0.16).toConst();
   const inFront = select(tAlong.greaterThan(0.0), float(1.0), float(0.0)).toConst();
 
   return starColor.mul(core.add(halo).add(spikes)).mul(float(brightness)).mul(inFront);

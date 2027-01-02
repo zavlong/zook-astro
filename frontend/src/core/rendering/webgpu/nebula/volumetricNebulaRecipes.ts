@@ -160,10 +160,10 @@ export const DEFAULT_RECIPES_BY_MORPHOLOGY: Readonly<Record<VolumetricNebulaMorp
       excitation: 0.63,
       evolution: 0.57,
       thickness: 0.42,
-      filaments: 0.73,
+      filaments: 0.78,
     },
     palette: 'original',
-    exposure: 0.96,
+    exposure: 0.94,
   },
   ring: {
     version: 1,

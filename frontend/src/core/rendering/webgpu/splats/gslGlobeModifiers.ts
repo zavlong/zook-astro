@@ -134,7 +134,7 @@ export function createGslGlobeSurfaceModifier(
         });
         const worldReliefN = normalize(u.fwdMeshRot.mul(relief.localReliefN));
 
-        const reliefR = radius.mul(float(1.0).add(altNorm.mul(0.015).mul(float(1.0).sub(isNoSurface))));
+        const reliefR = radius.mul(float(1.0).add(altNorm.mul(0.008).mul(float(1.0).sub(isNoSurface))));
         splat.center.assign(u.planetOrigin.add(worldN.mul(reliefR)));
         splat.shapeAmount.assign(float(0.85));
         splat.scale.mulAssign(vec3(sizeScale, sizeScale, sizeScale));

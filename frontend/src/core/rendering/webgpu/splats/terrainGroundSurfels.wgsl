@@ -54,6 +54,8 @@ fn cs_emit_terrain_surface_splats(@builtin(global_invocation_id) gid: vec3<u32>)
   let cityM = tgSampleCityMask(eastM, northM);
   if (max(cityM.r, cityM.g) > 0.10) { return; }
 
+  let lp = u.east.xyz * eastM + u.north.xyz * northM + u.anchorDir.xyz * s4.w;
+  let macroTone = noise3DPlanetCell(splitPlanetCell(u.anchorCell.xyz, u.anchorFrac.xyz, lp, 3u), seed + 6911u) - 0.5;
   let N = normalize(n4.xyz);
   let cliffMask = smootherstep(0.14, 0.52, clamp(n4.w, 0.0, 1.0));
   let dT = select(tempK - 273.15, tempK - freezingK, hasFreeze > 0.5);
@@ -62,7 +64,8 @@ fn cs_emit_terrain_surface_splats(@builtin(global_invocation_id) gid: vec3<u32>)
   let aridMask = 1.0 - smootherstep(0.10, 0.28, moist);
   let grassMask = smootherstep(0.24, 0.36, moist) * (1.0 - smootherstep(0.46, 0.58, moist)) * smootherstep(4.0, 12.0, dT) * (1.0 - smootherstep(0.32, 0.68, altNorm)) * hasBio * heatBioW;
   let forestMask = smootherstep(0.40, 0.54, moist) * smootherstep(1.0, 8.0, dT) * (1.0 - smootherstep(0.36, 0.74, altNorm)) * hasBio * heatBioW;
-  let beachMask = select(0.0, (1.0 - smootherstep(0.0, 0.06, altNorm)) * (1.0 - landSnow * 0.7), hasSea && isMolten < 0.5);
+  let beachTopM = max(0.9, 3.8 + macroTone * 2.4);
+  let beachMask = select(0.0, (1.0 - smootherstep(-0.25, beachTopM, trueGroundM)) * (1.0 - cliffMask * 0.82) * (1.0 - landSnow * 0.72), hasSea && isMolten < 0.5);
   let seaIceM = (1.0 - smootherstep(freezingK - 9.5, freezingK - 5.5, tempK)) * hasFreeze;
   let inWetZone = hasSea && isMolten < 0.5 && trueGroundM >= -0.05 && trueGroundM < 0.65;
   let wetShore = select(0.0, (1.0 - smoothstep(0.02, 0.65, trueGroundM)) * (1.0 - seaIceM), inWetZone);
@@ -85,21 +88,19 @@ fn cs_emit_terrain_surface_splats(@builtin(global_invocation_id) gid: vec3<u32>)
   }
   if (submerged) { col = mix(sandCol * 0.72, u.oceanDeep.rgb * 0.65, clamp(-trueGroundM / 60.0, 0.0, 1.0)); }
 
-  let lp = u.east.xyz * eastM + u.north.xyz * northM + u.anchorDir.xyz * s4.w;
   if (camDist > 80.0 && forestMask > 0.2 && landSnow < 0.5) {
     let vCan = evalPlanetCellVoronoi3D(splitPlanetCell(u.anchorCell.xyz, u.anchorFrac.xyz, lp, 4u), seed + 22511u);
     col = mix(col, col * mix(vec3<f32>(0.84, 0.90, 0.94), vec3<f32>(1.10, 1.02, 0.88), smoothstep(0.46, 0.92, vCan.y) * 0.65) * mix(0.52, 1.12, smoothstep(0.0, 0.24, vCan.w) * (1.0 - smoothstep(0.18, 0.62, vCan.x) * 0.45)), forestMask * smoothstep(80.0, 440.0, camDist) * 0.76);
   }
-  let macroTone = noise3DPlanetCell(splitPlanetCell(u.anchorCell.xyz, u.anchorFrac.xyz, lp, 3u), seed + 6911u) - 0.5;
   let mesoTone = noise3DPlanetCell(splitPlanetCell(u.anchorCell.xyz, u.anchorFrac.xyz, lp, 1u), seed + 7001u) - 0.5;
   let fineGrain = noise3DPlanetCell(splitPlanetCell(u.anchorCell.xyz, u.anchorFrac.xyz, lp, 0u), seed + 7103u) - 0.5;
   let soilTint = mix(vec3<f32>(0.82, 0.86, 0.94), vec3<f32>(1.16, 1.04, 0.88), clamp(0.5 + macroTone * 1.05, 0.0, 1.0));
   col = col * soilTint * (1.0 + (h.z - 0.5) * 0.06) * (1.0 + mesoTone * 0.18 + fineGrain * 0.10);
 
-  // Real photographic planetary PBR scan modulation (smooth mip fade to prevent far stripes)
-  let pbrFade = (1.0 - smoothstep(28.0, 125.0, camDist)) * (1.0 - smoothstep(0.18, 0.95, spacing));
+  // Purely radial PBR fade & mip eliminate 90° clipmap ring border cutoffs in Overview mode
+  let pbrFade = 1.0 - smoothstep(26.0, 118.0, camDist);
   let rockLayer = tgSelectRockLayer(u.landLow.rgb, u.landHigh.rgb, isMolten, tempK, freezingK, hasFreeze, f32(u.planet.tectonicMode));
-  let pbrMip = clamp(log2(max(1.0, spacing * 18.0 + camDist * 0.08)), 0.0, 6.0);
+  let pbrMip = clamp(log2(max(1.0, camDist * 0.16)), 0.0, 6.0);
   let pbrS = tgSampleGroundPbr(vec2<f32>(eastM, northM), pbrMip, aridMask, grassMask, forestMask, cliffMask, landSnow, beachMask, rockLayer);
   let pbrLin = pow(max(pbrS.rgb, vec3<f32>(0.002)), vec3<f32>(2.2));
   let pbrLuma = max(0.02, dot(pbrLin, vec3<f32>(0.2126, 0.7152, 0.0722)));
