@@ -15,6 +15,8 @@ export interface GroundSplatBindGroupLayouts {
   atmoEmitBGL: GPUBindGroupLayout;
   /** LOD0/LOD1 branch-tip tree canopy & wood emitters (7 storage buffers, bindings 2..6, 9, 10). */
   canopyEmitBGL: GPUBindGroupLayout;
+  /** Boulder collar scree, pebbles, moss & snow fillet emitter (5 storage buffers, bindings 2..6). */
+  rockScreeEmitBGL: GPUBindGroupLayout;
   /** Reset, prepare-project, and finalize-projection passes (5 storage buffers, bindings 1..5). */
   ewaResetFinalizeBGL: GPUBindGroupLayout;
   /** EWA 3D-to-2D covariance projection & compaction (7 storage buffers, bindings 2, 6..11). */
@@ -76,6 +78,19 @@ export function createGroundSplatLayouts(device: GPUDevice): GroundSplatBindGrou
       { binding: 8, visibility: C, sampler: { type: 'filtering' } },
       { binding: 9, visibility: C, buffer: { type: 'read-only-storage' } },
       { binding: 10, visibility: C, buffer: { type: 'read-only-storage' } },
+    ],
+  });
+
+  const rockScreeEmitBGL = device.createBindGroupLayout({
+    label: 'splatRockScreeEmitBGL',
+    entries: [
+      { binding: 0, visibility: C, buffer: { type: 'uniform' } },
+      { binding: 1, visibility: C, buffer: { type: 'uniform' } },
+      { binding: 2, visibility: C, buffer: { type: 'read-only-storage' } },
+      { binding: 3, visibility: C, buffer: { type: 'read-only-storage' } },
+      { binding: 4, visibility: C, buffer: { type: 'storage' } },
+      { binding: 5, visibility: C, buffer: { type: 'storage' } },
+      { binding: 6, visibility: C, buffer: { type: 'storage' } },
     ],
   });
 
@@ -152,6 +167,7 @@ export function createGroundSplatLayouts(device: GPUDevice): GroundSplatBindGrou
     cityMaskBakeBGL,
     atmoEmitBGL: terrainEmitBGL,
     canopyEmitBGL,
+    rockScreeEmitBGL,
     ewaResetFinalizeBGL,
     ewaProjectBGL,
     radixHistBGL,

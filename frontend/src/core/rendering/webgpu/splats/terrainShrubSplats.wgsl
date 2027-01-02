@@ -416,7 +416,9 @@ fn cs_emit_shrub_splats(@builtin(global_invocation_id) gid: vec3<u32>) {
     } else if (smp.kind == 2u) {
       if (varId == 2u) {
         col = clamp(mix(f * vec3<f32>(1.28, 0.96, 1.18), f * vec3<f32>(1.18, 1.16, 0.78), tint), vec3<f32>(0.08), vec3<f32>(0.92));
-        emitGlow = col * nightBio * 0.45;
+        // Faint cool moonlit/aurora petal sheen (~5-9%) on normal/Aurora worlds instead of bright lamps
+        let moonAurTint = mix(vec3<f32>(0.72, 0.82, 1.0), normalize(u.auroraLight.rgb + vec3<f32>(0.02)), clamp(u.auroraLight.w * 1.4, 0.0, 0.75));
+        emitGlow = col * moonAurTint * nightBio * (0.045 + 0.045 * clamp(u.auroraLight.w, 0.0, 1.0));
       } else if (varId == 3u) { col = clamp(mix(col, u.ice.rgb * 0.92, 0.80), vec3<f32>(0.02), vec3<f32>(0.94)); }
       else if (varId == 4u) { col = clamp(mix(f * 1.18, u.landLow.rgb * vec3<f32>(0.98, 0.88, 0.54), 0.48) * (0.88 + h.y * 0.20), vec3<f32>(0.02), vec3<f32>(0.92)); }
     }

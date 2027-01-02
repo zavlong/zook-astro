@@ -573,7 +573,7 @@ struct RockVSOut {
   @location(2) objPos: vec3<f32>,
   @location(3) objNormal: vec3<f32>,
   @location(4) aux: vec2<f32>,
-  @location(5) instMeta: vec3<f32>, // .x = tint, .y = capBiome, .z = camDist
+  @location(5) instMeta: vec4<f32>, // .x = tint, .y = capBiome, .z = camDist, .w = radiusM
 };
 
 fn evalRockVertex(in: PropVSIn, instanceIdx: u32, isLod1: bool) -> RockVSOut {
@@ -628,7 +628,7 @@ fn evalRockVertex(in: PropVSIn, instanceIdx: u32, isLod1: bool) -> RockVSOut {
   out.objPos = in.pos;
   out.objNormal = normalize(in.normal);
   out.aux = in.aux;
-  out.instMeta = vec3<f32>(inst.yawTintCapVar.y, inst.yawTintCapVar.z, camDist);
+  out.instMeta = vec4<f32>(inst.yawTintCapVar.y, inst.yawTintCapVar.z, camDist, inst.posAndScale.w);
   return out;
 }
 
@@ -644,12 +644,14 @@ fn fs_rock(in: RockVSOut) -> @location(0) vec4<f32> {
   let tint = in.instMeta.x;
   let capBiome = in.instMeta.y;
   let camDist = in.instMeta.z;
-  let detailFade = 1.0 - smoothstep(24.0, 145.0, camDist);
+  let radiusM = max(0.35, in.instMeta.w);
+  let detailFade = 1.0 - smoothstep(26.0, 125.0, camDist);
 
-  // Triplanar photographic PBR sampling across 5 exotic planet rock/ice layers (4,5,8,9,10)
-  let w3 = pow(abs(in.objNormal), vec3<f32>(4.0));
+  // World-metric triplanar PBR sampling prevents coarse stretching on large boulders
+  let w3 = pow(abs(in.objNormal), vec3<f32>(4.5));
   let triW = w3 / max(1e-4, w3.x + w3.y + w3.z);
-  let pS = in.objPos * 0.85 + vec3<f32>(tint * 1.73, tint * 0.61, tint * 2.19);
+  let metricScale = clamp(radiusM * 0.62, 0.55, 2.8);
+  let pS = in.objPos * metricScale + vec3<f32>(tint * 1.73, tint * 0.61, tint * 2.19);
   let rockMip = clamp(log2(max(1.0, camDist * 0.14)), 0.0, 6.0);
   let isCryoRock = (capBiome > 1.5 && u.landHigh.b > u.landHigh.r * 1.05) || (u.landHigh.b > u.landHigh.r * 1.14 && u.landHigh.b > 0.52);
   let isBasaltRock = u.flags.z > 0.5 || dot(u.landHigh.rgb, vec3<f32>(0.3, 0.6, 0.1)) < 0.30;
@@ -672,21 +674,24 @@ fn fs_rock(in: RockVSOut) -> @location(0) vec4<f32> {
   let nBlend = nXY * triW.z + nYZ * triW.x + nXZ * triW.y;
 
   let triFbm = fbm3p(in.objPos * 3.1 + vec3<f32>(tint * 11.3, 0.0, tint * 5.7));
+  let microCrevice = select(1.0, mix(0.68, 1.0, smoothstep(0.08, 0.42, voronoi3p(in.objPos * clamp(radiusM * 2.4, 2.5, 9.0)))), detailFade > 0.04);
   let strata = sin(in.objPos.y * 13.0 + triFbm * 4.2) * 0.5 + 0.5;
 
+  // Proper triplanar UDN normal blending across XY / YZ / XZ planes for crisp stony micro-relief
   var N = normalize(in.worldNormal);
   if (detailFade > 0.01) {
-    let tN = (nBlend.xyz * 2.0 - 1.0) * vec3<f32>(1.18, 1.18, 1.0);
-    let upRef = select(vec3<f32>(0.0, 1.0, 0.0), vec3<f32>(1.0, 0.0, 0.0), abs(N.y) > 0.90);
-    let tVec = normalize(cross(upRef, N));
-    let bVec = normalize(cross(N, tVec));
-    let nPert = normalize(tVec * tN.x + bVec * tN.y + N * max(0.25, tN.z));
-    N = normalize(mix(N, nPert, detailFade * 0.85));
+    let tXY = (nXY.xy * 2.0 - 1.0) * 1.28;
+    let tYZ = (nYZ.xy * 2.0 - 1.0) * 1.28;
+    let tXZ = (nXZ.xy * 2.0 - 1.0) * 1.28;
+    let uXY = vec3<f32>(N.x + tXY.x, N.y + tXY.y, N.z);
+    let uYZ = vec3<f32>(N.x, N.y + tYZ.y, N.z + tYZ.x);
+    let uXZ = vec3<f32>(N.x + tXZ.x, N.y, N.z + tXZ.y);
+    N = normalize(mix(N, normalize(uXY * triW.z + uYZ * triW.x + uXZ * triW.y), detailFade * 0.88));
   }
 
   let rockLuma = max(0.05, dot(rockPbr.rgb, vec3<f32>(0.299, 0.587, 0.114)));
   let geoTint = mix(u.landHigh.rgb * 0.78, u.landLow.rgb * 0.70, strata * 0.45 + triFbm * 0.55) * mix(vec3<f32>(0.88, 0.91, 0.98), vec3<f32>(1.12, 1.03, 0.90), tint);
-  let rockVar = geoTint * clamp(rockPbr.rgb / rockLuma, vec3<f32>(0.70), vec3<f32>(1.38)) * mix(0.55, 1.55, rockLuma);
+  let rockVar = geoTint * clamp(rockPbr.rgb / rockLuma, vec3<f32>(0.70), vec3<f32>(1.38)) * mix(0.52, 1.58, rockLuma) * microCrevice;
 
   // Photo mossy humus (layer 2), snow crust (layer 7) & pale crustose lichen on upward faces
   let sSnow = textureSample(pbrAlbedoTex, pbrSampler, pS.xz * 1.15, 7);

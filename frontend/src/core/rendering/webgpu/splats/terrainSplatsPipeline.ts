@@ -65,6 +65,8 @@ export interface CanvasGroundSplatState {
   treeTemplateAttrBuf: GPUBuffer;
   shrubInstancesBuf?: GPUBuffer;
   shrubIndirectBuf?: GPUBuffer;
+  rockInstancesBuf?: GPUBuffer;
+  rockIndirectBuf?: GPUBuffer;
   ringMetaBuf: GPUBuffer;
   bakedSamplesBuf: GPUBuffer;
   bakedLandformsBuf: GPUBuffer;
@@ -83,6 +85,7 @@ export interface CanvasGroundSplatState {
   canopyEmitBG: GPUBindGroup;
   woodEmitBG: GPUBindGroup;
   shrubEmitBG: GPUBindGroup | null;
+  rockScreeEmitBG: GPUBindGroup | null;
   terrainEmitBG: GPUBindGroup;
   driver: SplatSortDriverState;
   lastEmitKey: string; lastShadowKey: string;
@@ -137,7 +140,7 @@ function buildEmitBindGroups(
   s: Pick<
     CanvasGroundSplatState,
     | 'terrainUniformBuf' | 'emitUniformBuf' | 'treeInstancesBuf' | 'treeIndirectBuf'
-    | 'shrubInstancesBuf' | 'shrubIndirectBuf' | 'ringMetaBuf' | 'bakedSamplesBuf'
+    | 'shrubInstancesBuf' | 'shrubIndirectBuf' | 'rockInstancesBuf' | 'rockIndirectBuf' | 'ringMetaBuf' | 'bakedSamplesBuf'
     | 'bakedLandformsBuf' | 'bakedNormalsBuf' | 'shadowState' | 'driver' | 'cityMaskView'
   >
 ) {
@@ -159,6 +162,20 @@ function buildEmitBindGroups(
     canopyEmitBG: mkFlora(s.treeInstancesBuf, s.treeIndirectBuf, res.treeTemplatePosBuf, res.treeTemplateAttrBuf),
     woodEmitBG: mkFlora(s.treeInstancesBuf, s.treeIndirectBuf, res.treeWoodTemplatePosBuf, res.treeWoodTemplateAttrBuf),
     shrubEmitBG: s.shrubInstancesBuf && s.shrubIndirectBuf ? mkFlora(s.shrubInstancesBuf, s.shrubIndirectBuf, res.treeTemplatePosBuf, res.treeTemplateAttrBuf) : null,
+    rockScreeEmitBG: s.rockInstancesBuf && s.rockIndirectBuf
+      ? device.createBindGroup({
+          layout: res.layouts.rockScreeEmitBGL,
+          entries: [
+            { binding: 0, resource: { buffer: s.terrainUniformBuf } },
+            { binding: 1, resource: { buffer: s.emitUniformBuf } },
+            { binding: 2, resource: { buffer: s.rockInstancesBuf } },
+            { binding: 3, resource: { buffer: s.rockIndirectBuf } },
+            { binding: 4, resource: { buffer: splatPosShapeBuf } },
+            { binding: 5, resource: { buffer: splatAttrsBuf } },
+            { binding: 6, resource: { buffer: emittedCountBuf } },
+          ],
+        })
+      : null,
     terrainEmitBG: device.createBindGroup({
       layout: res.layouts.terrainEmitBGL,
       entries: [
@@ -178,7 +195,8 @@ export function createCanvasGroundSplatState(
   device: GPUDevice, res: SharedGroundSplatResources,
   terrainUniformBuf: GPUBuffer, treeInstancesBuf: GPUBuffer, treeIndirectBuf: GPUBuffer,
   ringMetaBuf: GPUBuffer, bakedSamplesBuf: GPUBuffer, bakedLandformsBuf: GPUBuffer, bakedNormalsBuf: GPUBuffer,
-  shrubInstancesBuf?: GPUBuffer, shrubIndirectBuf?: GPUBuffer, cityPointsBuf?: GPUBuffer
+  shrubInstancesBuf?: GPUBuffer, shrubIndirectBuf?: GPUBuffer, cityPointsBuf?: GPUBuffer,
+  rockInstancesBuf?: GPUBuffer, rockIndirectBuf?: GPUBuffer
 ): CanvasGroundSplatState {
   const deviceMaxSplats = computeDeviceMaxSplats(device, MAX_SPLAT_DRIVER_CAPACITY);
   const initialCapacity = quantizeSplatCapacity(524_288, deviceMaxSplats);
@@ -220,13 +238,13 @@ export function createCanvasGroundSplatState(
   const driver = createSplatSortDriverState(device, res.layouts, initialCapacity);
   const emitBGs = buildEmitBindGroups(device, res, {
     terrainUniformBuf, emitUniformBuf, treeInstancesBuf, treeIndirectBuf,
-    shrubInstancesBuf, shrubIndirectBuf, ringMetaBuf, bakedSamplesBuf, bakedLandformsBuf, bakedNormalsBuf,
+    shrubInstancesBuf, shrubIndirectBuf, rockInstancesBuf, rockIndirectBuf, ringMetaBuf, bakedSamplesBuf, bakedLandformsBuf, bakedNormalsBuf,
     shadowState, driver, cityMaskView,
   });
   return {
     deviceMaxSplats, terrainUniformBuf, treeInstancesBuf, treeIndirectBuf,
     treeTemplatePosBuf: res.treeTemplatePosBuf, treeTemplateAttrBuf: res.treeTemplateAttrBuf,
-    shrubInstancesBuf, shrubIndirectBuf, ringMetaBuf, bakedSamplesBuf, bakedLandformsBuf, bakedNormalsBuf,
+    shrubInstancesBuf, shrubIndirectBuf, rockInstancesBuf, rockIndirectBuf, ringMetaBuf, bakedSamplesBuf, bakedLandformsBuf, bakedNormalsBuf,
     emitUniformBuf, emitStaging, emitU32: new Uint32Array(emitStaging), emitF32: new Float32Array(emitStaging),
     cityMaskTex, cityMaskView, cityMaskUniformBuf, cityMaskFallbackBuf, cityMaskBakeBG, lastCityMaskKey: '',
     shadowState, ...emitBGs, driver,
@@ -391,6 +409,13 @@ export function dispatchGroundSplats(
         pEmit.setPipeline(res.emitShrubSplatsPipeline); pEmit.setBindGroup(0, state.shrubEmitBG);
         pEmit.dispatchWorkgroups(shrubWG, SHRUB_VARIANT_COUNT, 4);
       }
+    }
+    if (state.rockScreeEmitBG && args.envLightBG && !args.isNoSurface && args.displayLayer === 0) {
+      pEmit.setPipeline(res.emitRockScreePipeline);
+      pEmit.setBindGroup(0, state.rockScreeEmitBG);
+      pEmit.setBindGroup(1, args.envLightBG);
+      pEmit.dispatchWorkgroups(64, 4, 1);
+      pEmit.setBindGroup(1, res.stormMaps.bindGroup);
     }
     if (skyCloudSplats > 0) {
       pEmit.setPipeline(res.emitSkyCloudsPipeline); pEmit.setBindGroup(0, state.terrainEmitBG);

@@ -202,6 +202,11 @@ const ROCK_SPECS: ReadonlyArray<RockSpec> = [
   { seed: 4271, scale: [1.14, 0.72, 0.92], vorFreq: 1.90, fbmFreq: 2.8, ridgeAmp: 0.18, fbmAmp: 0.17 }, // Weathered scree cobble
 ];
 
+function smin(a: number, b: number, k: number): number {
+  const h = clamp(0.5 + (0.5 * (b - a)) / k, 0.0, 1.0);
+  return b * (1.0 - h) + a * h - k * h * (1.0 - h);
+}
+
 function buildRockVariant(verts: number[], inds: number[], spec: RockSpec, subdiv: number): void {
   const { positions, triangles } = buildIcosphere(subdiv);
   const vCount = positions.length;
@@ -209,7 +214,7 @@ function buildRockVariant(verts: number[], inds: number[], spec: RockSpec, subdi
   const creaseAOs: number[] = new Array(vCount);
   let minY = Infinity, maxY = -Infinity;
 
-  // Intersect 8 oblique geological fracture planes with a weathered ellipsoid (`meadow.js`-inspired)
+  // Intersect oblique geological fracture planes with smooth polynomial bevels (zero sharp dark facets)
   const cuts: Array<[number, number, number, number]> = [];
   for (let c = 0; c < 7; c++) {
     const a = c * 2.39996 + spec.seed * 0.137;
@@ -230,10 +235,9 @@ function buildRockVariant(verts: number[], inds: number[], spec: RockSpec, subdi
       const d = p[0] * cut[0] + p[1] * cut[1] + p[2] * cut[2];
       if (d > 1e-4) {
         const hit = cut[3] / d;
-        if (hit < s) {
-          planeEdge = Math.max(planeEdge, clamp(1.0 - (s - hit) * 8.0, 0.0, 1.0));
-          s = hit;
-        }
+        const prox = clamp(1.0 - Math.abs(s - hit) * 6.5, 0.0, 1.0);
+        planeEdge = Math.max(planeEdge, prox);
+        s = smin(s, hit, 0.095);
       }
     }
     const [f1, edge] = voronoi3(p[0] * spec.vorFreq, p[1] * spec.vorFreq, p[2] * spec.vorFreq, spec.seed);
@@ -437,7 +441,7 @@ export function createProceduralRockAtlasMeshes(): {
       variantRanges,
     };
   };
-  return { lod0: build(4), lod1: build(2) };
+  return { lod0: build(4), lod1: build(3) };
 }
 
 export function createProceduralIcebergAtlasMeshes(): {
@@ -461,5 +465,5 @@ export function createProceduralIcebergAtlasMeshes(): {
       variantRanges,
     };
   };
-  return { lod0: build(4), lod1: build(2) };
+  return { lod0: build(4), lod1: build(3) };
 }
