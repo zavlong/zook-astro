@@ -23,7 +23,7 @@ struct SplatAttr { scaleAlpha: vec4<f32>, quatColor: vec4<u32>, };
 struct SplatEmitUniforms {
   counts: vec4<u32>, treeCfg: vec4<u32>, env: vec4<f32>, camMeta: vec4<f32>, windMeta: vec4<f32>,
   gustTimes: vec4<f32>, cloudColor: vec4<f32>, wake0: vec4<f32>, wake1: vec4<f32>, wake2: vec4<f32>,
-  extraCounts: vec4<u32>, shadowOriginSpan: vec4<f32>,
+  extraCounts: vec4<u32>, shadowOriginSpan: vec4<f32>, cityMaskOriginSpan: vec4<f32>,
 };
 
 const TC_ARCHETYPE_COUNT: u32 = 15u;
@@ -42,6 +42,15 @@ const TREE_TEMPLATE_SPLATS_PER_ARCH: u32 = 20480u;
 @group(0) @binding(8) var canopyShadowSampler: sampler;
 @group(0) @binding(9) var<storage, read> tmplPos: array<vec4<f32>>;
 @group(0) @binding(10) var<storage, read> tmplAttr: array<vec4<u32>>;
+@group(0) @binding(11) var cityMaskTex: texture_2d<f32>;
+
+fn tcOnCityRoadOrPlaza(eastM: f32, northM: f32) -> bool {
+  if (se.cityMaskOriginSpan.w < 0.5) { return false; }
+  let uv = (vec2<f32>(eastM, northM) - se.cityMaskOriginSpan.xy) / max(se.cityMaskOriginSpan.z, 1.0) + 0.5;
+  if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) { return false; }
+  let cm = textureSampleLevel(cityMaskTex, canopyShadowSampler, uv, 0.0);
+  return cm.r > 0.10 || cm.g > 0.25;
+}
 
 fn tcHash1(n: u32) -> f32 {
   var x = ((n >> 16u) ^ n) * 0x45d9f3bu;
@@ -404,8 +413,14 @@ fn tcEmitTreeCanopy(treeIdx: u32, arch: u32, sliceIdx: u32, isLod0Pass: bool) {
       alphaOut = select(0.92, 0.95, isLod0Pass) * distAlphaFade * driftFade;
     }
 
-    lit = clamp(mix(max(lit, vec3<f32>(0.0)), atmoFogColor, expFogT), vec3<f32>(0.0), vec3<f32>(16.0));
+    // Prevent stray overhanging leaves or drifting petals from floating over paved roads or plazas
     let slot = baseSlot + k;
+    if (tcOnCityRoadOrPlaza(outPos.x, -outPos.z)) {
+      splatPosShape[slot] = vec4<f32>(0.0, -9999.0, 0.0, 0.0);
+      splatAttrs[slot] = SplatAttr(vec4<f32>(0.0), vec4<u32>(0u));
+      continue;
+    }
+    lit = clamp(mix(max(lit, vec3<f32>(0.0)), atmoFogColor, expFogT), vec3<f32>(0.0), vec3<f32>(16.0));
     let leafFlag = select(0.0, 2.0, !isWood && camDist < 120.0 * lodScale);
     splatPosShape[slot] = vec4<f32>(outPos, shapeAmt);
     splatAttrs[slot] = SplatAttr(

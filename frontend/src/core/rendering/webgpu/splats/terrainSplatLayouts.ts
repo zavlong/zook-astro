@@ -78,6 +78,7 @@ export function createGroundSplatLayouts(device: GPUDevice): GroundSplatBindGrou
       { binding: 8, visibility: C, sampler: { type: 'filtering' } },
       { binding: 9, visibility: C, buffer: { type: 'read-only-storage' } },
       { binding: 10, visibility: C, buffer: { type: 'read-only-storage' } },
+      { binding: 11, visibility: C, texture: { sampleType: 'float' } },
     ],
   });
 

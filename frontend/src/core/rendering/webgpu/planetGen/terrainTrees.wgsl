@@ -71,7 +71,7 @@ const TREE_SCATTER_RADIUS_M: f32 = 1510.0;
 
 fn treeBlockedByRoadOrBuilding(treeEastM: f32, treeNorthM: f32, treeDir: vec3<f32>, cityCount: u32) -> bool {
   let invR = 1.0 / max(u.anchorDir.w, 1000.0);
-  let padRad = 12.5 * invR;
+  let padRad = 17.5 * invR;
   let hdrInter = min(u32(max(0.0, settlement.roads[0].aAndWidth.x) + 0.5), MAX_ROAD_SEGMENTS - 1u);
   let hdrTotal = min(u32(max(0.0, settlement.roads[0].aAndWidth.y) + 0.5), MAX_ROAD_SEGMENTS - 1u);
   for (var ri: u32 = 1u; ri <= hdrInter; ri = ri + 1u) {

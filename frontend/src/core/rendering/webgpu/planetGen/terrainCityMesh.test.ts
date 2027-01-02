@@ -34,10 +34,11 @@ function validateCityAtlas(label: string, atlas: CityAtlasMeshData, expectedVari
       if (y < minY) minY = y;
       if (y > maxY) maxY = y;
     }
-    expect(minY, `${label} var ${range.variantId} minY`).toBeLessThanOrEqual(-0.15);
+    const isGlassShell = label.startsWith('Dome') && range.variantId === 1;
+    expect(minY, `${label} var ${range.variantId} minY`).toBeLessThanOrEqual(isGlassShell ? -0.03 : -0.15);
     const minFloor = range.variantId === 19 ? -0.86 : -0.35;
     expect(minY, `${label} var ${range.variantId} minY`).toBeGreaterThanOrEqual(minFloor);
-    expect(maxY, `${label} var ${range.variantId} maxY`).toBeLessThanOrEqual(1.05);
+    expect(maxY, `${label} var ${range.variantId} maxY`).toBeLessThanOrEqual(1.02);
   }
 }
 
@@ -54,8 +55,8 @@ describe('createProceduralCityAtlasMeshes', () => {
 
   it('builds valid translucent geodesic dome shells across LOD0 and LOD1 with hollow outer foundation collars', () => {
     const domes = createTranslucentDomeShellMeshes();
-    validateCityAtlas('DomeLOD0', domes.lod0, 1);
-    validateCityAtlas('DomeLOD1', domes.lod1, 1);
+    validateCityAtlas('DomeLOD0', domes.lod0, 2);
+    validateCityAtlas('DomeLOD1', domes.lod1, 2);
     expect(domes.lod0.indexCount).toBeGreaterThan(domes.lod1.indexCount);
 
     const fpb = CITY_VERTEX_STRIDE / 4;

@@ -16,6 +16,7 @@ import terrainMarineFloraWgsl from './terrainMarineFlora.wgsl?raw';
 import terrainShrubsWgsl from './terrainShrubs.wgsl?raw';
 import terrainCityFieldWgsl from './terrainCityField.wgsl?raw';
 import terrainCitiesWgsl from './terrainCities.wgsl?raw';
+import terrainDomeShellWgsl from './terrainDomeShell.wgsl?raw';
 import { getOrCreateCityPbr, type CityPbrResources } from './cityPbrTextures';
 import { getOrCreatePlanetaryPbr, type PlanetaryPbrResources } from './planetaryPbrTextures';
 import { buildEnvLightWgsl, getOrCreateSharedEnvLightingResources, type SharedEnvLightingResources } from './terrainSkyIbl';
@@ -86,8 +87,12 @@ export interface SharedPropResources {
   cityLod0Pipeline: GPURenderPipeline;
   cityLod1Pipeline: GPURenderPipeline;
   domePlacePipeline: GPUComputePipeline;
-  domeLod0Pipeline: GPURenderPipeline;
-  domeLod1Pipeline: GPURenderPipeline;
+  domeCollarLod0Pipeline: GPURenderPipeline;
+  domeCollarLod1Pipeline: GPURenderPipeline;
+  domeGlassBackLod0Pipeline: GPURenderPipeline;
+  domeGlassFrontLod0Pipeline: GPURenderPipeline;
+  domeGlassBackLod1Pipeline: GPURenderPipeline;
+  domeGlassFrontLod1Pipeline: GPURenderPipeline;
 
   treeLod0VBuf: GPUBuffer;
   treeLod0IBuf: GPUBuffer;
@@ -135,10 +140,10 @@ export interface SharedPropResources {
   cityLod1Ranges: ReadonlyArray<PropVariantRange>;
   domeLod0VBuf: GPUBuffer;
   domeLod0IBuf: GPUBuffer;
-  domeLod0IndexCount: number;
+  domeLod0Ranges: ReadonlyArray<PropVariantRange>;
   domeLod1VBuf: GPUBuffer;
   domeLod1IBuf: GPUBuffer;
-  domeLod1IndexCount: number;
+  domeLod1Ranges: ReadonlyArray<PropVariantRange>;
 }
 
 export interface CanvasPropState {
@@ -241,7 +246,7 @@ export async function createSharedPropResources(
     compileShaderOrThrow(
       device,
       'terrainCitiesModule',
-      `${samplePlanetWgsl}\n${planetCellNoiseWgsl}\n${terrainCityFieldWgsl}\n${envG2}${terrainCitiesWgsl}`
+      `${samplePlanetWgsl}\n${planetCellNoiseWgsl}\n${terrainCityFieldWgsl}\n${envG2}${terrainCitiesWgsl}\n${terrainDomeShellWgsl}`
     ),
     getOrCreateSharedEnvLightingResources(device),
   ]);
@@ -492,13 +497,26 @@ export async function createSharedPropResources(
   await yieldFrame();
 
   // Batch 4: Cities & Domes
+  const domeBlend: GPUBlendState = {
+    color: { srcFactor: 'src-alpha', dstFactor: 'one-minus-src-alpha', operation: 'add' },
+    alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha', operation: 'add' },
+  };
+  const domeGlassDepth: GPUDepthStencilState = {
+    format: 'depth32float',
+    depthWriteEnabled: false,
+    depthCompare: 'greater',
+  };
   const [
     cityPlacePipeline,
     cityLod0Pipeline,
     cityLod1Pipeline,
     domePlacePipeline,
-    domeLod0Pipeline,
-    domeLod1Pipeline,
+    domeCollarLod0Pipeline,
+    domeCollarLod1Pipeline,
+    domeGlassBackLod0Pipeline,
+    domeGlassFrontLod0Pipeline,
+    domeGlassBackLod1Pipeline,
+    domeGlassFrontLod1Pipeline,
   ] = await Promise.all([
     device.createComputePipelineAsync({
       label: 'terrainCityPlacePipeline',
@@ -527,40 +545,52 @@ export async function createSharedPropResources(
       compute: { module: cityMod, entryPoint: 'cs_place_domes' },
     }),
     device.createRenderPipelineAsync({
-      label: 'terrainDomeLod0Pipeline',
+      label: 'terrainDomeCollarLod0Pipeline',
       layout: domeRenderPL,
       vertex: { module: cityMod, entryPoint: 'vs_dome_lod0', buffers: [propVertexLayout] },
-      fragment: {
-        module: cityMod,
-        entryPoint: 'fs_dome',
-        targets: [{
-          format: ctx.format,
-          blend: {
-            color: { srcFactor: 'src-alpha', dstFactor: 'one-minus-src-alpha', operation: 'add' },
-            alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha', operation: 'add' },
-          },
-        }],
-      },
+      fragment: { module: cityMod, entryPoint: 'fs_dome_collar', targets: [{ format: ctx.format }] },
       primitive: { topology: 'triangle-list', cullMode: 'none' },
-      depthStencil: { format: 'depth32float', depthWriteEnabled: false, depthCompare: 'greater' },
+      depthStencil: revZDepth,
     }),
     device.createRenderPipelineAsync({
-      label: 'terrainDomeLod1Pipeline',
+      label: 'terrainDomeCollarLod1Pipeline',
       layout: domeRenderPL,
       vertex: { module: cityMod, entryPoint: 'vs_dome_lod1', buffers: [propVertexLayout] },
-      fragment: {
-        module: cityMod,
-        entryPoint: 'fs_dome',
-        targets: [{
-          format: ctx.format,
-          blend: {
-            color: { srcFactor: 'src-alpha', dstFactor: 'one-minus-src-alpha', operation: 'add' },
-            alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha', operation: 'add' },
-          },
-        }],
-      },
+      fragment: { module: cityMod, entryPoint: 'fs_dome_collar', targets: [{ format: ctx.format }] },
       primitive: { topology: 'triangle-list', cullMode: 'none' },
-      depthStencil: { format: 'depth32float', depthWriteEnabled: false, depthCompare: 'greater' },
+      depthStencil: revZDepth,
+    }),
+    device.createRenderPipelineAsync({
+      label: 'terrainDomeGlassBackLod0Pipeline',
+      layout: domeRenderPL,
+      vertex: { module: cityMod, entryPoint: 'vs_dome_lod0', buffers: [propVertexLayout] },
+      fragment: { module: cityMod, entryPoint: 'fs_dome_glass', targets: [{ format: ctx.format, blend: domeBlend }] },
+      primitive: { topology: 'triangle-list', frontFace: 'ccw', cullMode: 'front' },
+      depthStencil: domeGlassDepth,
+    }),
+    device.createRenderPipelineAsync({
+      label: 'terrainDomeGlassFrontLod0Pipeline',
+      layout: domeRenderPL,
+      vertex: { module: cityMod, entryPoint: 'vs_dome_lod0', buffers: [propVertexLayout] },
+      fragment: { module: cityMod, entryPoint: 'fs_dome_glass', targets: [{ format: ctx.format, blend: domeBlend }] },
+      primitive: { topology: 'triangle-list', frontFace: 'ccw', cullMode: 'back' },
+      depthStencil: domeGlassDepth,
+    }),
+    device.createRenderPipelineAsync({
+      label: 'terrainDomeGlassBackLod1Pipeline',
+      layout: domeRenderPL,
+      vertex: { module: cityMod, entryPoint: 'vs_dome_lod1', buffers: [propVertexLayout] },
+      fragment: { module: cityMod, entryPoint: 'fs_dome_glass', targets: [{ format: ctx.format, blend: domeBlend }] },
+      primitive: { topology: 'triangle-list', frontFace: 'ccw', cullMode: 'front' },
+      depthStencil: domeGlassDepth,
+    }),
+    device.createRenderPipelineAsync({
+      label: 'terrainDomeGlassFrontLod1Pipeline',
+      layout: domeRenderPL,
+      vertex: { module: cityMod, entryPoint: 'vs_dome_lod1', buffers: [propVertexLayout] },
+      fragment: { module: cityMod, entryPoint: 'fs_dome_glass', targets: [{ format: ctx.format, blend: domeBlend }] },
+      primitive: { topology: 'triangle-list', frontFace: 'ccw', cullMode: 'back' },
+      depthStencil: domeGlassDepth,
     }),
   ]);
 
@@ -629,8 +659,12 @@ export async function createSharedPropResources(
     cityLod0Pipeline,
     cityLod1Pipeline,
     domePlacePipeline,
-    domeLod0Pipeline,
-    domeLod1Pipeline,
+    domeCollarLod0Pipeline,
+    domeCollarLod1Pipeline,
+    domeGlassBackLod0Pipeline,
+    domeGlassFrontLod0Pipeline,
+    domeGlassBackLod1Pipeline,
+    domeGlassFrontLod1Pipeline,
 
     treeLod0VBuf: makeBuf(device, 'treeLod0V', trees.lod0.vertices, GPUBufferUsage.VERTEX),
     treeLod0IBuf: makeBuf(device, 'treeLod0I', trees.lod0.indices, GPUBufferUsage.INDEX),
@@ -678,10 +712,10 @@ export async function createSharedPropResources(
     cityLod1Ranges: cities.lod1.variantRanges,
     domeLod0VBuf: makeBuf(device, 'domeLod0V', domes.lod0.vertices, GPUBufferUsage.VERTEX),
     domeLod0IBuf: makeBuf(device, 'domeLod0I', domes.lod0.indices, GPUBufferUsage.INDEX),
-    domeLod0IndexCount: domes.lod0.indexCount,
+    domeLod0Ranges: domes.lod0.variantRanges,
     domeLod1VBuf: makeBuf(device, 'domeLod1V', domes.lod1.vertices, GPUBufferUsage.VERTEX),
     domeLod1IBuf: makeBuf(device, 'domeLod1I', domes.lod1.indices, GPUBufferUsage.INDEX),
-    domeLod1IndexCount: domes.lod1.indexCount,
+    domeLod1Ranges: domes.lod1.variantRanges,
   };
 }
 
@@ -791,9 +825,9 @@ export function createCanvasPropState(
     size: DOME_MAX_INSTANCES * CITY_INSTANCE_STRIDE,
     usage: GPUBufferUsage.STORAGE,
   });
-  const domeIndirectResetU32 = new Uint32Array(2 * 5);
-  fillIndirectArgs(domeIndirectResetU32, 0, [{ firstIndex: 0, indexCount: res.domeLod0IndexCount }]);
-  fillIndirectArgs(domeIndirectResetU32, 1, [{ firstIndex: 0, indexCount: res.domeLod1IndexCount }]);
+  const domeIndirectResetU32 = new Uint32Array(4 * 5);
+  fillIndirectArgs(domeIndirectResetU32, 0, res.domeLod0Ranges);
+  fillIndirectArgs(domeIndirectResetU32, 2, res.domeLod1Ranges);
   const domeIndirectBuf = device.createBuffer({
     label: 'terrainDomeIndirectBuf',
     size: domeIndirectResetU32.byteLength,
@@ -1059,14 +1093,14 @@ export function createCanvasPropState(
     ],
   });
   const domeLod0BG = device.createBindGroup({
-    layout: res.domeLod0Pipeline.getBindGroupLayout(0),
+    layout: res.domeCollarLod0Pipeline.getBindGroupLayout(0),
     entries: [
       { binding: 0, resource: { buffer: terrainBuf } },
       { binding: 11, resource: { buffer: domeInstancesBuf } },
     ],
   });
   const domeLod1BG = device.createBindGroup({
-    layout: res.domeLod1Pipeline.getBindGroupLayout(0),
+    layout: res.domeCollarLod1Pipeline.getBindGroupLayout(0),
     entries: [
       { binding: 0, resource: { buffer: terrainBuf } },
       { binding: 11, resource: { buffer: domeInstancesBuf } },
@@ -1338,20 +1372,46 @@ export function encodeCityDomeDraws(
   envLightBG?: GPUBindGroup
 ): void {
   if (!drawCities) return;
-  pass.setPipeline(res.domeLod0Pipeline);
   pass.setBindGroup(1, res.cityPbrMaps.bindGroup);
   if (envLightBG) pass.setBindGroup(2, envLightBG);
+
+  // Pass 1: Opaque foundation collars (depthWriteEnabled: true)
   pass.setVertexBuffer(0, res.domeLod0VBuf);
   pass.setIndexBuffer(res.domeLod0IBuf, 'uint32');
   pass.setBindGroup(0, state.domeLod0BG);
+  pass.setPipeline(res.domeCollarLod0Pipeline);
   pass.drawIndexedIndirect(state.domeIndirectBuf, 0);
 
-  pass.setPipeline(res.domeLod1Pipeline);
-  pass.setBindGroup(1, res.cityPbrMaps.bindGroup);
-  if (envLightBG) pass.setBindGroup(2, envLightBG);
   pass.setVertexBuffer(0, res.domeLod1VBuf);
   pass.setIndexBuffer(res.domeLod1IBuf, 'uint32');
   pass.setBindGroup(0, state.domeLod1BG);
+  pass.setPipeline(res.domeCollarLod1Pipeline);
+  pass.drawIndexedIndirect(state.domeIndirectBuf, 40);
+
+  // Pass 2: Glass shell back-faces (far walls first, zero depth writes)
+  pass.setVertexBuffer(0, res.domeLod1VBuf);
+  pass.setIndexBuffer(res.domeLod1IBuf, 'uint32');
+  pass.setBindGroup(0, state.domeLod1BG);
+  pass.setPipeline(res.domeGlassBackLod1Pipeline);
+  pass.drawIndexedIndirect(state.domeIndirectBuf, 60);
+
+  pass.setVertexBuffer(0, res.domeLod0VBuf);
+  pass.setIndexBuffer(res.domeLod0IBuf, 'uint32');
+  pass.setBindGroup(0, state.domeLod0BG);
+  pass.setPipeline(res.domeGlassBackLod0Pipeline);
+  pass.drawIndexedIndirect(state.domeIndirectBuf, 20);
+
+  // Pass 3: Glass shell front-faces (near walls last, clean depth sorting)
+  pass.setVertexBuffer(0, res.domeLod1VBuf);
+  pass.setIndexBuffer(res.domeLod1IBuf, 'uint32');
+  pass.setBindGroup(0, state.domeLod1BG);
+  pass.setPipeline(res.domeGlassFrontLod1Pipeline);
+  pass.drawIndexedIndirect(state.domeIndirectBuf, 60);
+
+  pass.setVertexBuffer(0, res.domeLod0VBuf);
+  pass.setIndexBuffer(res.domeLod0IBuf, 'uint32');
+  pass.setBindGroup(0, state.domeLod0BG);
+  pass.setPipeline(res.domeGlassFrontLod0Pipeline);
   pass.drawIndexedIndirect(state.domeIndirectBuf, 20);
 }
 

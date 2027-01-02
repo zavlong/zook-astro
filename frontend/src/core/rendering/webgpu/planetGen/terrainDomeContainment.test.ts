@@ -10,6 +10,8 @@ import {
   clampBuildingHeightToDomeEnvelopes,
   computeDomeCeilingY,
   doesDomeOverlapAny,
+  resolveCitySubDomeRadius,
+  resolveSatelliteOrbitDist,
   type DomeEnvelope,
 } from './terrainDomeContainment';
 
@@ -86,11 +88,25 @@ describe('terrainDomeContainment', () => {
 
   it('rejects overlapping or too-close dome shells while allowing cleanly separated domes', () => {
     const placed = [{ eastM: 38, northM: 168, radiusM: 264 }];
-    // Old overlapping satCity center (-270, 290, R=220) -> dist 331 < 512
+    // Old overlapping satCity center (-270, 290, R=220) -> dist 331 < 528
     expect(doesDomeOverlapAny(-270, 290, 220, placed, DOME_MIN_SEPARATION_M)).toBe(true);
-    // Cleanly separated satCity (-440, 460, R=220) -> dist 560 > 512
+    // Cleanly separated satCity (-440, 460, R=220) -> dist 560 > 528
     expect(doesDomeOverlapAny(-440, 460, 220, placed, DOME_MIN_SEPARATION_M)).toBe(false);
     // Touching dome within minimum gap is also rejected
-    expect(doesDomeOverlapAny(38 + 264 + 120 + 10, 168, 120, placed, DOME_MIN_SEPARATION_M)).toBe(true);
+    expect(doesDomeOverlapAny(38 + 264 + 120 + 20, 168, 120, placed, DOME_MIN_SEPARATION_M)).toBe(true);
+  });
+
+  it('guarantees satellite sub-domes never overlap their parent or exist on tiny cities', () => {
+    expect(resolveCitySubDomeRadius(150)).toBe(0);
+    for (const mainR of [180, 260, 400, 580]) {
+      const subR = resolveCitySubDomeRadius(mainR);
+      expect(subR).toBeGreaterThanOrEqual(72);
+      expect(subR).toBeLessThanOrEqual(175);
+      const orbit = resolveSatelliteOrbitDist(mainR, subR);
+      expect(orbit).toBeGreaterThanOrEqual(mainR + subR + DOME_MIN_SEPARATION_M);
+    }
+    // Reject any building straddling the dome perimeter glass wall
+    expect(clampBuildingHeightToDomeEnvelopes(258, 0, 10, 18, 40, [mainDome])).toBe(0);
+    expect(clampBuildingHeightToDomeEnvelopes(265, 0, 10, 18, 40, [mainDome])).toBe(0);
   });
 });

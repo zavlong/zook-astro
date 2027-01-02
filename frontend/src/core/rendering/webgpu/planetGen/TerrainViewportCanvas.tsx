@@ -57,6 +57,14 @@ import {
   type RoadSegment,
 } from './planetCityField';
 import {
+  createRoadGradeState,
+  destroyRoadGradeState,
+  dispatchRoadGrade,
+  getOrCreateRoadGradePipeline,
+  type RoadGradePipeline,
+  type RoadGradeState,
+} from './terrainRoadGrade';
+import {
   createCanvasPropState,
   createSharedPropResources,
   destroyCanvasPropState,
@@ -804,6 +812,8 @@ export const TerrainViewportCanvas = React.forwardRef<
       sunShadowState: CanvasSunShadowState | null;
       propRes: SharedPropResources | null;
       splatRes: SharedGroundSplatResources | null;
+      roadGradePipe: RoadGradePipeline | null;
+      roadGradeState: RoadGradeState | null;
       skyBuf: GPUBuffer;
       bakeBuf: GPUBuffer;
       ringMetaBuf: GPUBuffer;
@@ -1066,7 +1076,7 @@ export const TerrainViewportCanvas = React.forwardRef<
         const bakedSamplesBuf = ctx.device.createBuffer({
           label: 'terrainBakedSamplesBuf',
           size: CLIPMAP_TOTAL_BAKE_VERTS * 16,
-          usage: GPUBufferUsage.STORAGE,
+          usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC,
         });
         const bakedLandformsBuf = ctx.device.createBuffer({
           label: 'terrainBakedLandformsBuf',
@@ -1199,6 +1209,8 @@ export const TerrainViewportCanvas = React.forwardRef<
           sunShadowState: null as CanvasSunShadowState | null,
           propRes: null as SharedPropResources | null,
           splatRes: null as SharedGroundSplatResources | null,
+          roadGradePipe: null as RoadGradePipeline | null,
+          roadGradeState: null as RoadGradeState | null,
           skyBuf,
           bakeBuf,
           ringMetaBuf,
@@ -1259,7 +1271,20 @@ export const TerrainViewportCanvas = React.forwardRef<
         // Attach props, CSM sun shadows & linear HDR 3DGS splats asynchronously — zero delay to first terrain frame
         const splatsPromise = createSharedGroundSplatResources(ctx.device, HDR_COLOR_FORMAT);
         const sunShadowPromise = getOrCreateSharedSunShadowResources(ctx.device);
-        void Promise.all([propsPromise, splatsPromise, sunShadowPromise]).then(([propRes, splatRes, sunShadowRes]) => {
+        const roadGradePromise = getOrCreateRoadGradePipeline(ctx.device);
+        void Promise.all([propsPromise, splatsPromise, sunShadowPromise, roadGradePromise]).then(([propRes, splatRes, sunShadowRes, roadGradePipe]) => {
+          if (roadGradePipe && !cancelled && !curGpu.destroyed) {
+            curGpu.roadGradePipe = roadGradePipe;
+            curGpu.roadGradeState = createRoadGradeState(
+              ctx.device,
+              roadGradePipe,
+              terrainBuf,
+              ringMetaBuf,
+              cityPointsBuf,
+              bakedSamplesBuf,
+              bakedNormalsBuf
+            );
+          }
           if (!propRes || cancelled || curGpu.destroyed) return;
           curGpu.propRes = propRes;
           curGpu.propState = createCanvasPropState(
@@ -1330,6 +1355,7 @@ export const TerrainViewportCanvas = React.forwardRef<
           g.groundProbeReadBuf.destroy();
           if (g.propState) destroyCanvasPropState(g.propState);
           if (g.splatState) destroyCanvasGroundSplatState(g.splatState);
+          destroyRoadGradeState(g.roadGradeState);
           g.centerHeightsGpuBuf.destroy();
           g.centerHeightsReadBuf.destroy();
           g.terrainBuf.destroy();
@@ -2120,6 +2146,11 @@ export const TerrainViewportCanvas = React.forwardRef<
           cPass2.setBindGroup(0, g.bakeNormalsBG);
           cPass2.dispatchWorkgroups(wg, wg, CLIPMAP_RING_COUNT);
           cPass2.end();
+
+          // Pass 2.5: Race-free road corridor & urban plaza grading (rings 0..5)
+          if (g.roadGradePipe && g.roadGradeState && hasColonyNow && !p.palette.isNoSurface) {
+            dispatchRoadGrade(enc, g.roadGradePipe, g.roadGradeState, g.bakedSamplesBuf);
+          }
 
           const centerDistFromOrigin = Math.hypot(
             clipUpdate.rings[0].snapEastM - s.centerHeightsOriginE,

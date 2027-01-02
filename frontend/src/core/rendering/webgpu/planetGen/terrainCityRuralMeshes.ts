@@ -357,15 +357,23 @@ export interface DomeShellMeshData {
 function buildDomeShell(slices: number, rings: number): DomeShellMeshData {
   const verts: number[] = [];
   const inds: number[] = [];
-  // Hollow steel/concrete foundation collar sunk below y = 0 so dome rims never float on slopes
+  // Range 0: Hollow steel/concrete foundation collar sunk below y = 0 (opaque, depth-writing)
+  const collarStart = inds.length;
   pushPrism(verts, inds, 0, 0, -0.28, 0.035, 1.018, 1.003, slices, 0, MAT_METAL, MAT_METAL, true, false);
+  const collarCount = inds.length - collarStart;
+  // Range 1: Smooth Fresnel glass/energy hemisphere (rendered back-faces then front-faces)
+  const glassStart = inds.length;
   pushDome(verts, inds, 0, 0, -0.04, 1.0, 1.0, slices, rings, MAT_DOME, false);
+  const glassCount = inds.length - glassStart;
   return {
     vertices: new Float32Array(verts),
     indices: new Uint32Array(inds),
     vertexCount: verts.length / CITY_FLOATS_PER_VERT,
     indexCount: inds.length,
-    variantRanges: [{ variantId: 0, firstIndex: 0, indexCount: inds.length }],
+    variantRanges: [
+      { variantId: 0, firstIndex: collarStart, indexCount: collarCount },
+      { variantId: 1, firstIndex: glassStart, indexCount: glassCount },
+    ],
   };
 }
 
@@ -374,7 +382,7 @@ export function createTranslucentDomeShellMeshes(): {
   lod1: DomeShellMeshData;
 } {
   return {
-    lod0: buildDomeShell(36, 12),
-    lod1: buildDomeShell(24, 6),
+    lod0: buildDomeShell(64, 20),
+    lod1: buildDomeShell(36, 10),
   };
 }

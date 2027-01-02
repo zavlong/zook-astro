@@ -19,7 +19,7 @@ struct SplatAttr { scaleAlpha: vec4<f32>, quatColor: vec4<u32>, };
 struct SplatEmitUniforms {
   counts: vec4<u32>, treeCfg: vec4<u32>, env: vec4<f32>, camMeta: vec4<f32>, windMeta: vec4<f32>,
   gustTimes: vec4<f32>, cloudColor: vec4<f32>, wake0: vec4<f32>, wake1: vec4<f32>, wake2: vec4<f32>,
-  extraCounts: vec4<u32>, shadowOriginSpan: vec4<f32>,
+  extraCounts: vec4<u32>, shadowOriginSpan: vec4<f32>, cityMaskOriginSpan: vec4<f32>,
 };
 
 const SH_VARIANT_COUNT: u32 = 6u;
@@ -34,6 +34,15 @@ const SH_MAX_PER_VAR: u32 = 4096u;
 @group(0) @binding(6) var<storage, read_write> emittedCount: atomic<u32>;
 @group(0) @binding(7) var canopyShadowTex: texture_2d<f32>;
 @group(0) @binding(8) var canopyShadowSampler: sampler;
+@group(0) @binding(11) var cityMaskTex: texture_2d<f32>;
+
+fn shOnCityRoadOrPlaza(eastM: f32, northM: f32) -> bool {
+  if (se.cityMaskOriginSpan.w < 0.5) { return false; }
+  let uv = (vec2<f32>(eastM, northM) - se.cityMaskOriginSpan.xy) / max(se.cityMaskOriginSpan.z, 1.0) + 0.5;
+  if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) { return false; }
+  let cm = textureSampleLevel(cityMaskTex, canopyShadowSampler, uv, 0.0);
+  return cm.r > 0.10 || cm.g > 0.25;
+}
 
 struct ShSplatSample {
   uPos: vec3<f32>,
@@ -457,11 +466,16 @@ fn cs_emit_shrub_splats(@builtin(global_invocation_id) gid: vec3<u32>) {
           + mix(skyAmbient, starTint, 0.68) * specGloss * csmSh + secSh.spec + aurRimL + emitGlow;
       lit = lit / (vec3<f32>(1.0) + lit * 0.34);
     }
+    let slot = baseSlot + k;
+    if (shOnCityRoadOrPlaza(outPos.x, -outPos.z)) {
+      splatPosShape[slot] = vec4<f32>(0.0, -9999.0, 0.0, 0.0);
+      splatAttrs[slot] = SplatAttr(vec4<f32>(0.0), vec4<u32>(0u));
+      continue;
+    }
     lit = clamp(mix(max(lit, vec3<f32>(0.0)), atmoFogColor, expFogT), vec3<f32>(0.0), vec3<f32>(16.0));
 
     let shapeOut = select(select(leafShape, 0.16, smp.kind == 1u), 0.22, smp.kind == 2u);
     let alphaOut = clamp(select(0.88, 0.96, smp.kind == 1u) * farFade, 0.0, 1.0);
-    let slot = baseSlot + k;
     let leafFlag = select(0.0, 2.0, smp.kind == 0u && camDist < 90.0 * lodScale);
     splatPosShape[slot] = vec4<f32>(outPos, shapeOut);
     splatAttrs[slot] = SplatAttr(

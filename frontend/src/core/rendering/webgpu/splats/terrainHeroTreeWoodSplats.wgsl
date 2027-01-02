@@ -22,7 +22,7 @@ struct SplatAttr { scaleAlpha: vec4<f32>, quatColor: vec4<u32>, };
 struct SplatEmitUniforms {
   counts: vec4<u32>, treeCfg: vec4<u32>, env: vec4<f32>, camMeta: vec4<f32>, windMeta: vec4<f32>,
   gustTimes: vec4<f32>, cloudColor: vec4<f32>, wake0: vec4<f32>, wake1: vec4<f32>, wake2: vec4<f32>,
-  extraCounts: vec4<u32>, shadowOriginSpan: vec4<f32>,
+  extraCounts: vec4<u32>, shadowOriginSpan: vec4<f32>, cityMaskOriginSpan: vec4<f32>,
 };
 
 const HW_ARCHETYPE_COUNT: u32 = 15u;
@@ -41,6 +41,7 @@ const TREE_WOOD_SPLATS_PER_ARCH: u32 = 8192u;
 @group(0) @binding(8) var canopyShadowSampler: sampler;
 @group(0) @binding(9) var<storage, read> woodTmplPos: array<vec4<f32>>;
 @group(0) @binding(10) var<storage, read> woodTmplAttr: array<vec4<u32>>;
+@group(0) @binding(11) var cityMaskTex: texture_2d<f32>;
 
 fn hwHash1(n: u32) -> f32 {
   var x = ((n >> 16u) ^ n) * 0x45d9f3bu;

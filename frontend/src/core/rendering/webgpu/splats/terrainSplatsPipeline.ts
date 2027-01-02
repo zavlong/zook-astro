@@ -156,6 +156,7 @@ function buildEmitBindGroups(
       { binding: 7, resource: canopyShadowView }, { binding: 8, resource: canopyShadowSampler },
       { binding: 9, resource: { buffer: tmplP } },
       { binding: 10, resource: { buffer: tmplA } },
+      { binding: 11, resource: s.cityMaskView },
     ],
   });
   return {
