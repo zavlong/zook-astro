@@ -428,7 +428,8 @@ export function computePhysicalExposure(
 ): number {
   const dayT = smoothstep(-0.14, 0.26, sunElev);
   const brightAtmo = clamp(atmoOpacity, 0, 1);
-  const nightLift = 1.0 + (1.0 - dayT) * (0.14 + Math.min(0.14, auroraStrength * 0.10 + secondaryFill * 0.16));
-  const noonTrim = 1.0 - dayT * brightAtmo * 0.06;
-  return clamp(1.04 * nightLift * noonTrim, 0.92, 1.28);
+  const baseExposure = 0.72;
+  const nightLift = 1.0 + (1.0 - dayT) * (0.36 + Math.min(0.18, auroraStrength * 0.12 + secondaryFill * 0.18));
+  const noonTrim = 1.0 - dayT * (0.04 + brightAtmo * 0.05);
+  return clamp(baseExposure * nightLift * noonTrim, 0.64, 1.18);
 }

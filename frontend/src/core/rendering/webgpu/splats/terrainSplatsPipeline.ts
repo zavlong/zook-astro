@@ -28,7 +28,7 @@ import type { VolumetricSplatsMode } from '../../graphicsSettings';
 
 export { createSharedGroundSplatResources, type SharedGroundSplatResources };
 
-const SPLAT_EMIT_UNIFORM_BYTES = 208;
+const SPLAT_EMIT_UNIFORM_BYTES = 224;
 const CITY_MASK_RES = 512;
 const CITY_MASK_SPAN_M = 768.0;
 const GRASS_WG_X_MAX = 32_768;
@@ -101,6 +101,8 @@ export interface DispatchGroundSplatsArgs {
   cloudColorRgb: readonly [number, number, number];
   planetRadiusM: number;
   hasBiosphere: boolean;
+  hasMarineFlora?: boolean;
+  hasMicrobialAlgalMats?: boolean;
   hasLiquid: boolean;
   isMolten: boolean;
   isNoSurface: boolean;
@@ -283,7 +285,12 @@ export function dispatchGroundSplats(
   const pressureBar = args.pressureBar ?? 1.0;
   const atmoActive = atmoDustSplats > 0 && (pressureBar > 0.002 || args.isMolten);
   const waterActive = args.hasLiquid && !args.isNoSurface && args.displayLayer === 0;
-  const waterBudget = waterActive ? Math.min(65_536, Math.floor(maxSplats / 48)) : 0;
+  const marineAlgaeActive = Boolean(args.hasMarineFlora) && waterActive && !args.isMolten;
+  const waterBudget = waterActive
+    ? marineAlgaeActive
+      ? Math.min(196_608, Math.max(65_536, Math.floor((maxSplats * 0.05) / 64) * 64))
+      : Math.min(65_536, Math.floor(maxSplats / 48))
+    : 0;
   // Terrestrial ground aurora now renders via curved-shell volumetric raymarching in terrainSkyDome.wgsl;
   // keep `emitSkyAuroraPipeline` strictly for Mode B Gas-Giant float-probe cloud canyons (`isNoSurface`).
   const skyAuroraCount = args.isNoSurface
@@ -301,6 +308,7 @@ export function dispatchGroundSplats(
     args.planetSeed, args.scatterVersion, args.splatMode, maxSplats, subDiv, grassBladeBudget, res.pbrMaps.version,
     cityMaskKey,
     atmoActive ? atmoDustSplats : 0, skyCloudSplats, waterBudget, skyAuroraCount,
+    args.hasMarineFlora ? 1 : 0, args.hasMicrobialAlgalMats ? 1 : 0,
     args.cloudQualityInt, Math.round(args.cloudCoverage * 20),
     args.splatSizeScale.toFixed(2), fullTerrain ? 1 : 0,
     sunX.toFixed(2), sunY.toFixed(2), sunZ.toFixed(2),
@@ -359,6 +367,8 @@ export function dispatchGroundSplats(
     u32[40] = atmoDustSplats; u32[41] = skyCloudSplats; u32[42] = maxSplats; u32[43] = packedCamFwdEN;
     f32[44] = shOrigE; f32[45] = shOrigN; f32[46] = CANOPY_SHADOW_SPAN_M; f32[47] = invSunY;
     f32[48] = cmOrigE; f32[49] = cmOrigN; f32[50] = CITY_MASK_SPAN_M; f32[51] = hasColony ? 1.0 : 0.0;
+    f32[52] = args.hasMarineFlora ? 1 : 0; f32[53] = args.hasMicrobialAlgalMats ? 1 : 0;
+    f32[54] = args.hasBiosphere ? 1 : 0; f32[55] = 0;
     device.queue.writeBuffer(state.emitUniformBuf, 0, state.emitStaging);
 
     res.stormMaps.updateGusts(device, args.timeSec);
@@ -396,10 +406,8 @@ export function dispatchGroundSplats(
     }
     if (waterActive && waterBudget > 0) {
       pEmit.setPipeline(res.emitWaterSplatsPipeline); pEmit.setBindGroup(0, state.terrainEmitBG);
-      if (args.envLightBG) pEmit.setBindGroup(1, args.envLightBG);
+      if (args.envLightBG) pEmit.setBindGroup(2, args.envLightBG);
       pEmit.dispatchWorkgroups(Math.ceil(waterBudget / 64), 1, 1);
-      // Restore storm maps at group 1 for subsequent terrain/grass emits
-      pEmit.setBindGroup(1, res.stormMaps.bindGroup);
     }
     if (fullTerrain && ringCount > 0) {
       const axisWG = Math.ceil((64 * subDiv) / 8);

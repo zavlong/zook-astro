@@ -209,7 +209,7 @@ fn cs_integrate_sh_l2(@builtin(local_invocation_id) lid: vec3<u32>) {
     let d = iblFaceUvToDir(face, u, v);
     let tmp = 1.0 + su * su + tv * tv;
     let dOmega = (4.0 / (256.0 * tmp * sqrt(tmp)));
-    let col = clamp(textureSampleLevel(shSrcCube, shSampler, d, 2.0).rgb, vec3<f32>(0.0), vec3<f32>(4.5)) * dOmega;
+    let col = clamp(textureSampleLevel(shSrcCube, shSampler, d, 2.0).rgb, vec3<f32>(0.0), vec3<f32>(1.35)) * dOmega;
 
     // Cosine-lobe convolved L2 irradiance SH factors (A_0 = pi, A_1 = 2*pi/3, A_2 = pi/4)
     acc[0] = acc[0] + col * (0.8862269);
@@ -236,7 +236,7 @@ fn cs_integrate_sh_l2(@builtin(local_invocation_id) lid: vec3<u32>) {
   }
 
   if (tid < 9u) {
-    // Divide by pi to normalize irradiance directly into linear surface diffuse multiplier
-    shOutBuf[tid] = vec4<f32>(shPartial[0][tid] * 0.3183099, 0.0);
+    // Divide by pi * 0.62 to normalize irradiance directly into linear surface diffuse multiplier
+    shOutBuf[tid] = vec4<f32>(shPartial[0][tid] * 0.1973521, 0.0);
   }
 }

@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_GRAPHICS_SETTINGS,
@@ -226,5 +228,30 @@ describe('splatConfig & graphicsSettings integration', () => {
       expect(Math.hypot(sa.centerDir[i * 3], sa.centerDir[i * 3 + 1], sa.centerDir[i * 3 + 2])).toBeCloseTo(1.0, 4);
       expect(sa.surfelMeta[i * 4]).toBeGreaterThan(0);
     }
+  });
+
+  it('removes alienFac across flora splats and wires algal mat splat contracts', () => {
+    const dir = resolve(process.cwd(), 'src/core/rendering/webgpu/splats');
+    const canopy = readFileSync(resolve(dir, 'terrainCanopySurfels.wgsl'), 'utf8');
+    const shrub = readFileSync(resolve(dir, 'terrainShrubSplats.wgsl'), 'utf8');
+    const grass = readFileSync(resolve(dir, 'terrainGrassSplats.wgsl'), 'utf8');
+    const wood = readFileSync(resolve(dir, 'terrainHeroTreeWoodSplats.wgsl'), 'utf8');
+    const water = readFileSync(resolve(dir, 'terrainWaterSplats.wgsl'), 'utf8');
+    const pipeline = readFileSync(resolve(dir, 'terrainSplatsPipeline.ts'), 'utf8');
+
+    for (const src of [canopy, shrub, grass, wood]) {
+      expect(src).not.toContain('alienFac');
+    }
+    expect(water).toContain('bioFlags: vec4<f32>');
+    expect(water).toContain('stormWavesTex');
+    expect(water).toContain('160.0');
+    expect(water).toContain('seaIceMask');
+    expect(water).toContain('freezingK + 12.0');
+    expect(water).toContain('emitAlgaePad');
+    expect(grass).toContain('se.bioFlags.y');
+    expect(grass).toContain('se.bioFlags.x');
+    expect(pipeline).toContain('SPLAT_EMIT_UNIFORM_BYTES = 224');
+    expect(pipeline).toContain('hasMarineFlora');
+    expect(pipeline).toContain('hasMicrobialAlgalMats');
   });
 });

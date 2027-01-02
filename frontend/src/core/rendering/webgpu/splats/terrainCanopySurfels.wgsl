@@ -99,41 +99,39 @@ fn tcSampleCanopyShadow(eastM: f32, northM: f32, heightAboveGroundM: f32, sunSlo
   return mix(1.0, clamp(bVal, 0.0, 1.0), inEdge);
 }
 
-fn tcBiomeLeafAlbedo(biome: u32, tint: f32, alienFac: f32) -> vec3<f32> {
-  if (biome == 0u) { return u.flora.rgb * vec3<f32>(0.46, 0.78, 0.86); }
+fn tcBiomeLeafAlbedo(biome: u32, tint: f32) -> vec3<f32> {
+  let f = clamp(u.flora.rgb, vec3<f32>(0.02), vec3<f32>(0.92));
+  if (biome == 0u) { return clamp(f * vec3<f32>(0.74, 0.86, 0.92), vec3<f32>(0.015), vec3<f32>(0.85)); }
   if (biome == 1u) {
-    let lush = u.flora.rgb * vec3<f32>(0.70, 1.16, 0.54);
-    let autumn = mix(vec3<f32>(1.28, 0.82, 0.22), vec3<f32>(1.20, 0.34, 0.14), smoothstep(0.56, 0.96, tint));
-    let earthMaple = mix(lush, autumn, smoothstep(0.34, 0.92, tint) * 0.74);
-    return mix(earthMaple, mix(vec3<f32>(0.18, 1.04, 0.92), vec3<f32>(0.88, 0.36, 1.18), tint), alienFac * 0.76);
+    let greenDom = clamp((f.g - max(f.r, f.b)) * 4.0, 0.0, 1.0);
+    let earthAutumn = mix(vec3<f32>(0.82, 0.52, 0.14), vec3<f32>(0.76, 0.22, 0.10), smoothstep(0.56, 0.96, tint));
+    let nativeSenescent = clamp(mix(f * vec3<f32>(1.26, 0.82, 0.72), f * vec3<f32>(0.74, 0.68, 1.18), smoothstep(0.55, 0.96, tint)), vec3<f32>(0.015), vec3<f32>(0.85));
+    let seasonal = mix(nativeSenescent, earthAutumn, greenDom);
+    return clamp(mix(f, seasonal, smoothstep(0.34, 0.92, tint) * 0.72), vec3<f32>(0.015), vec3<f32>(0.90));
   }
-  if (biome == 2u) { return u.flora.rgb * vec3<f32>(0.50, 1.24, 0.54); }
-  if (biome == 3u) { return mix(u.flora.rgb * vec3<f32>(1.04, 1.02, 0.46), u.landLow.rgb * vec3<f32>(0.98, 0.96, 0.44), 0.28); }
-  return mix(u.flora.rgb * 0.72, u.landLow.rgb * 0.88, 0.32);
+  if (biome == 2u) { return clamp(f * mix(vec3<f32>(0.84, 1.04, 0.86), vec3<f32>(1.06, 1.00, 0.82), tint * 0.4), vec3<f32>(0.015), vec3<f32>(0.90)); }
+  if (biome == 3u) { return clamp(mix(f * vec3<f32>(1.06, 0.98, 0.72), u.landLow.rgb * vec3<f32>(0.96, 0.92, 0.64), 0.30), vec3<f32>(0.015), vec3<f32>(0.88)); }
+  return clamp(mix(f * 0.78, u.landLow.rgb * 0.86, 0.34), vec3<f32>(0.015), vec3<f32>(0.85));
 }
 
-fn tcBiomeWoodAlbedo(biome: u32, variant: u32, tint: f32, alienFac: f32, cryoFac: f32) -> vec3<f32> {
+fn tcBiomeWoodAlbedo(biome: u32, variant: u32, tint: f32, cryoFac: f32) -> vec3<f32> {
   var barkScale: f32 = 0.44;
   var barkTint = vec3<f32>(0.94, 0.84, 0.74);
   if (biome == 0u) {
     barkScale = 0.38;
-    barkTint = mix(vec3<f32>(0.88, 0.76, 0.68), vec3<f32>(0.68, 0.84, 0.98), max(cryoFac * 0.72, alienFac * 0.55));
+    barkTint = mix(vec3<f32>(0.88, 0.76, 0.68), vec3<f32>(0.68, 0.84, 0.98), cryoFac * 0.72);
   } else if (biome == 1u) {
     barkScale = select(0.46, 0.78, variant == 2u);
-    barkTint = select(
-      mix(vec3<f32>(0.94, 0.76, 0.62), vec3<f32>(0.56, 0.78, 0.88), alienFac),
-      mix(vec3<f32>(1.14, 1.10, 1.04), vec3<f32>(0.80, 0.96, 1.06), alienFac),
-      variant == 2u
-    );
+    barkTint = select(vec3<f32>(0.94, 0.76, 0.62), vec3<f32>(1.14, 1.10, 1.04), variant == 2u);
   } else if (biome == 2u) {
     barkScale = 0.36;
-    barkTint = mix(vec3<f32>(0.90, 0.86, 0.76), vec3<f32>(0.62, 0.88, 0.76), alienFac * 0.55);
+    barkTint = vec3<f32>(0.90, 0.86, 0.76);
   } else if (biome == 3u) {
     barkScale = select(0.50, 0.60, variant == 1u);
     barkTint = vec3<f32>(0.92, 0.80, 0.66);
   } else {
     barkScale = 0.48;
-    barkTint = mix(vec3<f32>(0.94, 0.84, 0.70), vec3<f32>(0.70, 0.86, 0.94), alienFac);
+    barkTint = vec3<f32>(0.94, 0.84, 0.70);
   }
   return max(u.landLow.rgb * barkScale * barkTint * (0.86 + tint * 0.26), vec3<f32>(0.025));
 }
@@ -230,12 +228,12 @@ fn tcEmitTreeCanopy(treeIdx: u32, arch: u32, sliceIdx: u32, isLod0Pass: bool) {
   let wLocal = tcRotY(vec3<f32>(wDir.x, 0.0, -wDir.y), cy, -sy);
   let gustEnv = wfEvalStormWind2D(treePosEN, camEN, wDir, timeSec, windStr, se.gustTimes, seed).z;
 
-  let alienFac = clamp(max((u.flora.b - u.flora.g * 0.72) * 4.8, (u.flora.r - u.flora.g * 1.08) * 1.8), 0.0, 1.0);
   let cryoFac = clamp((270.0 - u.planet.eqTemp) / 48.0, 0.0, 1.0);
-  let baseLeafCol = pow(max(tcBiomeLeafAlbedo(biome, tint, alienFac), vec3<f32>(0.001)), vec3<f32>(1.30));
-  let barkCol = tcBiomeWoodAlbedo(biome, variant, tint, alienFac, cryoFac);
-  let autumnW = smoothstep(0.36, 0.92, tint) * select(0.0, 1.0, biome == 1u);
-  let transShift = mix(mix(vec3<f32>(1.18, 1.48, 0.42), vec3<f32>(1.56, 0.98, 0.24), autumnW), vec3<f32>(1.28, 1.32, 1.38), alienFac);
+  let floraPig = clamp(u.flora.rgb, vec3<f32>(0.02), vec3<f32>(0.92));
+  let baseLeafCol = clamp(pow(max(tcBiomeLeafAlbedo(biome, tint), vec3<f32>(0.001)), vec3<f32>(1.30)), vec3<f32>(0.01), vec3<f32>(0.90));
+  let barkCol = tcBiomeWoodAlbedo(biome, variant, tint, cryoFac);
+  let fNorm = clamp(u.flora.rgb / max(dot(u.flora.rgb, vec3<f32>(0.3, 0.6, 0.1)), 0.08), vec3<f32>(0.55), vec3<f32>(1.45));
+  let transShift = mix(vec3<f32>(1.0), fNorm, 0.55) * vec3<f32>(1.14, 1.08, 0.96);
 
   let crownCenter = vec3<f32>(0.0, select(0.66, 0.36, isShrub), 0.0);
   let rawSizeMul = clamp(se.env.z, 0.60, 1.65);
@@ -352,7 +350,7 @@ fn tcEmitTreeCanopy(treeIdx: u32, arch: u32, sliceIdx: u32, isLod0Pass: bool) {
       let aurTopW = u.auroraLight.rgb * (0.30 + 0.70 * max(0.0, dot(macroN, aurDir))) * (0.28 + 0.72 * canopyShad);
       let aurRimW = aurRimCol * pow(1.0 - max(0.0, dot(macroN, V)), 3.0) * smoothstep(-0.12, 0.65, dot(macroN, aurDir)) * (0.30 + 0.70 * canopyShad) * 0.28;
       lit = twigAlbedo * woodAO * (coolSky + aurTopW + starTint * (ndlW * 1.48 + wrapW) * sunVis) + twigAlbedo * starTint * sunRim + aurRimW;
-      lit = lit / (vec3<f32>(0.88) + lit * 0.35);
+      lit = lit / (vec3<f32>(1.0) + lit * 0.35);
       shapeAmt = mix(0.28, 0.0, smoothstep(20.0 * lodScale, 90.0 * lodScale, camDist));
       alphaOut = (1.0 - thin * 0.50) * 0.94 * distAlphaFade;
     } else {
@@ -360,16 +358,17 @@ fn tcEmitTreeCanopy(treeIdx: u32, arch: u32, sliceIdx: u32, isLod0Pass: bool) {
       let sc = vec3<f32>(scRaw.x, mix(scRaw.y, scRaw.x * 0.82, farVol), mix(scRaw.z, scRaw.x * 0.62, farVol)) * select(1.0, 0.78, isDrifting);
       outScale = vec3<f32>(max(sc.x, aaFloor * 1.15), max(sc.y, aaFloor * 0.85), max(sc.z, aaFloor * 0.42));
       let crownAO = clamp(mix(0.22, 1.15, radialDepth) * (0.90 + 0.20 * clamp((uPos.y - 0.14) * 1.15, 0.0, 1.0)), 0.22, 1.22);
-      let shadeHue = mix(vec3<f32>(0.64, 0.92, 0.84), vec3<f32>(1.34, 1.08, 0.52), clamp(leafHash01 * 0.52 + radialDepth * 0.32 + tint * 0.16, 0.0, 1.0));
-      let crownTintVar = mix(vec3<f32>(0.86, 1.04, 0.92), vec3<f32>(1.18, 0.96, 0.76), tint);
-      var leafTint = baseLeafCol * shadeHue * crownTintVar; var duskGlow = vec3<f32>(0.0);
+      let shadeHue = mix(vec3<f32>(0.80, 0.88, 0.96), vec3<f32>(1.14, 1.04, 0.88), clamp(leafHash01 * 0.52 + radialDepth * 0.32 + tint * 0.16, 0.0, 1.0));
+      let crownTintVar = mix(vec3<f32>(0.90, 0.96, 1.02), vec3<f32>(1.08, 0.98, 0.88), tint);
+      var leafTint = clamp(baseLeafCol * shadeHue * crownTintVar, vec3<f32>(0.01), vec3<f32>(0.92)); var duskGlow = vec3<f32>(0.0);
+      let nightBio = 1.0 - smoothstep(-0.08, 0.20, L.y);
       if (isDrifting) {
-        leafTint = mix(leafTint, mix(vec3<f32>(1.38, 0.78, 0.22), vec3<f32>(0.26, 1.36, 1.28), alienFac), 0.55);
+        leafTint = clamp(mix(leafTint, floraPig * vec3<f32>(1.18, 0.94, 0.86), 0.45), vec3<f32>(0.01), vec3<f32>(0.92));
       } else if (isAccent) {
-        if (biome == 0u) { leafTint = mix(leafTint, u.ice.rgb * 1.22, 0.72 * max(cryoFac, 0.35)); }
-        else if (biome == 1u) { let tc = mix(vec3<f32>(1.42, 0.82, 0.24), vec3<f32>(0.26, 1.44, 1.32), alienFac); leafTint = mix(leafTint, tc, 0.52); duskGlow = tc * alienFac * (0.85 + (1.0 - dayFactor) * 2.35); }
-        else if (isShrub) { let bc = mix(select(vec3<f32>(1.32, 0.56, 0.72), vec3<f32>(1.36, 1.02, 0.28), leafHash01 > 0.5), vec3<f32>(0.28, 1.46, 1.36), alienFac); leafTint = bc; duskGlow = bc * alienFac * mix(0.22, 2.40, 0.30 + (1.0 - dayFactor) * 0.70); }
-        else { leafTint = leafTint * vec3<f32>(1.16, 1.20, 0.80); }
+        if (biome == 0u) { leafTint = clamp(mix(leafTint, u.ice.rgb * 0.92, 0.72 * max(cryoFac, 0.35)), vec3<f32>(0.01), vec3<f32>(0.94)); }
+        else if (biome == 1u) { let tc = clamp(floraPig * mix(vec3<f32>(1.24, 0.92, 0.84), vec3<f32>(0.88, 0.84, 1.22), leafHash01), vec3<f32>(0.02), vec3<f32>(0.94)); leafTint = clamp(mix(leafTint, tc, 0.50), vec3<f32>(0.01), vec3<f32>(0.94)); duskGlow = tc * nightBio * 0.42; }
+        else if (isShrub) { let bc = clamp(floraPig * mix(vec3<f32>(1.28, 0.94, 1.06), vec3<f32>(1.18, 1.14, 0.78), leafHash01), vec3<f32>(0.04), vec3<f32>(0.94)); leafTint = bc; duskGlow = bc * nightBio * 0.42; }
+        else { leafTint = clamp(leafTint * vec3<f32>(1.10, 1.08, 0.92), vec3<f32>(0.01), vec3<f32>(0.92)); }
       }
       // Exact `wind-maple/sunlight.js` two-sided leaf reflection, backlighting & saturation boost
       let facing = dot(leafN, L); let turned = dot(leafN, V);
@@ -379,7 +378,7 @@ fn tcEmitTreeCanopy(treeIdx: u32, arch: u32, sliceIdx: u32, isLod0Pass: bool) {
       let diffuse = abs(facing) * 0.57 + through * 0.3 + 0.67;
       let exposed = canopyShad + 0.45;
       let grey = dot(leafTint, vec3<f32>(0.3, 0.6, 0.1));
-      leafTint = mix(vec3<f32>(grey), leafTint, 1.0 + through * 0.28);
+      leafTint = clamp(mix(vec3<f32>(grey), leafTint, 1.0 + through * 0.28), vec3<f32>(0.01), vec3<f32>(0.94));
       let hSum = L + V; let H = hSum / max(length(hSum), 1e-4);
       let sp = abs(dot(leafN, H)); let sp2 = sp * sp; let sp4 = sp2 * sp2; let sp8 = sp4 * sp4;
       let sheen = (sp8 * sp4) * smoothstep(0.0, 0.35, side) * canopyShad * sunVis * select(0.16, 0.24, glossyTropical);
@@ -388,9 +387,10 @@ fn tcEmitTreeCanopy(treeIdx: u32, arch: u32, sliceIdx: u32, isLod0Pass: bool) {
       let aurBackL = leafTint * u.auroraLight.rgb * pow(max(0.0, dot(toSplat, aurDir)), 3.0) * (0.30 + 0.70 * radialDepth) * (0.30 + 0.70 * canopyShad) * 0.55;
       let secL = envEvalSecondaryLights(macroN, V, 0.55, 0.12, 0.58, canopyShad);
       let csmLeaf = envEvalCsmShadow(sightVec, camDist, macroN, L);
-      lit = leafTint * crownAO * (coolSky * 0.52 + groundBounce * (1.0 - skyTop) * 0.45 + aurTopL + secL.diff + starTint * diffuse * exposed * 0.82 * sunVis * envSunTransmittance() * mix(0.35, 1.0, csmLeaf))
+      lit = leafTint * crownAO * (coolSky * 0.52 + groundBounce * (1.0 - skyTop) * 0.45 + aurTopL + secL.diff + starTint * diffuse * exposed * 0.66 * sunVis * envSunTransmittance() * mix(0.35, 1.0, csmLeaf))
           + leafTint * starTint * transShift * (through * select(0.65, 0.92, richTrans) * csmLeaf)
           + vec3<f32>(1.0, 0.95, 0.84) * starTint * sheen * csmLeaf + secL.spec + aurRimL + aurBackL + duskGlow;
+      lit = lit / (vec3<f32>(1.0) + lit * 0.34);
       shapeAmt = leafShape;
       alphaOut = select(0.92, 0.95, isLod0Pass) * distAlphaFade * driftFade;
     }

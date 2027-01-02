@@ -1818,7 +1818,7 @@ export const TerrainViewportCanvas = React.forwardRef<
         tf[54] = p.palette.isMolten ? 1.0 : 0.0;
         tf[55] = p.palette.isNoSurface ? 1.0 : 0.0;
         writeHex4(tf, 56, p.palette.oceanDeepHex);
-        writeHex4(tf, 60, p.palette.oceanShallowHex);
+        writeHex4(tf, 60, p.palette.oceanShallowHex, p.palette.hasMarineFlora ? 1.0 : 0.0);
         writeHex4(tf, 64, p.palette.landLowHex);
         writeHex4(tf, 68, p.palette.landHighHex);
         writeHex4(tf, 72, p.palette.floraHex);
@@ -2227,6 +2227,12 @@ export const TerrainViewportCanvas = React.forwardRef<
             cloudColorRgb: [cr, cg, cb],
             planetRadiusM: p.resolvedRadiusM,
             hasBiosphere: p.palette.hasTerrestrialFlora,
+            hasMarineFlora: p.palette.hasMarineFlora,
+            hasMicrobialAlgalMats:
+              p.palette.hasBiosphere &&
+              !p.palette.hasTerrestrialFlora &&
+              !p.palette.isMolten &&
+              !p.palette.isNoSurface,
             hasLiquid: p.palette.hasLiquid,
             isMolten: p.palette.isMolten,
             isNoSurface: p.palette.isNoSurface,
@@ -2396,9 +2402,9 @@ export const TerrainViewportCanvas = React.forwardRef<
             sunScreenNdc: [sunNdcX, sunNdcY],
             sunShaftStrength,
             starTintRgb: hexToRgb01(p.palette.starColorHex),
-            threshold: 0.96 - nightBloomBoost * 0.08,
-            knee: 0.48,
-            bloomStrength: 0.32 + nightBloomBoost * 0.16,
+            threshold: 1.35 - nightBloomBoost * 0.30,
+            knee: 0.30,
+            bloomStrength: 0.16 + nightBloomBoost * 0.16,
             exposure: exposureGain,
           }
         );

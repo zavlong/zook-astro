@@ -355,8 +355,8 @@ export function dispatchEnvLightingUpdate(
 
   // Write bytes 144..511 of envUniformBuf (preserving bytes 0..143 for GPU-written L2 SH!)
   const ef = state.envF32;
-  ef[36] = args.iblIntensity ?? 0.92;
-  ef[37] = args.specIblIntensity ?? 0.88;
+  ef[36] = args.iblIntensity ?? 0.62;
+  ef[37] = args.specIblIntensity ?? 0.78;
   ef[38] = args.exposureGain;
   ef[39] = 0.5;
   if (args.csmViewProj0) ef.set(args.csmViewProj0, 40);

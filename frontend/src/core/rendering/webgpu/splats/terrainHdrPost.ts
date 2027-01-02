@@ -245,8 +245,8 @@ export function encodeHdrPostPasses(
   const f = state.uniformF32;
   f[0] = 1 / state.width; f[1] = 1 / state.height;
   f[2] = 1 / state.halfWidth; f[3] = 1 / state.halfHeight;
-  f[4] = params.threshold ?? 0.96; f[5] = params.knee ?? 0.48;
-  f[6] = params.bloomStrength ?? 0.34; f[7] = params.exposure ?? 1.05;
+  f[4] = params.threshold ?? 1.35; f[5] = params.knee ?? 0.30;
+  f[6] = params.bloomStrength ?? 0.18; f[7] = params.exposure ?? 0.72;
   f[8] = params.sunScreenNdc[0]; f[9] = params.sunScreenNdc[1];
   f[10] = params.sunShaftStrength; f[11] = res.outputFormat.endsWith('-srgb') ? 0.0 : 1.0;
   f[12] = params.starTintRgb[0]; f[13] = params.starTintRgb[1]; f[14] = params.starTintRgb[2];

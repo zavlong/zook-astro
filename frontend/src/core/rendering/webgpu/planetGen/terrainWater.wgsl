@@ -359,7 +359,7 @@ fn fs_water(in: WaterVSOut) -> @location(0) vec4<f32> {
   let cloudSun = smCloudBreaks(hitEN, tSec, wind2, cloudCov);
 
   // Drifting surface algae blooms & Sargassum mats
-  let hasBio = u.flags.x > 0.5 && isMolten < 0.5;
+  let hasBio = (u.flags.x > 0.5 || u.oceanShallow.w > 0.5) && isMolten < 0.5;
   var bloomMask: f32 = 0.0; var matMask: f32 = 0.0; var matDetail: f32 = 0.5;
   if (hasBio && seaIceMask < 0.95 && depthM < 160.0 && (freezingK <= 1.0 || in.tempK > freezingK + 12.0)) {
     let dTW = select(in.tempK - 273.15, in.tempK - freezingK, freezingK > 1.0);
@@ -461,6 +461,6 @@ fn fs_water(in: WaterVSOut) -> @location(0) vec4<f32> {
   let shoreFeather = smoothstep(0.0, 0.85, depthM);
   var outAlpha = mix(max(clamp(1.0 - trans * 0.88, 0.34, 0.985), grazing * 0.78), 1.0, smootherstep(0.25, 0.80, seaIceMask)) * shoreFeather;
   outAlpha = max(max(outAlpha, matMask * 0.92 * shoreFeather), foam * 0.80);
-  outCol = outCol / (vec3<f32>(0.88) + outCol * 0.28);
+  outCol = outCol / (vec3<f32>(1.0) + outCol * 0.28);
   return vec4<f32>(mix(mix(outCol, atmoFogColor, fogBlend), horizonFallback, edgeFade), clamp(outAlpha, 0.0, 1.0));
 }

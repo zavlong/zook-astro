@@ -17,7 +17,7 @@ struct SplatAttr { scaleAlpha: vec4<f32>, quatColor: vec4<u32>, };
 struct SplatEmitUniforms {
   counts: vec4<u32>, treeCfg: vec4<u32>, env: vec4<f32>, camMeta: vec4<f32>, windMeta: vec4<f32>,
   gustTimes: vec4<f32>, cloudColor: vec4<f32>, wake0: vec4<f32>, wake1: vec4<f32>, wake2: vec4<f32>,
-  extraCounts: vec4<u32>, shadowOriginSpan: vec4<f32>, cityMaskOriginSpan: vec4<f32>,
+  extraCounts: vec4<u32>, shadowOriginSpan: vec4<f32>, cityMaskOriginSpan: vec4<f32>, bioFlags: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> u: TerrainUniforms;

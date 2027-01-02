@@ -91,28 +91,24 @@ fn hwSampleCanopyShadow(eastM: f32, northM: f32, heightAboveGroundM: f32, sunSlo
   return mix(1.0, clamp(bVal, 0.0, 1.0), inEdge);
 }
 
-fn hwBiomeBarkAlbedo(biome: u32, variant: u32, tint: f32, alienFac: f32, cryoFac: f32) -> vec3<f32> {
+fn hwBiomeBarkAlbedo(biome: u32, variant: u32, tint: f32, cryoFac: f32) -> vec3<f32> {
   var barkScale: f32 = 0.44;
   var barkTint = vec3<f32>(0.94, 0.84, 0.74);
   if (biome == 0u) {
     barkScale = 0.28;
-    barkTint = mix(vec3<f32>(0.84, 0.72, 0.62), vec3<f32>(0.64, 0.78, 0.90), max(cryoFac * 0.65, alienFac * 0.55));
+    barkTint = mix(vec3<f32>(0.84, 0.72, 0.62), vec3<f32>(0.64, 0.78, 0.90), cryoFac * 0.65);
   } else if (biome == 1u) {
     barkScale = select(0.32, 0.48, variant == 2u);
-    barkTint = select(
-      mix(vec3<f32>(0.88, 0.70, 0.56), vec3<f32>(0.50, 0.70, 0.78), alienFac),
-      mix(vec3<f32>(0.92, 0.88, 0.82), vec3<f32>(0.72, 0.86, 0.92), alienFac),
-      variant == 2u
-    );
+    barkTint = select(vec3<f32>(0.88, 0.70, 0.56), vec3<f32>(0.92, 0.88, 0.82), variant == 2u);
   } else if (biome == 2u) {
     barkScale = 0.28;
-    barkTint = mix(vec3<f32>(0.86, 0.80, 0.68), vec3<f32>(0.58, 0.82, 0.70), alienFac * 0.55);
+    barkTint = vec3<f32>(0.86, 0.80, 0.68);
   } else if (biome == 3u) {
     barkScale = select(0.36, 0.44, variant == 1u);
     barkTint = vec3<f32>(0.88, 0.74, 0.58);
   } else {
     barkScale = 0.34;
-    barkTint = mix(vec3<f32>(0.88, 0.78, 0.64), vec3<f32>(0.64, 0.80, 0.86), alienFac);
+    barkTint = vec3<f32>(0.88, 0.78, 0.64);
   }
   return max(u.landLow.rgb * barkScale * barkTint * (0.84 + tint * 0.28), vec3<f32>(0.025));
 }
@@ -188,10 +184,9 @@ fn cs_emit_hero_tree_wood_splats(@builtin(global_invocation_id) gid: vec3<u32>) 
   let camEN = vec2<f32>(-u.tileRelCam.x, u.tileRelCam.z);
   let timeSec = se.env.y; let windStr = clamp(se.windMeta.x, 0.0, 1.8);
   let atmo = clamp(u.cameraMeta.y, 0.0, 1.0); let seed = u.planet.planetSeed;
-  let alienFac = clamp(max((u.flora.b - u.flora.g * 0.72) * 4.8, (u.flora.r - u.flora.g * 1.08) * 1.8), 0.0, 1.0);
   let cryoFac = clamp((270.0 - u.planet.eqTemp) / 48.0, 0.0, 1.0);
-  let barkCol = hwBiomeBarkAlbedo(biome, variant, tint, alienFac, cryoFac);
-  let mossCol = mix(u.flora.rgb * vec3<f32>(0.22, 0.38, 0.16), vec3<f32>(0.08, 0.16, 0.08), 0.52);
+  let barkCol = hwBiomeBarkAlbedo(biome, variant, tint, cryoFac);
+  let mossCol = clamp(u.flora.rgb * 0.42, vec3<f32>(0.015), vec3<f32>(0.45));
 
   let sizeMul = clamp(se.env.z, 0.65, 1.55);
   let lodScaleBoost = clamp(0.76 * pow(8192.0 / max(f32(splatCount), 1.0), 0.42), 0.72, 7.2);

@@ -1,12 +1,10 @@
 // Zook Astro — Procedural 3DGS Breaking Surf Foam, Sea-Spray Mist & Magma Splats (WGSL)
 //
-// Portions adapted from Gaussian-Splat-Lite (`storm-meadow/sea.js`, `waves.js`,
-// `water-simulation/water.js`, Apache-2.0): for liquid oceans, Layer A surface splats
-// are disabled so `terrainWater.wgsl`'s crisp displaced storm swells stay 100% unobstructed,
-// dedicating this emitter strictly to crashing 3D shoreline surf foam lumps (Layer B1),
-// wind-blown backlit sea-spray mist wisps (Layer B2), and molten magma + HDR embers.
+//   - 2-band spectral wave sampling (`stormWavesTex`/`stormSlopesTex`) locked 1:1 to `terrainWater.wgsl`
+//   - Breaking 3D shoreline surf foam (Layer B1), sea-spray mist (Layer B2),
+//     floating algal mats / Sargassum fronds / gas bladders (Layer C), and magma + HDR embers.
 //
-// Concatenated after `samplePlanet.wgsl` + `planetCellNoise.wgsl` + `terrainWindField.wgsl`.
+// Concatenated after `samplePlanet.wgsl` + `planetCellNoise.wgsl` + `terrainWindField.wgsl` + `terrainStormMaps.wgsl` + `envLight(2)`.
 // Expected dispatch: `wgX = Math.ceil(waterBudget / 64)`, `waterBudget = numWg.x * 64u`.
 
 struct TerrainUniforms {
@@ -22,7 +20,7 @@ struct SplatAttr { scaleAlpha: vec4<f32>, quatColor: vec4<u32>, };
 struct SplatEmitUniforms {
   counts: vec4<u32>, treeCfg: vec4<u32>, env: vec4<f32>, camMeta: vec4<f32>, windMeta: vec4<f32>,
   gustTimes: vec4<f32>, cloudColor: vec4<f32>, wake0: vec4<f32>, wake1: vec4<f32>, wake2: vec4<f32>,
-  extraCounts: vec4<u32>, shadowOriginSpan: vec4<f32>,
+  extraCounts: vec4<u32>, shadowOriginSpan: vec4<f32>, cityMaskOriginSpan: vec4<f32>, bioFlags: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> u: TerrainUniforms;
@@ -36,6 +34,9 @@ struct SplatEmitUniforms {
 @group(0) @binding(8) var<storage, read_write> emittedCount: atomic<u32>;
 @group(0) @binding(9) var canopyShadowTex: texture_2d<f32>;
 @group(0) @binding(10) var canopyShadowSampler: sampler;
+@group(0) @binding(11) var cityMaskTex: texture_2d<f32>;
+
+const TW_WAVE_CYCLES: f32 = 12.0;
 
 fn wsHash1(n: u32) -> f32 {
   var x = ((n >> 16u) ^ n) * 0x45d9f3bu;
@@ -69,6 +70,12 @@ fn wsSampleCanopyShadow(eastM: f32, northM: f32) -> f32 {
              * (1.0 - smoothstep(0.93, 0.99, suv.x)) * (1.0 - smoothstep(0.93, 0.99, suv.y));
   return mix(1.0, clamp(textureSampleLevel(canopyShadowTex, canopyShadowSampler, clamp(suv, vec2<f32>(0.01), vec2<f32>(0.99)), 0.0).r, 0.0, 1.0), inEdge);
 }
+fn wsSampleCityMask(eastM: f32, northM: f32) -> vec4<f32> {
+  if (se.cityMaskOriginSpan.w < 0.5) { return vec4<f32>(0.0); }
+  let uv = (vec2<f32>(eastM, northM) - se.cityMaskOriginSpan.xy) / max(se.cityMaskOriginSpan.z, 1.0) + vec2<f32>(0.5);
+  if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) { return vec4<f32>(0.0); }
+  return textureSampleLevel(cityMaskTex, canopyShadowSampler, uv, 0.0);
+}
 fn wsApplyHdrFog(litIn: vec3<f32>, camDist: f32, dayFactor: f32, atmo: f32) -> vec3<f32> {
   let pressureBar = max(0.0, u.cameraMeta.z);
   let fogDensity = smoothstep(0.005, 0.12, pressureBar) * clamp(atmo * 0.92 + clamp(log2(1.0 + pressureBar) * 0.22, 0.0, 0.55), 0.0, 0.98);
@@ -76,69 +83,28 @@ fn wsApplyHdrFog(litIn: vec3<f32>, camDist: f32, dayFactor: f32, atmo: f32) -> v
   let atmoFogColor = mix(vec3<f32>(0.016, 0.026, 0.058), u.skyHorizon.rgb * 1.12, dayFactor) * (0.30 + 0.70 * dayFactor) + u.auroraLight.rgb * (0.14 * (1.0 - dayFactor));
   return clamp(mix(max(litIn, vec3<f32>(0.0)), atmoFogColor, expFogT), vec3<f32>(0.0), vec3<f32>(16.0));
 }
-fn wsOmega(k: f32, gEff: f32, sigmaRho: f32) -> f32 { return sqrt(max(1e-5, gEff * k + sigmaRho * k * k * k)); }
 
-struct WsWaveOut { waveH: f32, gradW: vec2<f32>, crest: f32, flowW: vec2<f32>, groupMod: f32, };
+struct WsWaveOut { waveH: f32, gradW: vec2<f32>, crest: f32, };
 
-// Phase-locked with `terrainWater.wgsl`: 2 gravity swell bands + 6 rotated capillary wavelets.
-fn wsEvalWaves(wPos: vec2<f32>, tSec: f32, gEff: f32, sigmaRho: f32, ampScale: f32, camDist: f32) -> WsWaveOut {
-  var waveH: f32 = 0.0; var gradW = vec2<f32>(0.0); var crest: f32 = 0.0; var flowW = vec2<f32>(0.0, 0.35);
-  let gc0 = wPos - vec2<f32>(0.0, (0.5 * wsOmega(0.145, gEff, sigmaRho) / 0.145) * tSec);
-  let gSig0 = sin(gc0.x * 0.023 + gc0.y * 0.017 + 0.6) * cos(gc0.x * 0.015 - gc0.y * 0.021 + 1.9);
-  let gc1 = wPos - vec2<f32>(0.0, (0.5 * wsOmega(0.52, gEff, sigmaRho) / 0.52) * tSec);
-  let gSig1 = sin(gc1.x * 0.068 - gc1.y * 0.052 + 2.4) * cos(gc1.x * 0.049 + gc1.y * 0.061 + 0.8);
+// Exact 1:1 spectral wave-packet bands locked to `terrainWater.wgsl` (`stormWavesTex`/`stormSlopesTex`).
+fn wsSeaBandSample(p: vec2<f32>, span: f32, height: f32, offset: vec2<f32>, tSec: f32, gEff: f32, lod: f32) -> vec4<f32> {
+  let k = (6.283185307 * TW_WAVE_CYCLES) / span;
+  let travel = tSec * 0.5 * sqrt(max(1e-5, gEff / k));
+  let ang = travel * k;
+  let ph = vec2<f32>(cos(ang), -sin(ang));
+  let lvl = max(0.0, lod - log2(span));
+  let uv = (p - vec2<f32>(0.0, travel)) / span + offset;
+  let f = textureSampleLevel(stormWavesTex, stormSampler, uv, lvl) - vec4<f32>(0.5);
+  let pair = textureSampleLevel(stormSlopesTex, stormSampler, uv, lvl) - vec4<f32>(0.5);
+  let grad = (pair.rg * ph.x + pair.ba * ph.y) * (height * k);
+  return vec4<f32>(dot(f.rg, ph) * height, grad.x, grad.y, dot(f.ba, ph));
+}
 
-  var k0 = array<f32, 3>(0.1083, 0.1532, 0.2027);
-  var ang0 = array<f32, 3>(0.07, -0.34, 0.43);
-  var wt0 = array<f32, 3>(0.46, 0.32, 0.22);
-  var ph0 = array<f32, 3>(0.4, 2.1, 4.3);
-  let a0 = 0.92 * ampScale * (0.58 + 0.42 * gSig0);
-  for (var i: u32 = 0u; i < 3u; i = i + 1u) {
-    let k = k0[i]; let dir = vec2<f32>(sin(ang0[i]), cos(ang0[i]));
-    let ph = wsWrapPhase(dot(wPos, dir) * k - wsOmega(k, gEff, sigmaRho) * tSec + ph0[i]);
-    let s = sin(ph); let c = cos(ph); let amp = a0 * wt0[i];
-    waveH = waveH + amp * (s + 0.20 * (s * s - 0.5));
-    gradW = gradW + dir * (amp * k * c * (1.0 + 0.40 * s));
-    flowW = flowW + dir * (amp * s * 0.65);
-    crest = crest + amp * (s + 0.35 * (s * s - c * c)) * 0.68;
-  }
-
-  var k1 = array<f32, 3>(0.359, 0.5325, 0.7953);
-  var ang1 = array<f32, 3>(-0.21, 0.52, -0.68);
-  var wt1 = array<f32, 3>(0.44, 0.33, 0.23);
-  var ph1 = array<f32, 3>(1.1, 3.6, 5.2);
-  let a1 = 0.34 * ampScale * (0.54 + 0.46 * gSig1);
-  for (var j: u32 = 0u; j < 3u; j = j + 1u) {
-    let k = k1[j]; let dir = vec2<f32>(sin(ang1[j]), cos(ang1[j]));
-    let ph = wsWrapPhase(dot(wPos, dir) * k - wsOmega(k, gEff, sigmaRho) * tSec + ph1[j]);
-    let s = sin(ph); let c = cos(ph); let amp = a1 * wt1[j];
-    waveH = waveH + amp * (s + 0.22 * (s * s - 0.5));
-    gradW = gradW + dir * (amp * k * c * (1.0 + 0.44 * s));
-    flowW = flowW + dir * (amp * s * 0.45);
-    crest = crest + amp * (s + 0.35 * (s * s - c * c)) * 1.15;
-  }
-
-  var capK = array<f32, 6>(1.85, 2.92, 4.65, 7.39, 12.08, 20.27);
-  var capAmp = array<f32, 6>(0.056, 0.036, 0.022, 0.013, 0.0075, 0.0042);
-  var capAng = array<f32, 6>(0.58, 2.674, 4.769, 1.31, 3.404, 5.499);
-  var capPh = array<f32, 6>(0.7, 2.4, 4.1, 1.3, 3.8, 5.5);
-  let warpP = wPos + vec2<f32>(gSig0 * 0.45 + gSig1 * 0.22, gSig1 * 0.38 - gSig0 * 0.25);
-  for (var ci: u32 = 0u; ci < 6u; ci = ci + 1u) {
-    let k = capK[ci]; let lambda = 6.2831853 / k;
-    let dFade = 1.0 - smoothstep(14.0 * lambda, 64.0 * lambda, camDist);
-    if (dFade > 0.01) {
-      let dir = vec2<f32>(cos(capAng[ci]), sin(capAng[ci]));
-      let w = wsOmega(k, gEff, sigmaRho);
-      let pkCoord = dot(warpP, vec2<f32>(-dir.y, dir.x)) * (k * 0.28) + dot(warpP, dir) * (k * 0.14) - tSec * (0.05 * w);
-      let amp = capAmp[ci] * ampScale * (0.55 + 0.45 * sin(wsWrapPhase(pkCoord + capPh[ci] * 2.1))) * dFade;
-      let ph = wsWrapPhase(dot(warpP, dir) * k - w * tSec + capPh[ci]);
-      let s = sin(ph);
-      waveH = waveH + amp * s;
-      gradW = gradW + dir * (amp * k * cos(ph));
-      crest = crest + amp * s * 1.8;
-    }
-  }
-  return WsWaveOut(waveH, gradW, crest, flowW, clamp(0.5 + 0.5 * (gSig0 * 0.65 + gSig1 * 0.35), 0.0, 1.0));
+fn wsEvalWaves(wPos: vec2<f32>, tSec: f32, gEff: f32, ampScale: f32, camDist: f32) -> WsWaveOut {
+  let lod = log2(max(camDist * 0.65, 1.0));
+  let b0 = wsSeaBandSample(wPos, 244.0, 2.67 * ampScale, vec2<f32>(0.34, 0.53), tSec, gEff, lod);
+  let b1 = wsSeaBandSample(wPos, 57.0, 0.61 * ampScale, vec2<f32>(0.72, 0.81), tSec, gEff, lod);
+  return WsWaveOut(b0.x + b1.x, vec2<f32>(b0.y + b1.y, b0.z + b1.z), b0.w * 0.68 + b1.w * 0.55);
 }
 
 // Multi-scale seething surf foam cover & 3D lump height (`water.js` `surf()`).
@@ -288,42 +254,70 @@ fn cs_emit_water_splats(
   let isMethane = (freezingK > 1.0) && (freezingK < 120.0);
   let isAmmonia = (freezingK >= 120.0) && (freezingK < 230.0);
   let gEff = clamp(u.planet.gravity, 0.12, 4.0) * 9.81;
-  let sigmaRho = select(select(7.3e-5, 4.2e-5, isAmmonia), 2.8e-5, isMethane);
-  let ampScale = select(select(1.58, 1.24, isAmmonia), 0.68, isMethane) * (0.76 + windStr * 0.36);
+  let ampScale = select(select(0.88, 0.72, isAmmonia), 0.46, isMethane) * (0.68 + windStr * 0.34);
   let depthDamp = smoothstep(0.0, 2.8, depthM) * (1.0 - seaIceMask);
 
-  let wf = wsEvalWaves(vec2<f32>(dot(posEN, side2), dot(posEN, wind2)), timeSec, gEff, sigmaRho, ampScale, camDist);
-  var wakeBoost: f32 = 0.0; var wakeWave: f32 = 0.0;
+  let wf = wsEvalWaves(vec2<f32>(dot(posEN, side2), dot(posEN, wind2)), timeSec, gEff, ampScale, camDist);
+  var wakeBoost: f32 = 0.0; var wakeWave: f32 = 0.0; var wakePushEN = vec2<f32>(0.0);
   for (var wi: u32 = 0u; wi < 3u; wi = wi + 1u) {
     let wk = select(select(se.wake0, se.wake1, wi == 1u), se.wake2, wi == 2u);
     if (wk.w > 0.02) {
-      let rW = length(vec2<f32>(eastM - wk.x, northM + wk.z));
+      let dW = vec2<f32>(eastM - wk.x, northM + wk.z);
+      let rW = length(dW);
       if (rW < 4.5) {
         let envW = (1.0 - rW / 4.5) * wk.w;
         wakeWave = wakeWave + sin(rW * 5.2 - timeSec * 5.5) * 0.09 * envW;
         wakeBoost = max(wakeBoost, envW * 0.75);
+        if (rW > 0.05) { wakePushEN = wakePushEN + (dW / rW) * (envW * 0.42); }
       }
     }
   }
 
   let waveH = wf.waveH * depthDamp + wakeWave;
-  let gradEN = side2 * wf.gradW.x + wind2 * wf.gradW.y;
+  let gradEN = (side2 * wf.gradW.x + wind2 * wf.gradW.y) * depthDamp;
   let facet = normalize(vec3<f32>(-gradEN.x * (1.0 - seaIceMask), 1.0, gradEN.y * (1.0 - seaIceMask)));
 
   let swashPh = wsWrapPhase(dot(posEN, vec2<f32>(0.24, 0.19)) + (h.x - 0.5) * 0.4);
   let swashCycle = 0.5 + 0.5 * sin(depthM * 3.1 - timeSec * 2.25 + swashPh);
   let shoreSurfW = (1.0 - smoothstep(0.08, 0.65, depthM)) * smoothstep(0.20, -0.02, trueGroundM - swashCycle * 0.20);
-  let openBreak = smoothstep(0.38, 0.88, wf.crest - wf.gradW.y * 0.18 + (wf.groupMod - 0.5) * 0.32) * depthDamp * select(1.0, 0.34, isMethane);
+  let openBreak = smoothstep(0.18, 0.58, wf.crest - wf.gradW.y * 0.14) * depthDamp * select(1.0, 0.34, isMethane);
   let isBreakZone = (depthM < 0.65 && shoreSurfW > 0.08) || (openBreak > 0.42) || (wakeBoost > 0.12);
   let beaten = clamp(max(shoreSurfW * (0.55 + 0.45 * swashCycle), openBreak) + wakeBoost, 0.0, 1.0) * (1.0 - seaIceMask);
-  if (!isBreakZone || beaten <= 0.14) { return; }
 
-  let surfOut = wsSurfLumps(posEN - wind2 * (timeSec * 0.95), timeSec * 0.42, beaten, seed);
-  // Layer A disabled for liquid oceans so `terrainWater.wgsl`'s crisp displaced storm waves stay 100% unobstructed.
-  let emitSurface = false;
-  let emitFoam = surfOut.x > 0.24 && camDist < 145.0;
-  let emitSpray = emitFoam && (beaten > 0.36 || openBreak > 0.48) && camDist < 95.0 && h2.x > select(0.84, 0.92, isMethane);
-  let totalSlots = select(0u, 1u, emitSurface) + select(0u, 1u, emitFoam) + select(0u, 1u, emitSpray);
+  // Layer C eligibility: floating algal mats / Sargassum rafts (never abyssal deep, icebergs, boiling, or city decks)
+  let dTW = select(s4.y - 273.15, s4.y - freezingK, freezingK > 1.0);
+  let cityM = wsSampleCityMask(eastM, northM);
+  let algaeEligible = se.bioFlags.x > 0.5 && !isMolten && depthM > 0.16 && depthM < 160.0
+    && seaIceMask < 0.86 && (freezingK <= 1.0 || s4.y > freezingK + 12.0) && dTW < 88.0
+    && max(cityM.r, cityM.g) <= 0.12 && camDist < 158.0;
+  var matMask: f32 = 0.0; var matDetail: f32 = 0.5;
+  if (algaeEligible) {
+    let gate = (1.0 - smootherstep(95.0, 160.0, depthM))
+      * select(1.0, smootherstep(freezingK + 12.0, freezingK + 17.0, s4.y), freezingK > 1.0)
+      * (1.0 - smootherstep(58.0, 88.0, dTW)) * (1.0 - seaIceMask);
+    let lp = u.east.xyz * eastM + u.north.xyz * northM + u.anchorDir.xyz * seaY;
+    let aD = vec3<f32>(timeSec * 0.64, 0.0, -timeSec * 0.42);
+    let b1 = noise3DPlanetCell(splitPlanetCell(u.anchorCell.xyz, u.anchorFrac.xyz, lp + aD, 8u), seed + 31121u);
+    let mC = noise3DPlanetCell(splitPlanetCell(u.anchorCell.xyz, u.anchorFrac.xyz, lp + aD * 1.1, 5u), seed + 32413u);
+    matDetail = noise3DPlanetCell(splitPlanetCell(u.anchorCell.xyz, u.anchorFrac.xyz, lp + aD * 1.35, 3u), seed + 32993u);
+    let fil = smField((posEN - wind2 * (timeSec * 0.18)) * smCellsPer(1.6)).r;
+    matMask = smoothstep(0.40, 0.72, mC * 0.52 + matDetail * 0.30 + fil * 0.18)
+      * smoothstep(0.46, 0.72, b1 * 0.55 + mC * 0.45) * gate;
+  }
+
+  let emitAlgaePad = algaeEligible && matMask > 0.14;
+  let emitAlgaeFrond = emitAlgaePad && camDist < 62.0 && matMask > 0.26;
+  let emitAlgaeBladder = emitAlgaePad && camDist < 28.0 && matMask > 0.52 && h2.y > 0.55;
+  let algaeSlots = select(0u, 1u, emitAlgaePad) + select(0u, 1u, emitAlgaeFrond) + select(0u, 1u, emitAlgaeBladder);
+
+  var surfOut = vec2<f32>(0.0);
+  var emitFoam = false; var emitSpray = false;
+  if (isBreakZone && beaten > 0.14) {
+    surfOut = wsSurfLumps(posEN - wind2 * (timeSec * 0.95), timeSec * 0.42, beaten, seed);
+    emitFoam = surfOut.x > 0.24 && camDist < 145.0;
+    emitSpray = emitFoam && (beaten > 0.36 || openBreak > 0.48) && camDist < 95.0 && h2.x > select(0.84, 0.92, isMethane);
+  }
+  let totalSlots = algaeSlots + select(0u, 1u, emitFoam) + select(0u, 1u, emitSpray);
   if (totalSlots == 0u) { return; }
 
   let baseSlot = atomicAdd(&emittedCount, totalSlots);
@@ -333,6 +327,7 @@ fn cs_emit_water_splats(
   let surfPos = vec3<f32>(eastM, seaY + waveH + smoothstep(0.45, -0.05, trueGroundM) * 0.04, -northM);
   let V = normalize(-(surfPos + u.tileRelCam.xyz));
   let ndl = max(0.0, dot(facet, L)) * canopySh;
+  let sunVis = smoothstep(-0.06, 0.14, L.y);
   let ambientBase = mix(vec3<f32>(0.06, 0.08, 0.13), skyReflect, 0.55);
   let ambient = mix(ambientBase, envEvalSHDiffuse(vec3<f32>(0.0, 1.0, 0.0)) * 0.85, clamp(envU.iblMeta.x * 0.7, 0.0, 0.7)) * (0.58 + 0.42 * canopySh);
 
@@ -340,6 +335,57 @@ fn cs_emit_water_splats(
     mix(u.oceanShallow.rgb, vec3<f32>(0.36, 0.20, 0.06), 0.52), isMethane);
   let foamTint = select(select(mix(u.ice.rgb, vec3<f32>(0.97, 0.99, 1.0), 0.72), vec3<f32>(0.78, 0.92, 0.99), isAmmonia),
     vec3<f32>(0.74, 0.55, 0.32), isMethane);
+
+  // ── Layer C: Floating Algal Mats, Curled Sargassum Fronds & Glistening Gas Bladders ──
+  if (emitAlgaePad && curSlot < se.counts.x) {
+    let fPig = clamp(u.flora.rgb, vec3<f32>(0.02), vec3<f32>(0.90));
+    let algaeFade = smoothstep(0.14, 0.30, matMask) * (1.0 - smoothstep(115.0, 158.0, camDist)) * outerFade;
+    let flowAngA = atan2(wind2.y, wind2.x) + (h.x - 0.5) * 1.15 + sin(timeSec * 0.9 + h.y * 6.283) * 0.08;
+    let rawAx = vec3<f32>(cos(flowAngA), 0.0, -sin(flowAngA));
+    let projAx = rawAx - facet * dot(rawAx, facet);
+    let axA = select(normalize(cross(vec3<f32>(0.0, 0.0, 1.0), facet)), normalize(projAx), dot(projAx, projAx) > 1e-4);
+    let qMat = wsQuatFromBasis(axA, facet, normalize(cross(axA, facet)));
+    let padPos = surfPos + vec3<f32>(wakePushEN.x, 0.025 + matMask * 0.035, -wakePushEN.y);
+    let padR = max(stepM * mix(0.46, 0.78, matMask) * sizeMul, aaFloor * 1.25);
+    let padCol = clamp(mix(fPig * 0.68, fPig * vec3<f32>(1.14, 1.08, 0.80), matDetail * 0.65 + h.z * 0.35), vec3<f32>(0.015), vec3<f32>(0.90));
+    let wetSpec = pow(max(0.0, dot(facet, normalize(L + V))), 34.0) * 0.42 * ndl * sunVis;
+    let sssA = pow(max(0.0, dot(V, -L)), 3.0) * 0.35 * sunVis * canopySh * matMask;
+    let aurA = u.auroraLight.rgb * (0.40 + 0.60 * max(0.0, dot(facet, u.auroraDir.xyz))) * 0.75;
+    var matLit = padCol * (ambient * 0.62 + aurA + starTint * (ndl * 1.08 + 0.14 * dayFactor + sssA) * sunVis) + starTint * wetSpec;
+    matLit = matLit / (vec3<f32>(1.0) + matLit * 0.34);
+    wsWriteSplat(curSlot, padPos, 0.24, vec3<f32>(padR * (1.28 + h2.x * 0.52), max(0.018, padR * 0.12), padR * (0.76 + h.y * 0.34)),
+      clamp(0.92 * algaeFade, 0.0, 0.94), qMat, wsApplyHdrFog(matLit, camDist, dayFactor, atmo));
+    curSlot = curSlot + 1u;
+
+    if (emitAlgaeFrond && curSlot < se.counts.x) {
+      let frondFade = algaeFade * (1.0 - smoothstep(42.0, 62.0, camDist));
+      let fYaw = flowAngA + (h2.z - 0.5) * 1.6 + sin(timeSec * 1.7 + h.x * 18.0) * 0.16;
+      let fAx = normalize(vec3<f32>(cos(fYaw), 0.18 + h.z * 0.18, -sin(fYaw)));
+      let qFrond = wsQuatFromBasis(fAx, facet, normalize(cross(fAx, facet)));
+      let frondLen = max(clamp(stepM * 0.42, 0.10, 0.38) * (0.78 + h.z * 0.54) * sizeMul, aaFloor * 1.15);
+      let frondPos = padPos + facet * (0.025 + h.z * 0.04) + axA * ((h.x - 0.5) * padR * 0.45);
+      let frondCol = clamp(fPig * mix(vec3<f32>(0.90, 0.96, 0.84), vec3<f32>(1.18, 1.08, 0.82), h2.y), vec3<f32>(0.02), vec3<f32>(0.92));
+      var frLit = frondCol * (ambient * 0.58 + aurA + starTint * (ndl * 1.16 + 0.16 * dayFactor + sssA * 1.45) * sunVis) + starTint * wetSpec * 0.65;
+      frLit = frLit / (vec3<f32>(1.0) + frLit * 0.34);
+      wsWriteSplat(curSlot, frondPos, 0.42, vec3<f32>(frondLen, max(0.014, frondLen * 0.14), frondLen * 0.28),
+        clamp(0.88 * frondFade, 0.0, 0.92), qFrond, wsApplyHdrFog(frLit, camDist, dayFactor, atmo));
+      curSlot = curSlot + 1u;
+    }
+
+    if (emitAlgaeBladder && curSlot < se.counts.x) {
+      let bFade = algaeFade * (1.0 - smoothstep(18.0, 28.0, camDist));
+      let bRad = max(mix(0.015, 0.030, h.z) * sizeMul, aaFloor * 0.9);
+      let bPos = padPos + facet * (0.036 + bRad * 0.7) + vec3<f32>((h2.x - 0.5) * padR * 0.35, 0.0, (h2.z - 0.5) * padR * 0.35);
+      let nightBio = 1.0 - smoothstep(-0.08, 0.20, L.y);
+      let bCol = clamp(fPig * 1.24, vec3<f32>(0.04), vec3<f32>(0.94));
+      let bSpec = pow(max(0.0, dot(facet, normalize(L + V))), 64.0) * 1.35 * ndl * sunVis;
+      var bLit = bCol * (ambient * 0.7 + aurA + starTint * (ndl * 1.18 + 0.12 * dayFactor) * sunVis + nightBio * 0.55) + starTint * bSpec;
+      bLit = bLit / (vec3<f32>(1.0) + bLit * 0.34);
+      wsWriteSplat(curSlot, bPos, 0.12, vec3<f32>(bRad, bRad * 0.85, bRad),
+        clamp(0.90 * bFade, 0.0, 0.92), qMat, wsApplyHdrFog(bLit, camDist, dayFactor, atmo));
+      curSlot = curSlot + 1u;
+    }
+  }
 
   // ── Layer B1: Crashing 3D Breaking Shoreline Surf & Open-Ocean Peak Foam Lumps ──
   if (emitFoam && curSlot < se.counts.x) {
@@ -352,7 +398,6 @@ fn cs_emit_water_splats(
     let wT = select(normalize(cross(vec3<f32>(0.0, 1.0, 0.0), slopeN)), normalize(wProj), dot(wProj, wProj) > 1e-4);
     let qFoam = wsQuatFromBasis(wT, slopeN, normalize(cross(wT, slopeN)));
     let scFoam = vec3<f32>(foamRad * mix(1.35, 2.55, openBreak * 0.70 + h2.y * 0.30), foamRad * (0.38 + surfOut.y * 0.36), foamRad * (0.82 + h.x * 0.34));
-    let sunVis = smoothstep(-0.06, 0.14, L.y);
     let backRim = pow(max(0.0, dot(V, -L)), 3.0) * 0.45 * sunVis * canopySh;
     let aurFoam = u.auroraLight.rgb * (0.65 + 0.55 * max(0.0, dot(slopeN, u.auroraDir.xyz)));
     let foamLit = mix(shallowCol, foamTint, smoothstep(0.18, 0.78, surfOut.y)) * (0.88 + surfOut.y * 0.34 + pow(h2.y, 3.0) * 0.35) * (ambient * 0.56 + aurFoam + starTint * (0.26 * dayFactor + 1.10 * ndl * sunVis + backRim));
@@ -370,9 +415,8 @@ fn cs_emit_water_splats(
     let spSide = normalize(cross(spDir, vec3<f32>(0.0, 1.0, 0.0)));
     let qSpray = wsQuatFromBasis(spDir, normalize(cross(spSide, spDir)), spSide);
     let spW = max(clamp(stepM * 0.66, 0.16, 1.05) * (0.82 + spCycle * 0.68) * sizeMul, aaFloor * 1.25);
-    let sunVisS = smoothstep(-0.06, 0.14, L.y);
-    let fwdGlow = pow(max(0.0, dot(normalize(sprayPos + u.tileRelCam.xyz), L)), 4.0) * 1.85 * sunVisS * canopySh;
-    let sprayLit = foamTint * (ambient * 0.60 + u.auroraLight.rgb * 0.80 + starTint * (0.52 * sunVisS * canopySh + fwdGlow));
+    let fwdGlow = pow(max(0.0, dot(normalize(sprayPos + u.tileRelCam.xyz), L)), 4.0) * 1.85 * sunVis * canopySh;
+    let sprayLit = foamTint * (ambient * 0.60 + u.auroraLight.rgb * 0.80 + starTint * (0.52 * sunVis * canopySh + fwdGlow));
     let spAlpha = clamp(mix(0.025, 0.075, beaten * surfOut.x) * sin(spCycle * 3.14159265) * (1.0 - smoothstep(62.0, 95.0, camDist)) * smoothstep(0.08, 0.45, windStr), 0.0, 0.08);
     wsWriteSplat(curSlot, sprayPos, 0.0, vec3<f32>(spW * (2.60 + windStr * 1.35), spW * 0.52, spW * 0.86), spAlpha, qSpray, wsApplyHdrFog(sprayLit, camDist, dayFactor, atmo));
   }

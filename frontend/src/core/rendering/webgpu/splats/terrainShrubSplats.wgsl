@@ -340,16 +340,16 @@ fn cs_emit_shrub_splats(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
   }
 
-  let alienFac = clamp(max((u.flora.b - u.flora.g * 0.72) * 4.8, (u.flora.r - u.flora.g * 1.08) * 1.8), 0.0, 1.0);
-  var baseLeaf = u.flora.rgb;
-  if (varId == 0u) { baseLeaf = u.flora.rgb * vec3<f32>(0.62, 1.24, 0.54); }
-  else if (varId == 1u) { baseLeaf = u.flora.rgb * vec3<f32>(0.74, 1.12, 0.64); }
-  else if (varId == 2u) { baseLeaf = u.flora.rgb * vec3<f32>(0.72, 1.08, 0.66); }
-  else if (varId == 3u) { baseLeaf = u.flora.rgb * vec3<f32>(0.46, 0.80, 0.86); }
-  else if (varId == 4u) { baseLeaf = mix(u.flora.rgb * vec3<f32>(1.14, 1.04, 0.48), u.landLow.rgb * vec3<f32>(1.14, 0.98, 0.44), 0.44); }
-  else { baseLeaf = mix(u.flora.rgb * 0.72, vec3<f32>(0.56, 0.68, 0.54), 0.54); }
-  baseLeaf = pow(max(baseLeaf, vec3<f32>(0.001)), vec3<f32>(1.30));
-  let stemBark = max(u.landLow.rgb * 0.40 * mix(vec3<f32>(0.88, 0.78, 0.68), vec3<f32>(0.66, 0.84, 0.90), alienFac * 0.6), vec3<f32>(0.025));
+  let f = clamp(u.flora.rgb, vec3<f32>(0.02), vec3<f32>(0.90));
+  var baseLeaf = f;
+  if (varId == 0u) { baseLeaf = f * vec3<f32>(0.88, 1.06, 0.86); }
+  else if (varId == 1u) { baseLeaf = f * vec3<f32>(0.92, 1.02, 0.92); }
+  else if (varId == 2u) { baseLeaf = f * vec3<f32>(0.96, 0.98, 0.96); }
+  else if (varId == 3u) { baseLeaf = f * vec3<f32>(0.76, 0.86, 0.94); }
+  else if (varId == 4u) { baseLeaf = mix(f * vec3<f32>(1.06, 0.98, 0.72), u.landLow.rgb * vec3<f32>(0.96, 0.90, 0.62), 0.40); }
+  else { baseLeaf = mix(f * 0.76, u.landLow.rgb * 0.82, 0.46); }
+  baseLeaf = clamp(pow(max(baseLeaf, vec3<f32>(0.001)), vec3<f32>(1.30)), vec3<f32>(0.01), vec3<f32>(0.90));
+  let stemBark = max(u.landLow.rgb * 0.40 * vec3<f32>(0.88, 0.78, 0.68), vec3<f32>(0.025));
 
   let L = normalize(u.sunDir.xyz);
   let dayFactor = smoothstep(-0.14, 0.28, L.y);
@@ -365,7 +365,9 @@ fn cs_emit_shrub_splats(@builtin(global_invocation_id) gid: vec3<u32>) {
   let aurDir = u.auroraDir.xyz;
   let aurRimCol = mix(u.auroraLight.rgb, u.auroraLight.rgb * vec3<f32>(1.18, 0.88, 1.38), u.auroraDir.w);
   let farFade = shrubFade * shrubFade;
-  let transShift = mix(vec3<f32>(1.18, 1.46, 0.44), vec3<f32>(1.28, 1.32, 1.38), alienFac);
+  let fNorm = clamp(u.flora.rgb / max(dot(u.flora.rgb, vec3<f32>(0.3, 0.6, 0.1)), 0.08), vec3<f32>(0.55), vec3<f32>(1.45));
+  let transShift = mix(vec3<f32>(1.0), fNorm, 0.55) * vec3<f32>(1.14, 1.08, 0.96);
+  let nightBio = 1.0 - smoothstep(-0.08, 0.20, L.y);
 
   let aaFloor = camDist * max(max(se.windMeta.y, 0.0005) * 0.22, 0.00016);
   let sizeMul = 0.78 * mix(1.0, clamp(se.env.z, 0.65, 1.60), 0.45);
@@ -407,18 +409,16 @@ fn cs_emit_shrub_splats(@builtin(global_invocation_id) gid: vec3<u32>) {
     let outN = normalize(shRotY(normalize(smp.uPos + vec3<f32>(0.0, 0.22, 0.0)), cy, sy));
     let canopyShad = shSampleCanopyShadow(outPos.x, -outPos.z, max(0.0, outPos.y - anchorPos.y));
 
-    var col = baseLeaf * mix(vec3<f32>(0.72, 0.92, 0.82), vec3<f32>(1.24, 1.06, 0.62), tint * 0.48 + h.x * 0.52);
+    var col = clamp(baseLeaf * mix(vec3<f32>(0.84, 0.92, 0.96), vec3<f32>(1.14, 1.04, 0.86), tint * 0.48 + h.x * 0.52), vec3<f32>(0.01), vec3<f32>(0.90));
     var emitGlow = vec3<f32>(0.0);
     if (smp.kind == 1u) {
       col = stemBark * (0.82 + h.x * 0.34);
     } else if (smp.kind == 2u) {
       if (varId == 2u) {
-        let earthBloom = select(vec3<f32>(1.28, 0.54, 0.74), vec3<f32>(1.36, 0.96, 0.26), tint > 0.5);
-        let alienSpore = select(vec3<f32>(0.22, 1.48, 1.38), vec3<f32>(1.24, 0.36, 1.42), h.x > 0.5);
-        col = mix(earthBloom, alienSpore, alienFac);
-        emitGlow = col * alienFac * mix(0.22, 2.40, 0.30 + (1.0 - dayFactor) * 0.70);
-      } else if (varId == 3u) { col = mix(col, u.ice.rgb * 1.24, 0.80); }
-      else if (varId == 4u) { col = vec3<f32>(1.38, 1.16, 0.58) * (0.88 + h.y * 0.26); }
+        col = clamp(mix(f * vec3<f32>(1.28, 0.96, 1.18), f * vec3<f32>(1.18, 1.16, 0.78), tint), vec3<f32>(0.08), vec3<f32>(0.92));
+        emitGlow = col * nightBio * 0.45;
+      } else if (varId == 3u) { col = clamp(mix(col, u.ice.rgb * 0.92, 0.80), vec3<f32>(0.02), vec3<f32>(0.94)); }
+      else if (varId == 4u) { col = clamp(mix(f * 1.18, u.landLow.rgb * vec3<f32>(0.98, 0.88, 0.54), 0.48) * (0.88 + h.y * 0.20), vec3<f32>(0.02), vec3<f32>(0.92)); }
     }
 
     var lit: vec3<f32>;
@@ -429,8 +429,8 @@ fn cs_emit_shrub_splats(@builtin(global_invocation_id) gid: vec3<u32>) {
       let coolW = mix(skyAmbient * vec3<f32>(0.78, 0.88, 1.12) * (0.28 + 0.30 * smoothstep(-0.22, 0.85, outN.y)), envEvalSHDiffuse(outN) * 0.78, clamp(envU.iblMeta.x * 0.75, 0.0, 0.75)) * (0.50 + 0.50 * canopyShad);
       let aurTopW = u.auroraLight.rgb * (0.30 + 0.70 * max(0.0, dot(outN, aurDir))) * (0.28 + 0.72 * canopyShad);
       let aurRimW = aurRimCol * pow(1.0 - max(0.0, dot(outN, V)), 3.0) * smoothstep(-0.12, 0.65, dot(outN, aurDir)) * (0.30 + 0.70 * canopyShad) * 0.26;
-      lit = col * smp.radialAO * (coolW + aurTopW + starTint * (ndlW * 1.48 + wrapW) * sunVis) + aurRimW;
-      lit = lit / (vec3<f32>(0.88) + lit * 0.35);
+      lit = col * smp.radialAO * (coolW + aurTopW + starTint * (ndlW * 1.18 + wrapW) * sunVis) + aurRimW;
+      lit = lit / (vec3<f32>(1.0) + lit * 0.35);
     } else {
       // Two-sided glossy + backlit translucent leaf shading (`wind-maple/sunlight.js`)
       let ndlFront = dot(nFront, L);
@@ -450,9 +450,10 @@ fn cs_emit_shrub_splats(@builtin(global_invocation_id) gid: vec3<u32>) {
       let aurRimL = aurRimCol * pow(1.0 - abs(dot(nFront, V)), 2.8) * smoothstep(-0.15, 0.65, dot(macroN, aurDir)) * (0.25 + 0.75 * smp.radialAO) * (0.35 + 0.65 * canopyShad) * 0.30;
       let secSh = envEvalSecondaryLights(macroN, V, 0.55, 0.10, 0.52, canopyShad);
       let csmSh = envEvalCsmShadow(sightVec, camDist, macroN, L);
-      lit = col * smp.radialAO * (coolSky + groundBounce * (1.0 - skyTop) * 0.80 + aurTopL + secSh.diff + starTint * (frontLit * 1.54 + wrap) * sunVis * envSunTransmittance() * mix(0.35, 1.0, csmSh))
+      lit = col * smp.radialAO * (coolSky + groundBounce * (1.0 - skyTop) * 0.80 + aurTopL + secSh.diff + starTint * (frontLit * 1.18 + wrap) * sunVis * envSunTransmittance() * mix(0.35, 1.0, csmSh))
           + col * starTint * transShift * (through * 1.65 * csmSh)
           + mix(skyAmbient, starTint, 0.68) * specGloss * csmSh + secSh.spec + aurRimL + emitGlow;
+      lit = lit / (vec3<f32>(1.0) + lit * 0.34);
     }
     lit = clamp(mix(max(lit, vec3<f32>(0.0)), atmoFogColor, expFogT), vec3<f32>(0.0), vec3<f32>(16.0));
 
