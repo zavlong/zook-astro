@@ -48,6 +48,8 @@ struct SkyDomeUniforms {
   cloudRegimeA: vec4<f32>,
   // 432..447 (.x = baseAltKm, .y = topAltKm, .z = erosionStr, .w = turbulenceScale)
   cloudRegimeB: vec4<f32>,
+  // 448..463 (.x = iceFrac, .y = updraftSpeed, .z = eddyStr, .w = windShearRad)
+  cloudRegimeC: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> s: SkyDomeUniforms;
@@ -237,7 +239,7 @@ fn fs_main(in: SkyVSOut) -> @location(0) vec4<f32> {
     sky = sky + auroraRgb;
   }
 
-  // True 3D Perlin-Worley volumetric raymarched clouds (24 high / 10 low) + cirrus + god-rays
+  // True 3D Perlin-Worley volumetric raymarched clouds (48 adaptive high / 18 low) + curved cirrus + god-rays
   let cloudCov = clamp(s.cloudColor.w, 0.0, 1.0);
   let isNoSurf = s.cloudShellParams.y > 0.5;
   let cloudQual = s.cloudShellParams.z;
@@ -248,7 +250,7 @@ fn fs_main(in: SkyVSOut) -> @location(0) vec4<f32> {
       dayFactor, twilight, sunTrans, max(120.0, s.cloudShellParams.x), s.sunDir.w,
       s.east.w, s.north.w, s.anchorDir.xyz, s.east.xyz, s.north.xyz,
       vec2<f32>(s.auroraLowerCol.w, s.auroraCoreCol.w), s.auroraUpperCol.w,
-      u32(s.anchorDir.w) + 991u, s.planet, s.cloudRegimeA, s.cloudRegimeB
+      u32(s.anchorDir.w) + 991u, s.planet, s.cloudRegimeA, s.cloudRegimeB, s.cloudRegimeC
     );
     if (cRes.alpha > 0.001) {
       sky = mix(sky, cRes.rgb, cRes.alpha);

@@ -637,6 +637,7 @@ export const TerrainViewportCanvas = React.forwardRef<
       windSmoothingInit: boolean;
       smoothCloudRegimeA: [number, number, number, number];
       smoothCloudRegimeB: [number, number, number, number];
+      smoothCloudRegimeC: [number, number, number, number];
       cloudRegimeInit: boolean;
       lastReportedWindKey: string;
       lastLocalWind: LocalWindTelemetry | null;
@@ -708,6 +709,7 @@ export const TerrainViewportCanvas = React.forwardRef<
       windSmoothingInit: false,
       smoothCloudRegimeA: [0.65, 0.25, 0.25, 0.45],
       smoothCloudRegimeB: [2.0, 4.8, 0.46, 1.0],
+      smoothCloudRegimeC: [0.08, 0.09, 0.28, 0.24],
       cloudRegimeInit: false,
       lastReportedWindKey: '',
       lastLocalWind: null,
@@ -1047,7 +1049,7 @@ export const TerrainViewportCanvas = React.forwardRef<
         canvasCtx.configure({ device: ctx.device, format: ctx.format, alphaMode: 'opaque' });
 
         const skyBuf = ctx.device.createBuffer({
-          size: 448,
+          size: 464,
           usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
         });
         const bakeBuf = ctx.device.createBuffer({
@@ -1178,7 +1180,7 @@ export const TerrainViewportCanvas = React.forwardRef<
             { binding: 4, resource: { buffer: cityPointsBuf } },
           ],
         });
-        const skyStaging = new ArrayBuffer(448);
+        const skyStaging = new ArrayBuffer(464);
         const bakeStaging = new ArrayBuffer(192);
         const ringMetaStaging = new ArrayBuffer(CLIPMAP_RING_META_BYTE_LENGTH);
         const terrainStaging = new ArrayBuffer(512);
@@ -1769,7 +1771,7 @@ export const TerrainViewportCanvas = React.forwardRef<
         // Pack PlanetParams once per frame for both SkyDome (cloud field) and Terrain Patch
         packPlanetParams(p.params, g.paramsStaging);
 
-        // Pack Sky Dome Uniforms (416 bytes)
+        // Pack Sky Dome Uniforms (464 bytes)
         const sf = g.skyF32;
         sf.set(g.invVpMat, 0);
         sf[16] = sunLocal[0]; sf[17] = sunLocal[1]; sf[18] = sunLocal[2]; sf[19] = s.timeSec;
@@ -1826,16 +1828,19 @@ export const TerrainViewportCanvas = React.forwardRef<
         if (!s.cloudRegimeInit) {
           s.smoothCloudRegimeA = [...targetRegime.regimeA];
           s.smoothCloudRegimeB = [...targetRegime.regimeB];
+          s.smoothCloudRegimeC = [...targetRegime.regimeC];
           s.cloudRegimeInit = true;
         } else {
           const rBlend = 1 - Math.exp(-dt * 1.5);
           for (let ri = 0; ri < 4; ri++) {
             s.smoothCloudRegimeA[ri] += (targetRegime.regimeA[ri] - s.smoothCloudRegimeA[ri]) * rBlend;
             s.smoothCloudRegimeB[ri] += (targetRegime.regimeB[ri] - s.smoothCloudRegimeB[ri]) * rBlend;
+            s.smoothCloudRegimeC[ri] += (targetRegime.regimeC[ri] - s.smoothCloudRegimeC[ri]) * rBlend;
           }
         }
         sf[104] = s.smoothCloudRegimeA[0]; sf[105] = s.smoothCloudRegimeA[1]; sf[106] = s.smoothCloudRegimeA[2]; sf[107] = s.smoothCloudRegimeA[3];
         sf[108] = s.smoothCloudRegimeB[0]; sf[109] = s.smoothCloudRegimeB[1]; sf[110] = s.smoothCloudRegimeB[2]; sf[111] = s.smoothCloudRegimeB[3];
+        sf[112] = s.smoothCloudRegimeC[0]; sf[113] = s.smoothCloudRegimeC[1]; sf[114] = s.smoothCloudRegimeC[2]; sf[115] = s.smoothCloudRegimeC[3];
         g.ctx.device.queue.writeBuffer(g.skyBuf, 0, g.skyStaging);
 
         // Pack Terrain Patch Uniforms (432 bytes)

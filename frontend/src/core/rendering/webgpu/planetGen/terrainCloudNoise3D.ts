@@ -1,20 +1,27 @@
 /**
- * Zook Astro — Pre-Baked Tileable 3D Perlin-Worley & Cellular Worley Volume Textures
+ * Zook Astro — Pre-Baked Tileable 3D Perlin-Worley, Detail, Curl & 2D Weather Maps
  *
- * Bakes two seamless `rgba8unorm` `texture_3d<f32>` volumes ONCE per `GPUDevice`
- * on the GPU in `< 3 ms` (~3.6 MB VRAM total):
- *   - `shapeTex` (`96×96×96`): `.r` = true Horizon Zero Dawn / Schneider Perlin-Worley
- *     FBM, `.g/.b/.a` = periodic tileable inverted Worley F1 at frequencies `4, 8, 16`.
- *   - `detailTex` (`32×32×32`): `.r/.g/.b` = periodic inverted Worley F1 at `4, 8, 16`,
- *     `.a` = periodic turbulence/curl noise at frequency `6` for wispy cauliflower edges.
+ * Bakes four seamless `rgba8unorm` volumes ONCE per `GPUDevice` on the GPU in `< 4 ms`
+ * (~5.6 MB VRAM total):
+ *   - `shapeTex` (`96×96×96`, `3d`): `.r` = true Schneider Perlin-Worley FBM,
+ *     `.g/.b/.a` = periodic inverted Worley F1 at periods `4, 8, 16`.
+ *   - `detailTex` (`64×64×64`, `3d` — 8× more voxels than `32³`):
+ *     `.r/.g/.b` = periodic inverted Worley F1 at `4, 8, 16`,
+ *     `.a` = periodic wispy Perlin FBM (`period 6, 3 octaves`) for glaciated ice edges.
+ *   - `curlTex` (`32×32×32`, `3d`): divergence-free 3D curl velocity field
+ *     (`∇ × ψ`, packed `* 0.22 + 0.5`), `.a` = normalized eddy magnitude.
+ *   - `weatherTex` (`512×512`, `2d`): seamless mesoscale weather map:
+ *     `.r` = primary coverage fronts & cloud streets, `.g` = secondary coverage phase,
+ *     `.b` = local convective tower-height / type potential, `.a` = jet-stream cirrus mask.
  *
- * Bound once at `@group(2)` in `terrainSkyDomePipeline` so 32-step raymarching +
- * 6-step sun-marching runs strictly on ultra-fast hardware trilinear 3D lookups.
+ * Bound once at `@group(2)` in `terrainSkyDomePipeline`.
  */
 
 export interface SkyCloudNoise3DResources {
   shapeTex: GPUTexture;
   detailTex: GPUTexture;
+  curlTex: GPUTexture;
+  weatherTex: GPUTexture;
   sampler: GPUSampler;
   bgl: GPUBindGroupLayout;
   bindGroup: GPUBindGroup;
@@ -23,6 +30,8 @@ export interface SkyCloudNoise3DResources {
 const CLOUD_NOISE_BAKE_WGSL = /* wgsl */ `
 @group(0) @binding(0) var shapeOut: texture_storage_3d<rgba8unorm, write>;
 @group(0) @binding(1) var detailOut: texture_storage_3d<rgba8unorm, write>;
+@group(0) @binding(2) var curlOut: texture_storage_3d<rgba8unorm, write>;
+@group(0) @binding(3) var weatherOut: texture_storage_2d<rgba8unorm, write>;
 
 fn cHashU(x: u32, y: u32, z: u32, seed: u32) -> u32 {
   var h = x * 374761393u + y * 668265263u + z * 2147483647u + seed * 1274126177u;
@@ -132,7 +141,7 @@ fn cs_bake_shape(@builtin(global_invocation_id) gid: vec3<u32>) {
 
   // Full-[0..1] cellular cauliflower Perlin-Worley domes (dark clear-sky valleys, bright puffy turrets).
   let worleyFbm = w4 * 0.625 + w8 * 0.25 + w16 * 0.125;
-  let pwMix = mix(perlin, worleyFbm, 0.66);
+  let pwMix = mix(perlin, worleyFbm, 0.68);
   let shapeR = clamp(cRemap(pwMix, 0.30, 0.76, 0.0, 1.0), 0.0, 1.0);
   textureStore(shapeOut, vec3<i32>(gid), vec4<f32>(shapeR, w4, w8, w16));
 }
@@ -146,8 +155,65 @@ fn cs_bake_detail(@builtin(global_invocation_id) gid: vec3<u32>) {
   let d4 = periodicWorley3D(uvw, 4, 401u);
   let d8 = periodicWorley3D(uvw, 8, 509u);
   let d16 = periodicWorley3D(uvw, 16, 613u);
-  let curlN = periodicPerlinFbm(uvw, 6, 2, 733u);
-  textureStore(detailOut, vec3<i32>(gid), vec4<f32>(d4, d8, d16, curlN));
+  let wispyN = periodicPerlinFbm(uvw, 6, 3, 733u);
+  textureStore(detailOut, vec3<i32>(gid), vec4<f32>(d4, d8, d16, wispyN));
+}
+
+fn evalCurlPot(uvw: vec3<f32>, seed: u32) -> f32 {
+  return periodicPerlinFbm(fract(uvw), 4, 2, seed);
+}
+
+@compute @workgroup_size(4, 4, 4)
+fn cs_bake_curl(@builtin(global_invocation_id) gid: vec3<u32>) {
+  let dim = textureDimensions(curlOut);
+  if (gid.x >= dim.x || gid.y >= dim.y || gid.z >= dim.z) { return; }
+  let uvw = (vec3<f32>(gid) + 0.5) / vec3<f32>(dim);
+  let eps = 1.0 / 32.0;
+  let dx = vec3<f32>(eps, 0.0, 0.0);
+  let dy = vec3<f32>(0.0, eps, 0.0);
+  let dz = vec3<f32>(0.0, 0.0, eps);
+
+  let inv2e = 0.5 / eps;
+  let dPsiZ_dy = evalCurlPot(uvw + dy, 911u) - evalCurlPot(uvw - dy, 911u);
+  let dPsiY_dz = evalCurlPot(uvw + dz, 859u) - evalCurlPot(uvw - dz, 859u);
+  let dPsiX_dz = evalCurlPot(uvw + dz, 823u) - evalCurlPot(uvw - dz, 823u);
+  let dPsiZ_dx = evalCurlPot(uvw + dx, 911u) - evalCurlPot(uvw - dx, 911u);
+  let dPsiY_dx = evalCurlPot(uvw + dx, 859u) - evalCurlPot(uvw - dx, 859u);
+  let dPsiX_dy = evalCurlPot(uvw + dy, 823u) - evalCurlPot(uvw - dy, 823u);
+
+  let v = vec3<f32>(dPsiZ_dy - dPsiY_dz, dPsiX_dz - dPsiZ_dx, dPsiY_dx - dPsiX_dy) * inv2e;
+  let packed = clamp(v * 0.22 + 0.5, vec3<f32>(0.0), vec3<f32>(1.0));
+  let mag = clamp(length(v) * 0.28, 0.0, 1.0);
+  textureStore(curlOut, vec3<i32>(gid), vec4<f32>(packed, mag));
+}
+
+@compute @workgroup_size(8, 8, 1)
+fn cs_bake_weather(@builtin(global_invocation_id) gid: vec3<u32>) {
+  let dim = textureDimensions(weatherOut);
+  if (gid.x >= dim.x || gid.y >= dim.y) { return; }
+  let uv = (vec2<f32>(gid.xy) + 0.5) / vec2<f32>(dim);
+
+  // Subtle domain warp yields sinuous fronts & mesoscale cloud streets with broad clear corridors.
+  let warpX = periodicPerlinFbm(vec3<f32>(uv.x, uv.y, 0.21), 2, 2, 1103u) - 0.5;
+  let warpY = periodicPerlinFbm(vec3<f32>(uv.x, uv.y, 0.63), 2, 2, 1193u) - 0.5;
+  let wUv = fract(uv + vec2<f32>(warpX, warpY) * 0.14);
+
+  let fbmA = periodicPerlinFbm(vec3<f32>(wUv.x, wUv.y, 0.13), 3, 4, 1301u);
+  let streetWave = 0.5 + 0.5 * sin((wUv.x * 2.0 + wUv.y * 1.0) * 6.2831853 + warpX * 4.5);
+  let covA = clamp(cRemap(mix(fbmA, streetWave * 0.35 + fbmA * 0.65, 0.24), 0.26, 0.76, 0.0, 1.0), 0.0, 1.0);
+
+  let wUvB = fract(uv + vec2<f32>(-warpY, warpX) * 0.12);
+  let fbmB = periodicPerlinFbm(vec3<f32>(wUvB.x, wUvB.y, 0.41), 3, 4, 1451u);
+  let covB = clamp(cRemap(fbmB, 0.28, 0.74, 0.0, 1.0), 0.0, 1.0);
+
+  let fbmC = periodicPerlinFbm(vec3<f32>(wUv.x, wUv.y, 0.73), 4, 3, 1607u);
+  let typePot = clamp(cRemap(fbmC, 0.24, 0.78, 0.0, 1.0), 0.0, 1.0);
+
+  let cirrusWarp = fract(uv + vec2<f32>(warpX * 0.20, warpY * 0.10));
+  let fbmD = periodicPerlinFbm(vec3<f32>(cirrusWarp.x, cirrusWarp.y, 0.89), 3, 3, 1747u);
+  let cirrusMask = clamp(cRemap(fbmD, 0.26, 0.74, 0.0, 1.0), 0.0, 1.0);
+
+  textureStore(weatherOut, vec2<i32>(gid.xy), vec4<f32>(covA, covB, typePot, cirrusMask));
 }
 `;
 
@@ -165,22 +231,41 @@ export function getOrCreateSkyCloudNoise3D(device: GPUDevice): SkyCloudNoise3DRe
     usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING,
   });
   const detailTex = device.createTexture({
-    label: 'skyCloudDetailTex3D_32',
+    label: 'skyCloudDetailTex3D_64',
+    size: [64, 64, 64],
+    dimension: '3d',
+    format: 'rgba8unorm',
+    usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING,
+  });
+  const curlTex = device.createTexture({
+    label: 'skyCloudCurlTex3D_32',
     size: [32, 32, 32],
     dimension: '3d',
     format: 'rgba8unorm',
     usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING,
   });
+  const weatherTex = device.createTexture({
+    label: 'skyCloudWeatherTex2D_512',
+    size: [512, 512, 1],
+    dimension: '2d',
+    format: 'rgba8unorm',
+    usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING,
+  });
+
   const shapeView = shapeTex.createView({ dimension: '3d' });
   const detailView = detailTex.createView({ dimension: '3d' });
+  const curlView = curlTex.createView({ dimension: '3d' });
+  const weatherView = weatherTex.createView({ dimension: '2d' });
 
-  // Bake both 3D volumes synchronously on the GPU queue in < 3 ms via explicit BGLs.
+  // Bake all 4 seamless volumes synchronously on the GPU queue in < 4 ms via explicit BGLs.
   const bakeMod = device.createShaderModule({ label: 'skyCloudNoise3DBakeMod', code: CLOUD_NOISE_BAKE_WGSL });
   const bakeBGL = device.createBindGroupLayout({
     label: 'skyCloudNoise3DBakeBGL',
     entries: [
       { binding: 0, visibility: GPUShaderStage.COMPUTE, storageTexture: { access: 'write-only', format: 'rgba8unorm', viewDimension: '3d' } },
       { binding: 1, visibility: GPUShaderStage.COMPUTE, storageTexture: { access: 'write-only', format: 'rgba8unorm', viewDimension: '3d' } },
+      { binding: 2, visibility: GPUShaderStage.COMPUTE, storageTexture: { access: 'write-only', format: 'rgba8unorm', viewDimension: '3d' } },
+      { binding: 3, visibility: GPUShaderStage.COMPUTE, storageTexture: { access: 'write-only', format: 'rgba8unorm', viewDimension: '2d' } },
     ],
   });
   const bakePL = device.createPipelineLayout({ bindGroupLayouts: [bakeBGL] });
@@ -194,11 +279,23 @@ export function getOrCreateSkyCloudNoise3D(device: GPUDevice): SkyCloudNoise3DRe
     layout: bakePL,
     compute: { module: bakeMod, entryPoint: 'cs_bake_detail' },
   });
+  const bakeCurlPipe = device.createComputePipeline({
+    label: 'skyCloudBakeCurlPipe',
+    layout: bakePL,
+    compute: { module: bakeMod, entryPoint: 'cs_bake_curl' },
+  });
+  const bakeWeatherPipe = device.createComputePipeline({
+    label: 'skyCloudBakeWeatherPipe',
+    layout: bakePL,
+    compute: { module: bakeMod, entryPoint: 'cs_bake_weather' },
+  });
   const bakeBG = device.createBindGroup({
     layout: bakeBGL,
     entries: [
       { binding: 0, resource: shapeView },
       { binding: 1, resource: detailView },
+      { binding: 2, resource: curlView },
+      { binding: 3, resource: weatherView },
     ],
   });
 
@@ -208,7 +305,11 @@ export function getOrCreateSkyCloudNoise3D(device: GPUDevice): SkyCloudNoise3DRe
   pass.setPipeline(bakeShapePipe);
   pass.dispatchWorkgroups(96 / 4, 96 / 4, 96 / 4);
   pass.setPipeline(bakeDetailPipe);
+  pass.dispatchWorkgroups(64 / 4, 64 / 4, 64 / 4);
+  pass.setPipeline(bakeCurlPipe);
   pass.dispatchWorkgroups(32 / 4, 32 / 4, 32 / 4);
+  pass.setPipeline(bakeWeatherPipe);
+  pass.dispatchWorkgroups(512 / 8, 512 / 8, 1);
   pass.end();
   device.queue.submit([enc.finish()]);
 
@@ -226,7 +327,9 @@ export function getOrCreateSkyCloudNoise3D(device: GPUDevice): SkyCloudNoise3DRe
     entries: [
       { binding: 0, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'float', viewDimension: '3d' } },
       { binding: 1, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'float', viewDimension: '3d' } },
-      { binding: 2, visibility: GPUShaderStage.FRAGMENT, sampler: { type: 'filtering' } },
+      { binding: 2, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'float', viewDimension: '3d' } },
+      { binding: 3, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'float', viewDimension: '2d' } },
+      { binding: 4, visibility: GPUShaderStage.FRAGMENT, sampler: { type: 'filtering' } },
     ],
   });
   const bindGroup = device.createBindGroup({
@@ -235,11 +338,13 @@ export function getOrCreateSkyCloudNoise3D(device: GPUDevice): SkyCloudNoise3DRe
     entries: [
       { binding: 0, resource: shapeView },
       { binding: 1, resource: detailView },
-      { binding: 2, resource: sampler },
+      { binding: 2, resource: curlView },
+      { binding: 3, resource: weatherView },
+      { binding: 4, resource: sampler },
     ],
   });
 
-  const res: SkyCloudNoise3DResources = { shapeTex, detailTex, sampler, bgl, bindGroup };
+  const res: SkyCloudNoise3DResources = { shapeTex, detailTex, curlTex, weatherTex, sampler, bgl, bindGroup };
   deviceCache.set(device, res);
   return res;
 }

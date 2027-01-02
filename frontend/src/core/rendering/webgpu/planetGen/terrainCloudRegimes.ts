@@ -1,13 +1,14 @@
 /**
- * Zook Astro — Physically-Grounded Planetary Climate Cloud Regimes
+ * Zook Astro — Physically-Grounded Thermodynamic Planetary Cloud Regimes
  *
- * Maps local planetary climate state (humidity, solvent-relative temperature,
- * surface pressure, gravity, wind strength, rotation bands, volcanic activity)
- * to continuous volumetric cloud weights & altitude geometry so:
- *   - Warm, humid worlds (`Earth`, `Ocean`) form towering billowing cumulus & anvils
- *   - Dry, cold, or thin-atmosphere worlds (`Mars`, `Cryo`, `Golden`) shift to icy cirrus
- *   - Dense high-pressure or cool-damp marine worlds form layered stratocumulus sheets
- *   - Windy/stormy/molten worlds grow noisier, sharper, wind-torn cauliflower turbulence
+ * Derives continuous volumetric cloud weights, LCL base/top geometry, Bergeron-Findeisen
+ * ice-crystal glaciation, and live atmospheric eddy dynamics from planetary climate state:
+ *   - Espy Lifting Condensation Level (LCL) sets crisp flat cloud bases from dewpoint depression
+ *   - Environmental lapse rate cools rising parcels toward `freezingK`
+ *   - Bergeron-Findeisen mixed-phase freezing (`iceFrac`) suppresses liquid puffy cumulus
+ *     on cold worlds (`Cryo`, `Mars`, polar latitudes) in favor of fibrous ice cirrus & stratus
+ *   - CAPE convective instability fuels towering cauliflower cumulus, anvils, & thermal boiling
+ *   - Wind strength & rotation bands drive 3D curl-noise eddy morphing & Ekman altitude shear
  */
 
 export interface GroundCloudRegimeInput {
@@ -28,10 +29,16 @@ export interface GroundCloudRegime {
   regimeA: readonly [number, number, number, number];
   /** `(baseAltKm, topAltKm, erosionStrength, turbulenceScale)` */
   regimeB: readonly [number, number, number, number];
+  /** `(iceFrac, updraftSpeed, eddyStrength, windShearRad)` */
+  regimeC: readonly [number, number, number, number];
 }
 
 function clamp(v: number, lo: number, hi: number): number {
   return Math.max(lo, Math.min(hi, v));
+}
+
+function mix(a: number, b: number, t: number): number {
+  return a + (b - a) * t;
 }
 
 function smoothstep(edge0: number, edge1: number, x: number): number {
@@ -47,53 +54,77 @@ export function deriveGroundCloudRegime(input: GroundCloudRegimeInput): GroundCl
   const cov = clamp(Number.isFinite(input.cloudCoverage) ? input.cloudCoverage : 0.45, 0, 1);
   const bands = clamp(Number.isFinite(input.rotationBands) ? input.rotationBands : 3.0, 0, 12);
   const refFreeze = input.freezingK > 1 ? input.freezingK : 273.15;
-  const dT = (Number.isFinite(input.tempK) ? input.tempK : refFreeze + 15) - refFreeze;
+  const surfTempK = Number.isFinite(input.tempK) ? input.tempK : refFreeze + 15;
+  const dTSurf = surfTempK - refFreeze;
 
   const liquidBoost = input.hasLiquid ? 1.0 : 0.35;
-  const warmFactor = smoothstep(-2, 18, dT);
-  const coldFactor = 1.0 - smoothstep(-2, 14, dT);
   const dryFactor = 1.0 - smoothstep(0.18, 0.48, moist);
   const humidFactor = smoothstep(0.32, 0.72, moist) * liquidBoost;
   const thinAtmo = 1.0 - smoothstep(0.15, 0.58, pBar);
   const denseAtmo = smoothstep(1.8, 5.5, pBar);
   const stormDrive = clamp(wind / 1.15, 0, 1.4);
+  const bandDrive = smoothstep(2.0, 8.0, bands) * 0.25;
 
-  // Towering fair-weather & convective cumulus (warm + humid + moderate pressure; ~0 on dry/cold Cryo/Mars)
-  const cumulusBase = humidFactor * (0.35 + 0.65 * warmFactor) * (1.0 - thinAtmo * 0.92) * (1.0 - denseAtmo * 0.32);
-  let cumulusWeight = clamp(cumulusBase * 1.02, 0.0, 1.0);
+  // 1. Espy Lifting Condensation Level (LCL) from relative humidity / dewpoint depression.
+  const rh = clamp(moist * (input.hasLiquid ? 1.0 : 0.45), 0.04, 0.98);
+  const dewDepK = (1.0 - rh) * 28.0;
+  const invGravScale = Math.pow(1.0 / clamp(grav, 0.35, 2.4), 0.48);
+  const baseAltKm = clamp(
+    (0.125 * dewDepK + 0.72) * mix(0.86, 1.24, clamp(invGravScale - 0.5, 0, 1))
+      + thinAtmo * 0.48 - denseAtmo * 0.25,
+    1.15,
+    3.4
+  );
 
-  // Layered stratocumulus / altostratus (cool-humid marine, high pressure, or overcast shrouds)
-  const coolMarine = coldFactor * smoothstep(0.42, 0.75, moist) * (dT < 6 ? 0.42 : 0.65);
+  // 2. Environmental lapse rate cools parcels from surface -> cloud base -> mid-cloud layer.
+  const lapseKPerKm = mix(9.2, 6.2, rh) * Math.pow(clamp(grav, 0.35, 2.4), 0.35);
+  const cloudBaseTempK = surfTempK - lapseKPerKm * baseAltKm;
+  const cloudMidTempK = cloudBaseTempK - lapseKPerKm * 0.72 * 1.25;
+  const dTMid = cloudMidTempK - refFreeze;
+
+  // 3. Bergeron-Findeisen mixed-phase & homogeneous ice-crystal glaciation fraction.
+  let iceFrac = input.isMolten ? 0.0 : clamp(1.0 - smoothstep(-22.0, 2.0, dTMid), 0.0, 1.0);
+
+  // 4. CAPE convective instability & cloud regime weights.
+  const capeNorm = clamp(
+    humidFactor * smoothstep(-4, 20, dTSurf)
+      * (1.0 - thinAtmo * 0.92) * (1.0 - iceFrac * 0.82) * (1.0 - denseAtmo * 0.28),
+    0.0,
+    1.0
+  );
   const overcastStratus = smoothstep(0.76, 0.95, cov) * 0.75;
-  let stratusWeight = clamp(0.02 + denseAtmo * 0.72 + coolMarine + overcastStratus, 0.0, 0.98);
 
-  // Deep cumulonimbus anvil towers (warm humid storms or volcanic pyroclastic plumes)
+  const stratusFloor = 0.04 * (1.0 - thinAtmo * 0.95) * (1.0 - dryFactor * 0.85);
+  let cumulusWeight = clamp(capeNorm * 1.08, 0.0, 1.0);
+  let stratusWeight = clamp(
+    stratusFloor + denseAtmo * 0.70 + ((1.0 - capeNorm) * humidFactor * (0.28 + iceFrac * 0.24) + overcastStratus) * (1.0 - thinAtmo * 0.90),
+    0.0,
+    0.98
+  );
   let anvilWeight = clamp(
-    humidFactor * warmFactor * (0.18 + smoothstep(0.42, 0.85, cov) * 0.52 + stormDrive * 0.32) * (1.0 - thinAtmo * 0.9),
+    capeNorm * (0.18 + smoothstep(0.42, 0.85, cov) * 0.50 + stormDrive * 0.34),
     0.0,
     0.95
   );
-
-  // Delicate icy / crystalline high-altitude cirrus (dry, cool, or thin-atmosphere climates)
-  const cirrusDriver = Math.max(dryFactor * 0.92, coldFactor * 0.82, thinAtmo * 1.15);
-  let cirrusWeight = clamp(0.22 + cirrusDriver * 1.05 - overcastStratus * 0.45, 0.14, 1.35);
+  let cirrusWeight = clamp(
+    0.20 + Math.max(dryFactor * 0.88, iceFrac * 0.95, thinAtmo * 1.15) * 0.98 - overcastStratus * 0.42,
+    0.14,
+    1.35
+  );
 
   if (input.isMolten) {
-    // Pyroclastic ash columns & turbulent dark convective towers
-    cumulusWeight = clamp(Math.max(cumulusWeight, 0.62), 0.08, 1.0);
+    // Pyroclastic ash columns & turbulent dark convective towers (never icy)
+    iceFrac = 0.0;
+    cumulusWeight = clamp(Math.max(cumulusWeight, 0.65), 0.08, 1.0);
     stratusWeight = clamp(Math.max(stratusWeight, 0.36), 0.06, 0.98);
     anvilWeight = clamp(Math.max(anvilWeight, 0.88), 0.0, 0.95);
     cirrusWeight = clamp(cirrusWeight * 0.55, 0.14, 1.35);
   }
 
-  // Physically-scaled condensation base & convective ceiling (inverse gravity scale)
-  const scaleH = Math.pow(1.0 / clamp(grav, 0.4, 2.2), 0.45);
-  const baseAltKm = clamp((1.55 + dryFactor * 1.15 + thinAtmo * 0.55 - denseAtmo * 0.30) * mix(0.88, 1.18, clamp(scaleH - 0.5, 0, 1)), 1.4, 3.2);
-  const convDepthKm = (1.95 + cumulusWeight * 1.35 + anvilWeight * 1.25 - stratusWeight * 0.55) * scaleH;
-  const topAltKm = clamp(baseAltKm + Math.max(1.4, convDepthKm), 3.8, 6.8);
+  const convDepthKm = (1.65 + capeNorm * 1.75 + anvilWeight * 1.40 - stratusWeight * 0.48 - iceFrac * 0.45) * invGravScale;
+  const topAltKm = clamp(baseAltKm + Math.max(1.3, convDepthKm), 3.6, 6.8);
 
-  // Cellular edge erosion & turbulent micro-billow noise scaling
-  const bandDrive = smoothstep(2.0, 8.0, bands) * 0.25;
+  // Cellular edge erosion & turbulent micro-billow noise scaling.
   const moltenBoost = input.isMolten ? 0.26 : 0.0;
   const erosionStrength = clamp(
     0.34 + stormDrive * 0.22 + dryFactor * 0.10 + bandDrive * 0.35 + moltenBoost,
@@ -106,12 +137,26 @@ export function deriveGroundCloudRegime(input: GroundCloudRegimeInput): GroundCl
     1.75
   );
 
+  // 5. Living atmospheric dynamics: thermal updraft boiling, 3D curl eddies & Ekman wind shear.
+  const updraftSpeed = clamp(
+    0.025 + capeNorm * 0.12 + anvilWeight * 0.08 + (input.isMolten ? 0.10 : 0.0),
+    0.02,
+    0.28
+  );
+  const eddyStrength = clamp(
+    0.16 + stormDrive * 0.22 + bandDrive * 0.22 + capeNorm * 0.10 + (input.isMolten ? 0.12 : 0.0),
+    0.14,
+    0.62
+  );
+  const windShearRad = clamp(
+    0.14 + stormDrive * 0.28 + bandDrive * 0.34 + iceFrac * 0.14,
+    0.12,
+    0.68
+  );
+
   return {
     regimeA: [cumulusWeight, stratusWeight, anvilWeight, cirrusWeight],
     regimeB: [baseAltKm, topAltKm, erosionStrength, turbulenceScale],
+    regimeC: [iceFrac, updraftSpeed, eddyStrength, windShearRad],
   };
-}
-
-function mix(a: number, b: number, t: number): number {
-  return a + (b - a) * t;
 }
