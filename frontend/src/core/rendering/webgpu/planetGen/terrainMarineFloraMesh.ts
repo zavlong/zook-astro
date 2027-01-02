@@ -45,6 +45,48 @@ class MeshBuilder {
     this.idxs.push(a, b, c, a, c, d);
   }
 
+  /** Recomputes smooth area-weighted vertex normals across shared indexed geometry. */
+  recomputeSmoothNormals(startVert: number, startIdx: number): void {
+    const vCount = this.verts.length / 8 - startVert;
+    if (vCount <= 0) return;
+    const accum = new Float32Array(vCount * 3);
+    for (let i = startIdx; i < this.idxs.length; i += 3) {
+      const i0 = this.idxs[i];
+      const i1 = this.idxs[i + 1];
+      const i2 = this.idxs[i + 2];
+      const b0 = i0 * 8, b1 = i1 * 8, b2 = i2 * 8;
+      const e1x = this.verts[b1] - this.verts[b0];
+      const e1y = this.verts[b1 + 1] - this.verts[b0 + 1];
+      const e1z = this.verts[b1 + 2] - this.verts[b0 + 2];
+      const e2x = this.verts[b2] - this.verts[b0];
+      const e2y = this.verts[b2 + 1] - this.verts[b0 + 1];
+      const e2z = this.verts[b2 + 2] - this.verts[b0 + 2];
+      const fnx = e1y * e2z - e1z * e2y;
+      const fny = e1z * e2x - e1x * e2z;
+      const fnz = e1x * e2y - e1y * e2x;
+      for (const vi of [i0, i1, i2]) {
+        const li = vi - startVert;
+        if (li >= 0 && li < vCount) {
+          accum[li * 3] += fnx;
+          accum[li * 3 + 1] += fny;
+          accum[li * 3 + 2] += fnz;
+        }
+      }
+    }
+    for (let li = 0; li < vCount; li++) {
+      const nx = accum[li * 3];
+      const ny = accum[li * 3 + 1];
+      const nz = accum[li * 3 + 2];
+      const l = Math.hypot(nx, ny, nz);
+      if (l > 1e-6) {
+        const b = (startVert + li) * 8;
+        this.verts[b + 3] = nx / l;
+        this.verts[b + 4] = ny / l;
+        this.verts[b + 5] = nz / l;
+      }
+    }
+  }
+
   /** Appends a tapered tube along a polyline `pts` with radii `rads`. */
   addTube(pts: Vec3[], rads: number[], sides: number, kind: number, fracs: number[], capTop = true): void {
     const rings: number[][] = [];
@@ -126,6 +168,8 @@ class MeshBuilder {
     const dx = Math.cos(yaw);
     const dz = Math.sin(yaw);
     const leftPairs: Array<[number, number]> = [];
+    const startVert = this.verts.length / 8;
+    const startIdx = this.idxs.length;
     for (let i = 0; i <= segs; i++) {
       const t = i / segs;
       const arch = lean * t * t;
@@ -140,17 +184,15 @@ class MeshBuilder {
       const tw = yaw + Math.PI * 0.5 + twist * t;
       const sx = Math.cos(tw);
       const sz = Math.sin(tw);
-      const nx = -dx * 0.35 + sx * 0.15;
-      const ny = 0.85;
-      const nz = -dz * 0.35 + sz * 0.15;
       const f = baseFrac + (tipFrac - baseFrac) * t;
-      const l = this.pushVert([cx - sx * w + dx * wave, cy, cz - sz * w + dz * wave], [nx, ny, nz], kind, f);
-      const r = this.pushVert([cx + sx * w - dx * wave, cy, cz + sz * w - dz * wave], [nx, ny, nz], kind, f);
+      const l = this.pushVert([cx - sx * w + dx * wave, cy, cz - sz * w + dz * wave], [0, 1, 0], kind, f);
+      const r = this.pushVert([cx + sx * w - dx * wave, cy, cz + sz * w - dz * wave], [0, 1, 0], kind, f);
       leftPairs.push([l, r]);
     }
     for (let i = 0; i < segs; i++) {
       this.quad(leftPairs[i][0], leftPairs[i][1], leftPairs[i + 1][1], leftPairs[i + 1][0]);
     }
+    this.recomputeSmoothNormals(startVert, startIdx);
   }
 }
 
@@ -166,8 +208,8 @@ function detRand(seed: number): () => number {
 function buildGiantKelp(b: MeshBuilder, hi: boolean): void {
   const rng = detRand(1013);
   const stalks = hi ? 6 : 4;
-  const segs = hi ? 9 : 5;
-  const sides = hi ? 5 : 4;
+  const segs = hi ? 12 : 6;
+  const sides = hi ? 8 : 5;
   for (let s = 0; s < stalks; s++) {
     const ang = (s / stalks) * Math.PI * 2 + rng() * 0.45;
     const dist = 0.04 + rng() * 0.13;
@@ -193,7 +235,7 @@ function buildGiantKelp(b: MeshBuilder, hi: boolean): void {
       const fi = Math.max(1, Math.min(segs, Math.floor(((f + 0.8) / (fronds + 0.6)) * segs)));
       const anchor = pts[fi];
       const fYaw = ang + (f % 2 === 0 ? 1.1 : -1.1) + (rng() - 0.5) * 0.7;
-      b.addBlade(anchor, fYaw, 0.16 + rng() * 0.08, 0.15 + rng() * 0.08, 0.024, 0.058, hi ? 4 : 2, 0.9, 0, fracs[fi], Math.min(1, fracs[fi] + 0.18));
+      b.addBlade(anchor, fYaw, 0.16 + rng() * 0.08, 0.15 + rng() * 0.08, 0.024, 0.058, hi ? 6 : 3, 0.9, 0, fracs[fi], Math.min(1, fracs[fi] + 0.18));
     }
   }
 }
@@ -202,7 +244,7 @@ function buildGiantKelp(b: MeshBuilder, hi: boolean): void {
 function buildSeagrassClump(b: MeshBuilder, hi: boolean): void {
   const rng = detRand(2027);
   const blades = hi ? 12 : 7;
-  const segs = hi ? 5 : 3;
+  const segs = hi ? 8 : 4;
   for (let i = 0; i < blades; i++) {
     const ang = (i / blades) * Math.PI * 2 + (rng() - 0.5) * 0.4;
     const dist = rng() * 0.18;
@@ -227,15 +269,23 @@ function buildSeagrassClump(b: MeshBuilder, hi: boolean): void {
 /** Variant 2: Branching Staghorn Coral (uv.x = 1) */
 function buildStaghornCoral(b: MeshBuilder, hi: boolean): void {
   const rng = detRand(3037);
-  const sides = hi ? 6 : 4;
+  const sides = hi ? 10 : 6;
   const maxDepth = hi ? 2 : 1;
 
   const branch = (p0: Vec3, dir: Vec3, len: number, r0: number, f0: number, depth: number): void => {
-    const p1: Vec3 = [p0[0] + dir[0] * len * 0.5, p0[1] + dir[1] * len * 0.5, p0[2] + dir[2] * len * 0.5];
-    const p2: Vec3 = [p0[0] + dir[0] * len, p0[1] + dir[1] * len, p0[2] + dir[2] * len];
+    const p1: Vec3 = [p0[0] + dir[0] * len * 0.34, p0[1] + dir[1] * len * 0.36, p0[2] + dir[2] * len * 0.34];
+    const p2: Vec3 = [p0[0] + dir[0] * len * 0.68, p0[1] + dir[1] * len * 0.70, p0[2] + dir[2] * len * 0.68];
+    const p3: Vec3 = [p0[0] + dir[0] * len, p0[1] + dir[1] * len, p0[2] + dir[2] * len];
     const r1 = r0 * 0.72;
     const f1 = Math.min(1, f0 + 0.34);
-    b.addTube([p0, p1, p2], [r0, (r0 + r1) * 0.55, r1], sides, 1, [f0, (f0 + f1) * 0.5, f1], depth === maxDepth);
+    b.addTube(
+      [p0, p1, p2, p3],
+      [r0, r0 + (r1 - r0) * 0.32, r0 + (r1 - r0) * 0.68, r1],
+      sides,
+      1,
+      [f0, f0 + (f1 - f0) * 0.33, f0 + (f1 - f0) * 0.66, f1],
+      depth === maxDepth
+    );
     if (depth >= maxDepth) return;
     const forks = depth === 0 ? (hi ? 4 : 3) : 2;
     for (let i = 0; i < forks; i++) {
@@ -245,7 +295,7 @@ function buildStaghornCoral(b: MeshBuilder, hi: boolean): void {
       const ndy = Math.max(0.32, dir[1] * 0.78 + 0.25);
       const ndz = dir[2] * 0.55 + Math.sin(az) * spread;
       const dl = Math.hypot(ndx, ndy, ndz) || 1;
-      branch(p2, [ndx / dl, ndy / dl, ndz / dl], len * (0.66 + rng() * 0.16), r1, f1, depth + 1);
+      branch(p3, [ndx / dl, ndy / dl, ndz / dl], len * (0.66 + rng() * 0.16), r1, f1, depth + 1);
     }
   };
   branch([0, 0, 0], [0, 1, 0], 0.34, 0.085, 0.0, 0);
@@ -253,8 +303,10 @@ function buildStaghornCoral(b: MeshBuilder, hi: boolean): void {
 
 /** Variant 3: Brain / Boulder Mound Coral (uv.x = 1) */
 function buildBrainCoral(b: MeshBuilder, hi: boolean): void {
-  const latSteps = hi ? 8 : 5;
-  const lonSteps = hi ? 16 : 10;
+  const startVert = b.verts.length / 8;
+  const startIdx = b.idxs.length;
+  const latSteps = hi ? 14 : 8;
+  const lonSteps = hi ? 28 : 16;
   const rings: number[][] = [];
   for (let iy = 0; iy <= latSteps; iy++) {
     const v = iy / latSteps;
@@ -285,11 +337,12 @@ function buildBrainCoral(b: MeshBuilder, hi: boolean): void {
       b.quad(rings[iy][ix], rings[iy + 1][ix], rings[iy + 1][ixn], rings[iy][ixn]);
     }
   }
+  b.recomputeSmoothNormals(startVert, startIdx);
 }
 
 /** Variant 4: Tiered Table / Plate Coral (uv.x = 1) */
 function buildTableCoral(b: MeshBuilder, hi: boolean): void {
-  const segs = hi ? 18 : 10;
+  const segs = hi ? 28 : 16;
   const tiers: Array<[number, number, number, number]> = hi
     ? [
         [0, 0.28, 0, 0.42],
@@ -301,30 +354,40 @@ function buildTableCoral(b: MeshBuilder, hi: boolean): void {
         [0.12, 0.62, -0.06, 0.52],
       ];
 
-  b.addTube([[0, 0, 0], [0, 0.45, 0], [0.02, 0.72, 0.01]], [0.11, 0.075, 0.055], hi ? 6 : 4, 1, [0, 0.45, 0.7], false);
+  b.addTube([[0, 0, 0], [0, 0.45, 0], [0.02, 0.72, 0.01]], [0.11, 0.075, 0.055], hi ? 10 : 6, 1, [0, 0.45, 0.7], false);
 
   for (let ti = 0; ti < tiers.length; ti++) {
+    const startVert = b.verts.length / 8;
+    const startIdx = b.idxs.length;
     const [ox, oy, oz, rad] = tiers[ti];
-    const centerTop = b.pushVert([ox, oy + 0.03, oz], [0, 1, 0], 1, 0.35 + ti * 0.12);
-    const centerBot = b.pushVert([ox, oy - 0.035, oz], [0, -1, 0], 1, 0.2 + ti * 0.1);
+    const centerTop = b.pushVert([ox, oy + 0.032, oz], [0, 1, 0], 1, 0.35 + ti * 0.12);
+    const centerBot = b.pushVert([ox, oy - 0.036, oz], [0, -1, 0], 1, 0.2 + ti * 0.1);
+    const midTop: number[] = [];
+    const midBot: number[] = [];
     const rimTop: number[] = [];
     const rimBot: number[] = [];
     for (let i = 0; i < segs; i++) {
       const a = (i / segs) * Math.PI * 2;
       const ruffle = 1.0 + Math.sin(a * 7.0 + ti * 2.1) * 0.11 + Math.cos(a * 11.0) * 0.04;
+      const rMid = rad * 0.54 * (0.96 + Math.sin(a * 7.0 + ti * 2.1) * 0.05);
       const r = rad * ruffle;
+      const liftMid = Math.sin(a * 5.0 + ti) * 0.012 + 0.022;
       const lift = Math.sin(a * 5.0 + ti) * 0.028 + 0.04;
-      const x = ox + Math.cos(a) * r;
-      const z = oz + Math.sin(a) * r;
-      rimTop.push(b.pushVert([x, oy + lift, z], [Math.cos(a) * 0.25, 0.96, Math.sin(a) * 0.25], 1, 1.0));
-      rimBot.push(b.pushVert([x, oy + lift - 0.045, z], [Math.cos(a) * 0.35, -0.92, Math.sin(a) * 0.35], 1, 0.55));
+      const ca = Math.cos(a), sa = Math.sin(a);
+      midTop.push(b.pushVert([ox + ca * rMid, oy + liftMid + 0.015, oz + sa * rMid], [0, 1, 0], 1, 0.65));
+      midBot.push(b.pushVert([ox + ca * rMid, oy + liftMid - 0.04, oz + sa * rMid], [0, -1, 0], 1, 0.38));
+      rimTop.push(b.pushVert([ox + ca * r, oy + lift, oz + sa * r], [ca * 0.25, 0.96, sa * 0.25], 1, 1.0));
+      rimBot.push(b.pushVert([ox + ca * r, oy + lift - 0.045, oz + sa * r], [ca * 0.35, -0.92, sa * 0.35], 1, 0.55));
     }
     for (let i = 0; i < segs; i++) {
       const n = (i + 1) % segs;
-      b.tri(centerTop, rimTop[n], rimTop[i]);
-      b.tri(centerBot, rimBot[i], rimBot[n]);
+      b.tri(centerTop, midTop[n], midTop[i]);
+      b.quad(midTop[i], midTop[n], rimTop[n], rimTop[i]);
+      b.tri(centerBot, midBot[i], midBot[n]);
+      b.quad(midBot[n], midBot[i], rimBot[i], rimBot[n]);
       b.quad(rimTop[i], rimTop[n], rimBot[n], rimBot[i]);
     }
+    b.recomputeSmoothNormals(startVert, startIdx);
   }
 }
 
@@ -332,7 +395,7 @@ function buildTableCoral(b: MeshBuilder, hi: boolean): void {
 function buildTubeCoralCluster(b: MeshBuilder, hi: boolean): void {
   const rng = detRand(5059);
   const tubes = hi ? 6 : 4;
-  const sides = hi ? 8 : 5;
+  const sides = hi ? 12 : 7;
   for (let i = 0; i < tubes; i++) {
     const a = (i / tubes) * Math.PI * 2 + rng() * 0.5;
     const d = 0.06 + rng() * 0.13;
@@ -344,18 +407,33 @@ function buildTubeCoralCluster(b: MeshBuilder, hi: boolean): void {
     const dz = Math.sin(a) * lean;
     const pts: Vec3[] = [
       [ox, 0, oz],
-      [ox + dx * 0.4, h * 0.45, oz + dz * 0.4],
-      [ox + dx * 0.85, h * 0.82, oz + dz * 0.85],
+      [ox + dx * 0.28, h * 0.32, oz + dz * 0.28],
+      [ox + dx * 0.62, h * 0.64, oz + dz * 0.62],
+      [ox + dx * 0.90, h * 0.88, oz + dz * 0.90],
       [ox + dx, h, oz + dz],
     ];
     const r = 0.065 + rng() * 0.025;
-    b.addTube(pts, [r * 0.72, r * 0.92, r * 1.12, r * 1.28], sides, 1, [0.0, 0.4, 0.82, 1.0], false);
-    // Flared hollow rim lip closing slightly inward for realistic sponge pore silhouette
+    b.addTube(pts, [r * 0.72, r * 0.88, r * 1.02, r * 1.18, r * 1.32], sides, 1, [0.0, 0.3, 0.6, 0.86, 1.0], false);
+    // Smooth flared hollow rim lip closing inward for realistic sponge pore silhouette
     const last = pts[pts.length - 1];
-    const poreCenter = b.pushVert([last[0], last[1] - 0.06, last[2]], [0, 1, 0], 1, 0.3);
-    const ringIdxStart = b.verts.length / 8 - sides;
+    const rimStart = b.verts.length / 8 - sides;
+    const innerLip: number[] = [];
     for (let s = 0; s < sides; s++) {
-      b.tri(ringIdxStart + s, ringIdxStart + ((s + 1) % sides), poreCenter);
+      const a = (s / sides) * Math.PI * 2;
+      innerLip.push(
+        b.pushVert(
+          [last[0] + Math.cos(a) * r * 0.86, last[1] + r * 0.14, last[2] + Math.sin(a) * r * 0.86],
+          [-Math.cos(a) * 0.35, 0.92, -Math.sin(a) * 0.35],
+          1,
+          0.92
+        )
+      );
+    }
+    const poreCenter = b.pushVert([last[0], last[1] - 0.06, last[2]], [0, 1, 0], 1, 0.3);
+    for (let s = 0; s < sides; s++) {
+      const sn = (s + 1) % sides;
+      b.quad(rimStart + s, rimStart + sn, innerLip[sn], innerLip[s]);
+      b.tri(innerLip[s], innerLip[sn], poreCenter);
     }
   }
 }
