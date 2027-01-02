@@ -38,6 +38,14 @@ export {
 } from './planetWindPhysics';
 
 export {
+  classifyPlanetBiosphere,
+  normalizeBiosphereDescription,
+  type BiosphereClassification,
+  type BiosphereFloraTier,
+  type ClassifyBiosphereInput,
+} from './planetBiosphereClass';
+
+export {
   derivePhysicalAtmosphereColors,
   evalStarSpectralTint,
   type PhysicalAtmosphereColors,

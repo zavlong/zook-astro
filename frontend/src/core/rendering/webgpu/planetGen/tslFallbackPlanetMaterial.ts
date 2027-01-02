@@ -326,7 +326,7 @@ export function createTSLFallbackPlanetMaterial(
   ud.seaLevel = params?.seaLevel ?? 0.48;
   ud.cloudCoverage = Math.max(0, Math.min(1, options.cloudCoverage ?? pal?.defaultCloudCoverage ?? 0));
   ud.hasLiquid = pal?.hasLiquid ? 1.0 : 0.0;
-  ud.hasBiosphere = pal?.hasBiosphere ? 1.0 : 0.0;
+  ud.hasBiosphere = pal?.hasTerrestrialFlora ? 1.0 : 0.0;
   ud.isMolten = pal?.isMolten ? 1.0 : 0.0;
   const initIce = resolveFallbackIceParams(params, pal);
   ud.hasColdIce = initIce.hasColdIce;
@@ -351,7 +351,7 @@ export function createTSLFallbackPlanetMaterial(
     ud.atmoOpacity = nextPal.atmosphereOpacity;
     ud.seaLevel = nextParams.seaLevel;
     ud.hasLiquid = nextPal.hasLiquid ? 1.0 : 0.0;
-    ud.hasBiosphere = nextPal.hasBiosphere ? 1.0 : 0.0;
+    ud.hasBiosphere = nextPal.hasTerrestrialFlora ? 1.0 : 0.0;
     ud.isMolten = nextPal.isMolten ? 1.0 : 0.0;
     const nextIce = resolveFallbackIceParams(nextParams, nextPal);
     ud.hasColdIce = nextIce.hasColdIce;

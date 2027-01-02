@@ -91,7 +91,7 @@ fn cs_emit_grass_splats(@builtin(global_invocation_id) gid: vec3<u32>) {
   let N = normalize(n4.xyz); let slope = clamp(n4.w, 0.0, 1.0);
   let dT = select(tempK - 273.15, tempK - freezingK, hasFreeze > 0.5);
   let landSnow = tgSnowMask(altNorm, tempK, moist, freezingK, hasFreeze);
-  let vegW = smootherstep(0.15, 0.32, moist) * smootherstep(-1.0, 9.0, dT) * (1.0 - smootherstep(0.36, 0.70, altNorm)) * (1.0 - smootherstep(52.0, 74.0, dT)) * (1.0 - smoothstep(0.22, 0.42, slope)) * hasBio * (1.0 - isMolten);
+  let vegW = smootherstep(0.15, 0.32, moist) * smootherstep(1.5, 9.5, dT) * (1.0 - smootherstep(0.36, 0.70, altNorm)) * (1.0 - smootherstep(52.0, 74.0, dT)) * (1.0 - smoothstep(0.22, 0.42, slope)) * (1.0 - smootherstep(0.16, 0.34, landSnow)) * hasBio * (1.0 - isMolten);
 
   let L = normalize(u.sunDir.xyz); let viewDir = normalize(sight);
   let dayFactor = smoothstep(-0.14, 0.28, L.y); let sunVis = smoothstep(-0.06, 0.14, L.y); let atmo = clamp(u.cameraMeta.y, 0.0, 1.0);
@@ -106,7 +106,7 @@ fn cs_emit_grass_splats(@builtin(global_invocation_id) gid: vec3<u32>) {
   let B = normalize(cross(T, N));
 
   // ── Bare-World / Desert / Alpine / Volcanic Micro-Pebble, Scree & Sand-Ripple Redirect ──
-  if (hasBio < 0.5 || isMolten > 0.5 || vegW < 0.10 || slope > 0.42 || landSnow > 0.48 || lf.x > 0.06) {
+  if (hasBio < 0.5 || isMolten > 0.5 || vegW < 0.10 || slope > 0.42 || landSnow > 0.24 || lf.x > 0.06) {
     if (camDist > 78.0 || hExtra.y > select(select(0.92, 0.62, bandId == 1u), 0.34, bandId == 2u)) { return; }
     let aridMask = 1.0 - smootherstep(0.10, 0.28, moist);
     let isSandRipple = aridMask > 0.48 && slope < 0.22 && landSnow < 0.25 && isMolten < 0.5 && atmo > 0.04 && hExtra.x < 0.56;

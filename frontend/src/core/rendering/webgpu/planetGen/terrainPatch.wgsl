@@ -298,6 +298,7 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
   let shrubMask =
     smootherstep(0.14, 0.24, moist) *
     (1.0 - smootherstep(0.28, 0.38, moist)) *
+    smootherstep(1.0, 8.0, dT) *
     (1.0 - smootherstep(0.32, 0.64, altNorm)) *
     hasBiosphere *
     heatBioW;
@@ -310,6 +311,7 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
     heatBioW;
   let forestMask =
     smootherstep(0.40, 0.54, moist) *
+    smootherstep(1.0, 8.0, dT) *
     (1.0 - smootherstep(0.36, 0.74, altNorm)) *
     hasBiosphere *
     heatBioW;

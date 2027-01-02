@@ -61,7 +61,7 @@ fn cs_emit_terrain_surface_splats(@builtin(global_invocation_id) gid: vec3<u32>)
   let landSnow = tgSnowMask(altNorm, tempK, moist, freezingK, hasFreeze);
   let aridMask = 1.0 - smootherstep(0.10, 0.28, moist);
   let grassMask = smootherstep(0.24, 0.36, moist) * (1.0 - smootherstep(0.46, 0.58, moist)) * smootherstep(4.0, 12.0, dT) * (1.0 - smootherstep(0.32, 0.68, altNorm)) * hasBio * heatBioW;
-  let forestMask = smootherstep(0.40, 0.54, moist) * (1.0 - smootherstep(0.36, 0.74, altNorm)) * hasBio * heatBioW;
+  let forestMask = smootherstep(0.40, 0.54, moist) * smootherstep(1.0, 8.0, dT) * (1.0 - smootherstep(0.36, 0.74, altNorm)) * hasBio * heatBioW;
   let beachMask = select(0.0, (1.0 - smootherstep(0.0, 0.06, altNorm)) * (1.0 - landSnow * 0.7), hasSea && isMolten < 0.5);
   let seaIceM = (1.0 - smootherstep(freezingK - 9.5, freezingK - 5.5, tempK)) * hasFreeze;
   let inWetZone = hasSea && isMolten < 0.5 && trueGroundM >= -0.05 && trueGroundM < 0.65;

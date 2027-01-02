@@ -64,6 +64,7 @@ interface MakeWorldOptions {
   gasGiant?: boolean;
   gasGiantStyle?: number;
   auroraIntensity?: number;
+  hasBiosphere?: boolean;
 }
 
 export function makeWorld(opts: MakeWorldOptions): SplatPresetWorld {
@@ -77,6 +78,7 @@ export function makeWorld(opts: MakeWorldOptions): SplatPresetWorld {
     axialTiltDeg = 18, rotationHours = 24,
     gases = id === 'ammonia' ? { N2: 0.72, CH4: 0.16, NH3: 0.12 } : { N2: 0.78, O2: 0.21, CO2: 0.0004 },
     gasGiant = false, gasGiantStyle, auroraIntensity,
+    hasBiosphere = !gasGiant && oceanPct > 0 && id !== 'cryo',
   } = opts;
 
   const customPalette = opts.customPalette ?? (
@@ -91,7 +93,9 @@ export function makeWorld(opts: MakeWorldOptions): SplatPresetWorld {
         solvent,
         coveragePct: oceanPct,
         state: 'Liquid',
-        biosphere: { complexity: 'Complex', productivity: 0.85, dominantPigment: floraHex },
+        ...(hasBiosphere
+          ? { biosphere: { complexity: 'Complex', productivity: 0.85, dominantPigment: floraHex } }
+          : { biosphere: null }),
       };
 
   const body = {
@@ -162,6 +166,7 @@ export const PRESET_WORLDS: readonly SplatPresetWorld[] = [
     seed: 78421, cloudCoverage: 0.34, eqTempK: 277, pressureBar: 0.85,
     atmoHex: '#7cc4ff', floraHex: '#52809b', gravityG: 0.9, oceanPct: 60, iceFrac: 0.45, rockFrac: 0.55,
     timeOfDayDeg: 22, spawnHint: 'coast', planetClass: 'Subpolar Glacial Terrestrial',
+    hasBiosphere: false,
     customPalette: {
       landLowHex: '#6c8aa6', landHighHex: '#b8d7f0', iceHex: '#d8eeff',
       cloudHex: '#e6f2ff', atmoHex: '#7cc4ff',

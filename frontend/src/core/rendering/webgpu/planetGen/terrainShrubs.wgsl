@@ -269,7 +269,11 @@ fn cs_place_shrubs(@builtin(global_invocation_id) gid: vec3<u32>) {
   let moistW = smootherstep(0.11, 0.22, moist);
   let dTHeat = select(tempK - 273.15, tempK - freezingK, freezingK > 1.0);
   let heatW = 1.0 - smootherstep(52.0, 74.0, dTHeat);
-  let tempW = select(1.0, smootherstep(freezingK - 10.0, freezingK + 3.0, tempK), freezingK > 1.0) * heatW;
+  let snowBase = 1.0 - smootherstep(freezingK - 22.0, freezingK + 6.0, tempK);
+  let alpineSnow = smootherstep(0.50, 0.90, altNorm) * (1.0 - smootherstep(freezingK - 6.0, freezingK + 18.0, tempK));
+  let landSnowMask = select(0.0, clamp(snowBase * (0.42 + 0.68 * smootherstep(0.08, 0.55, moist)) + alpineSnow * 0.72, 0.0, 1.0), freezingK > 1.0);
+  let snowW = select(1.0, 1.0 - smootherstep(0.32, 0.62, landSnowMask), freezingK > 1.0);
+  let tempW = select(1.0, smootherstep(freezingK + 0.5, freezingK + 6.5, tempK), freezingK > 1.0) * heatW * snowW;
   let slopeW = 1.0 - smootherstep(0.28, 0.54, slope);
   let lavaW = (1.0 - smootherstep(0.04, 0.14, lf.x)) * (1.0 - smootherstep(0.35, 0.58, lf.y));
   let baseSuit = coastW * timberW * moistW * tempW * slopeW * lavaW;

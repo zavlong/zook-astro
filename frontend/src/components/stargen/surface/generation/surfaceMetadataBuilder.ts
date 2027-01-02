@@ -14,6 +14,7 @@ import type {
   RealisticStarNode,
 } from '../../../../types/astrophysics';
 import { buildPlanetParamsForBody } from '../../../../core/rendering/webgpu/planetGen/planetParamsBuilder';
+import { normalizeBiosphereDescription } from '../../../../core/rendering/webgpu/planetGen/planetBiosphereClass';
 import type {
   CrustCompositionPalette,
   FloraPigmentPalette,
@@ -264,8 +265,8 @@ export function derivePlanetarySurfaceMetadata(
   const prng = createPrng(seed);
   const colorPrng = createPrng(seed ^ 0x6c8e9cf5);
 
-  const hasBiosphere = Boolean(!isNoSurface && hydro?.biosphere);
-  const bioDesc = (hydro?.biosphere || '').toLowerCase();
+  const bioDesc = normalizeBiosphereDescription(hydro?.biosphere).toLowerCase();
+  const hasBiosphere = Boolean(!isNoSurface && bioDesc);
   const isMulticellularLife = Boolean(
     hasBiosphere &&
       (bioDesc.includes('multicellular') ||

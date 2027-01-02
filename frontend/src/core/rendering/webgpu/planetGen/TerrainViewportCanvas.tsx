@@ -1812,7 +1812,7 @@ export const TerrainViewportCanvas = React.forwardRef<
         tf[40] = s.frame.north[0]; tf[41] = s.frame.north[1]; tf[42] = s.frame.north[2]; tf[43] = gfx.lodDistanceScale;
         tf[44] = camState.camHeightM; tf[45] = localSkyOpacity; tf[46] = localPressureBar; tf[47] = s.timeSec;
         tf[48] = sunLocal[0]; tf[49] = sunLocal[1]; tf[50] = sunLocal[2]; tf[51] = p.palette.freezingPointK;
-        tf[52] = p.palette.hasBiosphere ? 1.0 : 0.0;
+        tf[52] = p.palette.hasTerrestrialFlora ? 1.0 : 0.0;
         tf[53] = p.palette.hasLiquid ? 1.0 : 0.0;
         tf[54] = p.palette.isMolten ? 1.0 : 0.0;
         tf[55] = p.palette.isNoSurface ? 1.0 : 0.0;
@@ -1943,7 +1943,8 @@ export const TerrainViewportCanvas = React.forwardRef<
           p.palette.hasLiquid ? 1 : 0,
           p.palette.isNoSurface ? 1 : 0,
           p.palette.isMolten ? 1 : 0,
-          p.palette.hasBiosphere ? 1 : 0,
+          p.palette.hasTerrestrialFlora ? 1 : 0,
+          p.palette.hasMarineFlora ? 1 : 0,
           p.pressureBar.toFixed(3),
           Math.round(p.resolvedRadiusM),
           p.colonyDesignation ?? '',
@@ -1960,7 +1961,7 @@ export const TerrainViewportCanvas = React.forwardRef<
         ].join('|');
 
         const propsActive = gfx.propDensity > 0.001;
-        const drawTrees = propsActive && !p.palette.isNoSurface && !p.palette.isMolten && p.palette.hasBiosphere;
+        const drawTrees = propsActive && !p.palette.isNoSurface && !p.palette.isMolten && p.palette.hasTerrestrialFlora;
         const drawRocks = propsActive && !p.palette.isNoSurface;
         const drawIcebergs =
           propsActive &&
@@ -1973,7 +1974,7 @@ export const TerrainViewportCanvas = React.forwardRef<
           propsActive &&
           !p.palette.isNoSurface &&
           !p.palette.isMolten &&
-          p.palette.hasBiosphere &&
+          p.palette.hasMarineFlora &&
           p.palette.hasLiquid &&
           p.params.seaLevel > 0.001;
         const drawCities = Boolean(
@@ -2224,7 +2225,7 @@ export const TerrainViewportCanvas = React.forwardRef<
             cloudQualityInt: cloudsQualityToInt(gfx.cloudsQuality),
             cloudColorRgb: [cr, cg, cb],
             planetRadiusM: p.resolvedRadiusM,
-            hasBiosphere: p.palette.hasBiosphere,
+            hasBiosphere: p.palette.hasTerrestrialFlora,
             hasLiquid: p.palette.hasLiquid,
             isMolten: p.palette.isMolten,
             isNoSurface: p.palette.isNoSurface,

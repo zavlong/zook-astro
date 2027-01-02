@@ -295,7 +295,7 @@ export const AtlasPlanetCanvas = React.forwardRef<AtlasPlanetCanvasHandle, Atlas
       // 64..95: physical thresholds
       f32[16] = params.seaLevel;
       f32[17] = palette.freezingPointK;
-      f32[18] = palette.hasBiosphere ? 1.0 : 0.0;
+      f32[18] = palette.hasTerrestrialFlora ? 1.0 : 0.0;
       f32[19] = palette.hasLiquid ? 1.0 : 0.0;
       f32[20] = palette.isMolten ? 1.0 : 0.0;
       f32[21] = palette.isNoSurface ? 1.0 : 0.0;

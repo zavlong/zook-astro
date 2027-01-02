@@ -677,7 +677,7 @@ export function createTSLAtlasPlanetMaterial(
   ud.atmoOpacity = pal?.atmosphereOpacity ?? 0.3;
   ud.seaLevel = params?.seaLevel ?? 0.48;
   ud.freezingK = pal?.freezingPointK ?? 273.15;
-  ud.hasBiosphere = pal?.hasBiosphere ? 1.0 : 0.0;
+  ud.hasBiosphere = pal?.hasTerrestrialFlora ? 1.0 : 0.0;
   ud.hasLiquid = pal?.hasLiquid ? 1.0 : 0.0;
   ud.isMolten = pal?.isMolten ? 1.0 : 0.0;
   ud.isNoSurface = pal?.isNoSurface ? 1.0 : 0.0;
@@ -714,7 +714,7 @@ export function createTSLAtlasPlanetMaterial(
     ud.atmoOpacity = nextPal.atmosphereOpacity;
     ud.seaLevel = nextParams.seaLevel;
     ud.freezingK = nextPal.freezingPointK;
-    ud.hasBiosphere = nextPal.hasBiosphere ? 1.0 : 0.0;
+    ud.hasBiosphere = nextPal.hasTerrestrialFlora ? 1.0 : 0.0;
     ud.hasLiquid = nextPal.hasLiquid ? 1.0 : 0.0;
     ud.isMolten = nextPal.isMolten ? 1.0 : 0.0;
     ud.isNoSurface = nextPal.isNoSurface ? 1.0 : 0.0;
