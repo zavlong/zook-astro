@@ -102,9 +102,11 @@ export function GlassDrawer({
           aria-hidden
           className={cx(
             'pointer-events-none absolute inset-0 -z-10',
-            'bg-[linear-gradient(180deg,rgb(255_255_255/0.045),transparent_38%),var(--zk-glass)]',
             'backdrop-blur-[24px] backdrop-saturate-[1.75]'
           )}
+          style={{
+            background: 'linear-gradient(180deg, rgb(255 255 255 / 0.045), transparent 38%), var(--zk-glass-strong)',
+          }}
         />
         {/* Specular sweep along the top edge. */}
         <span

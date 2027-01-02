@@ -273,13 +273,21 @@ function buildShrubLod0(verts: number[], inds: number[], variant: number): void 
     pushRosette(verts, inds, 0.34, 0.26, 0.26, 0.25, 6, 0.36, 0.15, 0.72, 1, 1, false);
     pushRosette(verts, inds, 0.60, 0.15, 0.25, 0.23, 5, 0.62, 0.65, 0.90, 1, 1, false);
   } else if (variant === 3) {
-    // Subarctic Dwarf Pine / Juniper (Q0): low sprawling evergreen cushion
+    // Subarctic Dwarf Pine / Juniper (Q0): sprawling evergreen cushion with `+U` aligned radially outward
     for (let i = 0; i < 4; i++) {
       const a = (i / 4) * Math.PI * 2;
       pushSmoothStem(verts, inds, [0, 0, 0], [Math.cos(a) * 0.30, 0.18, Math.sin(a) * 0.30], 0.034, 0.014, 5, 0.38, 0.70);
     }
-    pushRosette(verts, inds, 0.22, 0.26, 0.28, 0.19, 7, -0.35, 0.0, 0.66, 0, 0, false);
-    pushRosette(verts, inds, 0.44, 0.14, 0.24, 0.18, 5, -0.22, 0.45, 0.86, 0, 0, false);
+    for (let i = 0; i < 7; i++) {
+      const a = (i / 7) * Math.PI * 2;
+      const ca = Math.cos(a), sa = Math.sin(a);
+      pushOctCard(verts, inds, [ca * 0.26, 0.22, sa * 0.26], [ca * 0.94, -0.34, sa * 0.94], [-sa * 0.88, 0.48, ca * 0.88], 0.24, 0.19, 0.66, 0, 0);
+    }
+    for (let i = 0; i < 5; i++) {
+      const a = 0.45 + (i / 5) * Math.PI * 2;
+      const ca = Math.cos(a), sa = Math.sin(a);
+      pushOctCard(verts, inds, [ca * 0.14, 0.42, sa * 0.14], [ca * 0.92, -0.38, sa * 0.92], [-sa * 0.82, 0.57, ca * 0.82], 0.21, 0.17, 0.86, 0, 0);
+    }
   } else if (variant === 4) {
     // Savanna Scrub / Tall Grass Clump (Q3): upward splayed tufts
     pushRosette(verts, inds, 0.44, 0.16, 0.26, 0.42, 6, 0.18, 0.1, 0.78, 1, 1, false);
@@ -299,9 +307,19 @@ function buildShrubLod0(verts: number[], inds: number[], variant: number): void 
 function buildShrubLod1(verts: number[], inds: number[], variant: number): void {
   const qx = variant === 1 ? 1 : variant === 0 || variant === 3 ? 0 : 1;
   const qy = variant === 0 ? 1 : variant === 1 || variant === 3 ? 0 : 1;
-  const lowPitch = variant === 3 ? -0.25 : 0.30;
   const baseY = variant === 4 ? 0.46 : variant === 3 ? 0.28 : 0.36;
-  pushRosette(verts, inds, baseY, 0.14, 0.34, variant === 4 ? 0.44 : 0.32, 3, lowPitch, variant * 0.4, 0.76, qx, qy, true);
+  if (variant === 3) {
+    // Outward-aligned Q0 dwarf pine cushion at LOD1
+    for (let i = 0; i < 3; i++) {
+      const a = variant * 0.4 + (i / 3) * Math.PI * 2;
+      const ca = Math.cos(a), sa = Math.sin(a);
+      pushQuadCard(verts, inds, [ca * 0.18, baseY, sa * 0.18], [ca * 0.94, -0.34, sa * 0.94], [-sa * 0.86, 0.51, ca * 0.86], 0.30, 0.24, 0.76, 0, 0);
+    }
+    pushQuadCard(verts, inds, [0, baseY + 0.14, 0], [1, 0, 0], [0, 0.55, 0.84], 0.28, 0.22, 0.90, 0, 0);
+    pushQuadCard(verts, inds, [0, baseY + 0.14, 0], [0, 0, 1], [0.84, 0.55, 0], 0.28, 0.22, 0.90, 0, 0);
+    return;
+  }
+  pushRosette(verts, inds, baseY, 0.14, 0.34, variant === 4 ? 0.44 : 0.32, 3, 0.30, variant * 0.4, 0.76, qx, qy, true);
   pushQuadCard(verts, inds, [0, baseY + 0.16, 0], [1, 0, 0], [0, 0.55, 0.84], 0.30, 0.26, 0.90, qx, qy);
   pushQuadCard(verts, inds, [0, baseY + 0.16, 0], [0, 0, 1], [0.84, 0.55, 0], 0.30, 0.26, 0.90, qx, qy);
 }

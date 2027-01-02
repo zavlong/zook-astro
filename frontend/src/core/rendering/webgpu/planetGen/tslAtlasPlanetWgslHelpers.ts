@@ -9,6 +9,7 @@
  */
 
 import { wgslFn } from 'three/tsl';
+import { typedWgslFn } from '../tslCompat';
 
 type WgslFnIncludeParam = NonNullable<Parameters<typeof wgslFn>[1]>[number];
 
@@ -105,7 +106,7 @@ const atlasVoronoi3DFn = wgslFn(
  * Returns `vec4(biomeCol.rgb, encodedIceOcean)` where:
  *   Wait: callers pass masks directly via companion `wgslEvalSurfaceMasks` for crisp typing.
  */
-export const wgslEvalSurfaceMasks = wgslFn(
+export const wgslEvalSurfaceMasks = typedWgslFn<'vec4'>(
   `
   fn evalSurfaceMasks(
     raw: vec4<f32>,
@@ -140,7 +141,7 @@ export const wgslEvalSurfaceMasks = wgslFn(
   [incOf(atlasSmootherstepFn)]
 );
 
-export const wgslEvalNaturalBiome = wgslFn(
+export const wgslEvalNaturalBiome = typedWgslFn<'vec3'>(
   `
   fn evalNaturalBiome(
     p: vec3<f32>,
@@ -266,7 +267,7 @@ export const wgslEvalNaturalBiome = wgslFn(
  * `surfBits`: (isFlatLandF, isIceF, isOceanF, isStreetF)
  * Returns `vec2(mask, roadTypeF)`.
  */
-export const wgslEvalRoadSegment = wgslFn(`
+export const wgslEvalRoadSegment = typedWgslFn<'vec2'>(`
   fn evalRoadSegment(
     p: vec3<f32>,
     aW: vec4<f32>,
@@ -311,7 +312,7 @@ export const wgslEvalRoadSegment = wgslFn(`
  * `flagsVec`: (cityOkF, portOceanOkF, _pad0, _pad1)
  * Returns `vec4(spMask, spClear, opMask, spRing)`.
  */
-export const wgslEvalCityDistricts = wgslFn(`
+export const wgslEvalCityDistricts = typedWgslFn<'vec4'>(`
   fn evalCityDistricts(
     p: vec3<f32>,
     spaceportVec: vec4<f32>,
@@ -348,7 +349,7 @@ export const wgslEvalCityDistricts = wgslFn(`
  * `meta`: (suburbR, siteSeed, planetSeedF, cDomedF)
  * Returns `vec4(coreMask, suburbMask, domeMask, domeRing)`.
  */
-export const wgslEvalCityCoreSuburb = wgslFn(
+export const wgslEvalCityCoreSuburb = typedWgslFn<'vec4'>(
   `
   fn evalCityCoreSuburb(
     p: vec3<f32>,
@@ -392,7 +393,7 @@ export const wgslEvalCityCoreSuburb = wgslFn(
  * `extra4`: (bestSpRing, bestFloat, bestDome, bestDomeRing)
  * `cfg`: (displayLayerF, cityFloatingMode, _pad0, _pad1)
  */
-export const wgslBlendCityBiome = wgslFn(`
+export const wgslBlendCityBiome = typedWgslFn<'vec3'>(`
   fn blendCityBiome(
     biomeCol: vec3<f32>,
     cityColor: vec3<f32>,
@@ -458,7 +459,7 @@ export const wgslBlendCityBiome = wgslFn(`
  * `mode4`: (displayLayerF, isLandCityOkF, _pad0, _pad1)
  * Returns `vec4(outRgb, encoded)` where `encoded = 0` (none), `1 + m` (agri), `2 + m` (mine), `4 + m` (solar).
  */
-export const wgslEvalRuralOverlay = wgslFn(
+export const wgslEvalRuralOverlay = typedWgslFn<'vec4'>(
   `
   fn evalRuralOverlay(
     biomeCol: vec3<f32>,
@@ -575,7 +576,7 @@ export const wgslEvalRuralOverlay = wgslFn(
 /**
  * Blends road albedo on Satellite/Biomes.
  */
-export const wgslBlendRoadColor = wgslFn(`
+export const wgslBlendRoadColor = typedWgslFn<'vec3'>(`
   fn blendRoadColor(biomeCol: vec3<f32>, roadMask: f32, roadTypeF: f32, displayLayerF: f32) -> vec3<f32> {
     if (roadMask <= 0.02 || displayLayerF >= 1.5) {
       return biomeCol;
@@ -615,7 +616,7 @@ export const wgslBlendRoadColor = wgslFn(`
  * `extra4`: (bestSpRing, bestDomeRing, roadMask, roadTypeF)
  * `cfg4`: (colonyIntensity, nightMask, planetSeedF, ruralEnc)
  */
-export const wgslEvalNightLights = wgslFn(
+export const wgslEvalNightLights = typedWgslFn<'vec3'>(
   `
   fn evalNightLights(
     p: vec3<f32>,
@@ -685,7 +686,7 @@ export const wgslEvalNightLights = wgslFn(
 /**
  * Computes diagnostic layer ramps: 2=Topography, 3=Temperature, 4=Moisture.
  */
-export const wgslEvalDiagLayer = wgslFn(
+export const wgslEvalDiagLayer = typedWgslFn<'vec3'>(
   `
   fn evalDiagLayer(raw: vec4<f32>, seaLevel: f32, hasOceanNow: f32, displayLayerF: f32) -> vec3<f32> {
     let elev = clamp(raw.r, 0.0, 1.0);
@@ -719,7 +720,7 @@ export const wgslEvalDiagLayer = wgslFn(
 /**
  * Applies spherical Hex Tiles (bit 0) and Lat/Lon Graticule (bit 1) overlays.
  */
-export const wgslApplyOverlays = wgslFn(`
+export const wgslApplyOverlays = typedWgslFn<'vec3'>(`
   fn applyOverlays(rgb: vec3<f32>, baseUv: vec2<f32>, p: vec3<f32>, flagsF: f32) -> vec3<f32> {
     var outC = rgb;
     let flags = u32(max(0.0, flagsF) + 0.5);

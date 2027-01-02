@@ -97,6 +97,7 @@ function buildDistrictProbePlan(
   sites: readonly CityPoint[],
   params: PlanetParams,
   palette: Pick<PlanetVisualPalette, 'isNoSurface' | 'isMolten' | 'hasLiquid'>,
+  resolvedRadiusM: number,
   populationTotal?: number,
   designation?: ColonyDesignation
 ): { plan: DistrictProbeDescriptor; topSet: Set<number> } {
@@ -111,6 +112,7 @@ function buildDistrictProbePlan(
   const allDirs: [number, number, number][] = [];
   const hasLiquidWorld =
     palette.hasLiquid && !palette.isNoSurface && !palette.isMolten && params.seaLevel > 0.001;
+  const safeR = Math.max(100_000, resolvedRadiusM);
 
   for (let ci = 0; ci < sites.length; ci++) {
     const city = sites[ci];
@@ -118,8 +120,13 @@ function buildDistrictProbePlan(
     const angleBase = cityHash01(((params.planetSeed >>> 0) ^ Math.imul(ci + 31, 0x9e3779b1)) >>> 0) * Math.PI * 2;
 
     if (topSet.has(ci) && !palette.isNoSurface) {
-      const lo = city.coreRadius * 1.1;
-      const hi = Math.max(lo, city.suburbRadius * 0.85);
+      let lo = city.coreRadius * 1.1;
+      let hi = Math.max(lo, city.suburbRadius * 0.85);
+      if (city.isDomed) {
+        const mainDomeRM = Math.max(220, Math.min(580, city.coreRadius * safeR * 1.1));
+        lo = Math.max(city.coreRadius * 1.45, (mainDomeRM + 175) / safeR);
+        hi = Math.max(lo + 140 / safeR, city.suburbRadius * 1.05);
+      }
       const rSp = city.isFloating
         ? Math.max(lo, Math.min(hi, city.suburbRadius * 0.65))
         : Math.max(lo, Math.min(hi, lo + (hi - lo) * 0.42));
@@ -341,7 +348,7 @@ export async function assignCityDistrictsGpu(
   batchQueryFn: BatchQueryPointsFn
 ): Promise<CityPoint[]> {
   if (sites.length === 0) return [];
-  const { plan, topSet } = buildDistrictProbePlan(sites, params, palette, populationTotal, designation);
+  const { plan, topSet } = buildDistrictProbePlan(sites, params, palette, resolvedRadiusM, populationTotal, designation);
   if (plan.allDirs.length === 0) {
     return assignCityDistrictsFromSamples(sites, plan, topSet, null, params, palette, resolvedRadiusM);
   }

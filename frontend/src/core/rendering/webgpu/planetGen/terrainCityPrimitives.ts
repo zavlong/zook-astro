@@ -133,7 +133,8 @@ export function pushPrism(
   rotRad: number,
   sideMat: number,
   topMat: number = MAT_METAL,
-  smooth = false
+  smooth = false,
+  capTop = true
 ): void {
   for (let i = 0; i < sides; i++) {
     const a0 = rotRad + (i / sides) * Math.PI * 2;
@@ -155,7 +156,7 @@ export function pushPrism(
     } else {
       pushQuad(verts, inds, p00, p10, p11, p01, sideMat);
     }
-    if (r1 > 0.002) {
+    if (capTop && r1 > 0.002) {
       const topC = pushVert(verts, [cx, y1, cz], [0, 1, 0], topMat, y1);
       const ta = pushVert(verts, p01, [0, 1, 0], topMat, y1);
       const tb = pushVert(verts, p11, [0, 1, 0], topMat, y1);

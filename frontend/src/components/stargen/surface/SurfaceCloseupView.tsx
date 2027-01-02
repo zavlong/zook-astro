@@ -9,7 +9,7 @@
 import React, { useRef, useState } from 'react';
 import { Compass, Eye, Footprints, Mountain, Plane, RotateCcw, Sun } from 'lucide-react';
 import type { PlanetaryNebulaData, RealisticPlanetBody } from '../../../core/data/starSystemData';
-import type { RealisticMoon } from '../../../types/astrophysics';
+import type { RealisticMoon, RealisticStarNode } from '../../../types/astrophysics';
 import {
   TerrainViewportCanvas,
   compressSurfaceRadiusM,
@@ -27,6 +27,7 @@ import { Button } from '../../ui';
 export interface SurfaceCloseupViewProps {
   planet: RealisticPlanetBody;
   moon?: RealisticMoon | null;
+  stars?: ReadonlyArray<RealisticStarNode> | null;
   surfaceModel: PlanetarySurfaceModel;
   planetParams: PlanetParams;
   visualPalette: PlanetVisualPalette;
@@ -68,6 +69,7 @@ function headingToCompass(deg: number): string {
 export const SurfaceCloseupView: React.FC<SurfaceCloseupViewProps> = ({
   planet,
   moon,
+  stars = null,
   surfaceModel,
   planetParams,
   visualPalette,
@@ -110,6 +112,7 @@ export const SurfaceCloseupView: React.FC<SurfaceCloseupViewProps> = ({
         ref={canvasHandleRef}
         planet={planet}
         moon={moon}
+        stars={stars}
         params={planetParams}
         palette={visualPalette}
         skyZenithHex={surfaceModel.skyColorHex}
@@ -226,10 +229,12 @@ export const SurfaceCloseupView: React.FC<SurfaceCloseupViewProps> = ({
         />
       </div>
 
-      {/* Subtle control hint */}
+      {/* Subtle control hint (positioned above bottom-center toolbar in full-bleed to avoid top-left HUD overlap) */}
       <div
-        className={`pointer-events-none z-20 px-2 py-1 rounded bg-canvas/55 border border-line/60 font-mono text-[10px] text-ink-2 ${
-          isFullBleed ? 'absolute top-[calc(var(--zk-hud-inset)+var(--zk-toolbar-h)+8px)] left-[var(--zk-hud-inset)]' : 'absolute top-2.5 left-2.5'
+        className={`pointer-events-none z-20 px-2.5 py-0.5 rounded bg-canvas/60 backdrop-blur-sm border border-line/60 font-mono text-[10px] text-ink-2 whitespace-nowrap ${
+          isFullBleed
+            ? 'absolute bottom-[calc(var(--zk-hud-inset)+46px)] left-1/2 -translate-x-1/2'
+            : 'absolute top-2.5 left-2.5'
         }`}
       >
         {cameraMode === 'overview'

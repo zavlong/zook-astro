@@ -32,6 +32,11 @@ import {
   computeOpticalDepthIR,
   evalZeroMeanTempPerturbation,
 } from './planetTemperatureModel';
+import { derivePhysicalAtmosphereColors } from './planetAtmosphereColor';
+import {
+  classifyPlanetBiosphere,
+  type BiosphereFloraTier,
+} from './planetBiosphereClass';
 
 export interface PlanetVisualPalette {
   oceanDeepHex: string;
@@ -42,12 +47,17 @@ export interface PlanetVisualPalette {
   iceHex: string;
   cloudHex: string;
   atmoHex: string;
+  skyZenithHex?: string;
+  skyHorizonHex?: string;
   starColorHex: string;
   defaultCloudCoverage: number;
   atmosphereOpacity: number;
   freezingPointK: number;
   iceCapFrac?: number | null;
   hasBiosphere: boolean;
+  biosphereTier: BiosphereFloraTier;
+  hasTerrestrialFlora: boolean;
+  hasMarineFlora: boolean;
   hasLiquid: boolean;
   isMolten: boolean;
   isNoSurface: boolean;
@@ -102,6 +112,8 @@ export interface GpuPlanetPointSample {
   temperatureK: number;
   moisture: number;
   cloudDensity: number;
+  windE?: number;
+  windN?: number;
 }
 
 function clamp(v: number, lo: number, hi: number): number {
@@ -639,6 +651,24 @@ export function derivePlanetVisualPalette(
     atmoHex = '#d89b44';
   }
 
+  const physAtmo = derivePhysicalAtmosphereColors({
+    pressureBar: info.pressureBar,
+    gases: info.activeBody.gases,
+    starTeff,
+    gravityG: info.gravityG,
+    surfaceTempK: info.tempK,
+    hasLiquid: info.hasLiquid,
+    isGasGiant: info.isGasGiant,
+    isIceGiant: info.isIceGiant,
+    isSupercritical: info.isSupercritical,
+    isMoltenWorld: info.isMolten,
+    sudarskyClass: !info.isMoon ? planet.sudarskyClass : null,
+    solventKey,
+  });
+  atmoHex = physAtmo.atmoHex;
+  const skyZenithHex = physAtmo.skyZenithHex;
+  const skyHorizonHex = physAtmo.skyHorizonHex;
+
   // User custom main palette overrides (never alters planetSeed / continents)
   const cp = moon ? moon.customPalette : planet.customPalette;
   if (cp) {
@@ -679,11 +709,19 @@ export function derivePlanetVisualPalette(
               0.86
             );
 
-  const atmosphereOpacity = info.isNoSurface
-    ? 0.78
-    : info.pressureBar < 0.005
-      ? 0.0
-      : clamp(0.24 + Math.log10(1 + info.pressureBar * 3) * 0.38, 0.2, 0.82);
+  const atmosphereOpacity = physAtmo.atmosphereOpacity;
+  const bioClass = classifyPlanetBiosphere({
+    biosphereRaw: info.hydro?.biosphere,
+    isNoSurface: info.isNoSurface,
+    isMolten: info.isMolten,
+    isIcy: info.isIcy,
+    isVenusianShroud: info.isVenusianShroud,
+    hasLiquid: info.hasLiquid,
+    pressureBar: info.pressureBar,
+    tempK: info.tempK,
+    freezingPointK,
+    solventKey,
+  });
 
   return {
     oceanDeepHex,
@@ -694,12 +732,17 @@ export function derivePlanetVisualPalette(
     iceHex,
     cloudHex,
     atmoHex,
+    skyZenithHex,
+    skyHorizonHex,
     starColorHex,
     defaultCloudCoverage,
     atmosphereOpacity,
     freezingPointK,
     iceCapFrac,
-    hasBiosphere: info.hasBiosphere,
+    hasBiosphere: bioClass.hasBiosphere,
+    biosphereTier: bioClass.tier,
+    hasTerrestrialFlora: bioClass.hasTerrestrialFlora,
+    hasMarineFlora: bioClass.hasMarineFlora,
     hasLiquid: info.hasLiquid,
     isMolten: info.isMolten,
     isNoSurface: info.isNoSurface,
@@ -830,7 +873,7 @@ export function classifyBiomeFromGpuSample(
     };
   }
 
-  if (palette.hasBiosphere && alt < 0.72) {
+  if (palette.hasTerrestrialFlora && alt < 0.72) {
     if (dT >= 58) {
       if (sample.moisture >= 0.15 && alt < 0.62) {
         return {
@@ -879,7 +922,7 @@ export function classifyBiomeFromGpuSample(
         featureName: 'Savanna Plains',
       };
     }
-    if (sample.moisture >= 0.15 && alt < 0.62) {
+    if (dT > 2 && sample.moisture >= 0.15 && alt < 0.62) {
       return {
         biome: dT < 10 ? 'Subarctic Shrubland' : 'Chaparral Shrubland',
         biomeColor: palette.landLowHex,
@@ -887,6 +930,13 @@ export function classifyBiomeFromGpuSample(
         featureName: 'Scrub Basin',
       };
     }
+  } else if (palette.biosphereTier === 'microbial' && dT > 2 && dT < 74 && sample.moisture >= 0.22 && alt < 0.55) {
+    return {
+      biome: 'Microbial Crust / Algal Mat',
+      biomeColor: palette.landLowHex,
+      isOcean: false,
+      featureName: 'Biofilm Basin',
+    };
   }
 
   if (sample.moisture < 0.26) {

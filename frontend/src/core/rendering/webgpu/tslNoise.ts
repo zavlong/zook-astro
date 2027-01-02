@@ -22,15 +22,14 @@ import {
   vec4,
   float,
 } from 'three/tsl';
-import type { ShaderNodeObject } from 'three/tsl';
 import type Node from 'three/src/nodes/core/Node.js';
 
-export type TSLNode = ShaderNodeObject<Node>;
+export type TSLNode<T = unknown> = Node<T>;
 
 /**
  * Fast 2D -> float hash matching legacy GLSL `hash21`.
  */
-export const tslHash21 = Fn(([pIn]: [TSLNode]) => {
+export const tslHash21 = Fn(([pIn]: [Node<'vec2'>]) => {
   const p = fract(vec2(pIn).mul(vec2(123.34, 456.21))).toVar();
   p.addAssign(dot(p, p.add(45.32)));
   return fract(p.x.mul(p.y));
@@ -39,7 +38,7 @@ export const tslHash21 = Fn(([pIn]: [TSLNode]) => {
 /**
  * Fast 3D -> float hash matching legacy GLSL `hash31` / `hash13`.
  */
-export const tslHash31 = Fn(([pIn]: [TSLNode]) => {
+export const tslHash31 = Fn(([pIn]: [Node<'vec3'>]) => {
   const p = fract(vec3(pIn).mul(0.1031)).toVar();
   p.addAssign(dot(p, p.zyx.add(31.32)));
   return fract(p.x.add(p.y).mul(p.z));
@@ -48,7 +47,7 @@ export const tslHash31 = Fn(([pIn]: [TSLNode]) => {
 /**
  * Smooth cubic 2D value noise in [0, 1].
  */
-export const tslValueNoise2D = Fn(([pIn]: [TSLNode]) => {
+export const tslValueNoise2D = Fn(([pIn]: [Node<'vec2'>]) => {
   const p = vec2(pIn);
   const i = floor(p);
   const f = fract(p);
@@ -63,7 +62,7 @@ export const tslValueNoise2D = Fn(([pIn]: [TSLNode]) => {
 /**
  * Smooth cubic 3D value noise in [0, 1].
  */
-export const tslValueNoise3D = Fn(([pIn]: [TSLNode]) => {
+export const tslValueNoise3D = Fn(([pIn]: [Node<'vec3'>]) => {
   const p = vec3(pIn);
   const i = floor(p);
   const f = fract(p);
@@ -89,7 +88,7 @@ export const tslValueNoise3D = Fn(([pIn]: [TSLNode]) => {
 /**
  * Rotates a 2D vector by the classic fBm octave matrix [[0.8, 0.6], [-0.6, 0.8]].
  */
-function rotateOctave2D(p: TSLNode, scale: number): TSLNode {
+function rotateOctave2D(p: Node<'vec2'>, scale: number): Node<'vec2'> {
   const rx = p.x.mul(0.8).sub(p.y.mul(0.6));
   const ry = p.x.mul(0.6).add(p.y.mul(0.8));
   return vec2(rx, ry).mul(scale);
@@ -98,7 +97,7 @@ function rotateOctave2D(p: TSLNode, scale: number): TSLNode {
 /**
  * 4-octave rotated 2D fBm matching `cloudBillboard3D` & relativistic jet shaders.
  */
-export const tslFbm2D = Fn(([pIn]: [TSLNode]) => {
+export const tslFbm2D = Fn(([pIn]: [Node<'vec2'>]) => {
   const p0 = vec2(pIn);
   const p1 = rotateOctave2D(p0, 2.05);
   const p2 = rotateOctave2D(p1, 2.05);
@@ -114,7 +113,7 @@ export const tslFbm2D = Fn(([pIn]: [TSLNode]) => {
 /**
  * 5-octave rotated 2D fBm matching relativistic black-hole accretion disk detail.
  */
-export const tslFbm2D5 = Fn(([pIn]: [TSLNode]) => {
+export const tslFbm2D5 = Fn(([pIn]: [Node<'vec2'>]) => {
   const p0 = vec2(pIn);
   const p1 = rotateOctave2D(p0, 2.04);
   const p2 = rotateOctave2D(p1, 2.04);
@@ -133,7 +132,7 @@ export const tslFbm2D5 = Fn(([pIn]: [TSLNode]) => {
  * Fast 3-octave 3D fBm for high-FPS real-time Orrery stars & planets.
  * Cuts WGSL shader compile size and ALU cost ~25–35% vs 4-octave fBm.
  */
-export const tslFbm3D3 = Fn(([pIn]: [TSLNode]) => {
+export const tslFbm3D3 = Fn(([pIn]: [Node<'vec3'>]) => {
   const shift = vec3(13.1, 7.7, 5.3);
   const p0 = vec3(pIn);
   const p1 = p0.mul(2.07).add(shift);
@@ -148,7 +147,7 @@ export const tslFbm3D3 = Fn(([pIn]: [TSLNode]) => {
 /**
  * 4-octave 3D fBm matching stellar, planetary, brown-dwarf, and planetary-nebula shaders.
  */
-export const tslFbm3D = Fn(([pIn]: [TSLNode]) => {
+export const tslFbm3D = Fn(([pIn]: [Node<'vec3'>]) => {
   const shift = vec3(13.1, 7.7, 5.3);
   const p0 = vec3(pIn);
   const p1 = p0.mul(2.07).add(shift);
@@ -162,19 +161,19 @@ export const tslFbm3D = Fn(([pIn]: [TSLNode]) => {
     .add(tslValueNoise3D(p3).mul(0.0625));
 });
 
-const permute4 = Fn(([xIn]: [TSLNode]) => {
+const permute4 = Fn(([xIn]: [Node<'vec4'>]) => {
   const x = vec4(xIn);
   return mod(x.mul(34.0).add(1.0).mul(x), 289.0);
 });
 
-const taylorInvSqrt4 = Fn(([rIn]: [TSLNode]) => {
+const taylorInvSqrt4 = Fn(([rIn]: [Node<'vec4'>]) => {
   return float(1.79284291400159).sub(vec4(rIn).mul(0.85373472095314));
 });
 
 /**
  * 3D Ashima/Gustavson Simplex Noise in [-1, 1], matching `StarShaderMaterial.ts`.
  */
-export const tslSimplex3D = Fn(([vIn]: [TSLNode]) => {
+export const tslSimplex3D = Fn(([vIn]: [Node<'vec3'>]) => {
   const v = vec3(vIn);
   const C = vec2(1.0 / 6.0, 1.0 / 3.0);
   const D = vec4(0.0, 0.5, 1.0, 2.0);

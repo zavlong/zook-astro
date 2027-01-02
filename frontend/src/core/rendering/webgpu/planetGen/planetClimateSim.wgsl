@@ -309,8 +309,21 @@ fn cs_init_flow(@builtin(global_invocation_id) gid: vec3<u32>) {
   wE = wE * drag;
   wN = wN * drag;
 
+  // Gate surface wind by atmospheric presence, thermal drive, and exposed ridge acceleration
+  let atmoWindGate = smoothstep(0.002, 0.06, sim.simMeta.w);
+  let thermalDrive = clamp(0.68 + 0.52 * (sim.atmoMeta.y / 0.45), 0.58, 1.32);
+  let ridgeExpose = 1.0 + clamp(gradAltMag * 0.025, 0.0, 0.22) * smoothstep(0.6, 3.5, altKm);
+  wE = wE * atmoWindGate * thermalDrive * ridgeExpose;
+  wN = wN * atmoWindGate * thermalDrive * ridgeExpose;
+  let wMagFinal = sqrt(wE * wE + wN * wN);
+  if (wMagFinal > 1.65) {
+    let clampScale = 1.65 / wMagFinal;
+    wE = wE * clampScale;
+    wN = wN * clampScale;
+  }
+
   // Scale orographic slope in physical km/rad units (550 km finite diff: plains ~0.08, mountains ~0.9-1.5)
-  let oroSlope = clamp(rawOro * 0.014, -1.6, 1.6) * (0.35 + 0.65 * sim.simMeta.w);
+  let oroSlope = clamp(rawOro * atmoWindGate * 0.014, -1.6, 1.6) * (0.35 + 0.65 * sim.simMeta.w);
 
   // Surface ocean gyre currents (Ekman drift + coastal deflection -> western warm / eastern cold currents)
   var cE: f32 = 0.0;
@@ -490,15 +503,17 @@ fn cs_step_atmosphere(@builtin(global_invocation_id) gid: vec3<u32>) {
     pSoil = selfA.z;
   }
 
-  // 1. Air Temperature: maritime SST coupling + mild continentality + bounded Foehn/latent equilibrium
+  // 1. Air Temperature: maritime SST coupling + mild continentality + bounded Foehn/latent/wind-chill equilibrium
+  let windSpeedNorm = length(vec2<f32>(wE, wN));
   let upSlope = max(0.0, oroSlope);
   let downSlope = max(0.0, -oroSlope);
   let dampRel = clamp(sim.atmoMeta.y / 0.45, 0.0, 1.35);
   let foehnWarmK = clamp(downSlope * 5.0 * pScale, 0.0, 10.0) * dampRel;
   let latentK = clamp(min(qVap, 0.9) * upSlope * 1.8 * pScale, 0.0, 3.5) * dampRel;
+  let windChillK = clamp(smoothstep(0.45, 1.35, windSpeedNorm) * smoothstep(0.5, 3.8, altKm) * 4.5 * pScale, 0.0, 5.5) * dampRel;
   let targetOceanT = select(tRad, sstK, hasSea);
   let contShift = (tRad - sim.planet.eqTemp) * 0.08 * landMask;
-  let targetLandT = tRad + contShift + foehnWarmK + latentK;
+  let targetLandT = tRad + contShift + foehnWarmK + latentK - windChillK;
   let relaxT = select(0.28, 0.22, landMask > 0.5);
   tAir = clamp(mix(tAir, mix(targetOceanT, targetLandT, landMask), relaxT), 15.0, 4200.0);
 
@@ -533,11 +548,13 @@ fn cs_step_atmosphere(@builtin(global_invocation_id) gid: vec3<u32>) {
   );
 
   if (hasSea && landMask < 0.5) {
-    // Warm poleward currents supercharge winds; cold upwelling currents starve onshore moisture
+    // Warm poleward currents & brisk winds supercharge evaporation; cold upwelling starves onshore moisture
     let seaIcePenalty = select(0.35, 1.0, sstK > sim.planet.eqTemp * 0.78 || sstK > 268.0);
     let currentEvapGain = mix(0.40, 1.35, clamp(sstAnom * 0.08 + 0.5, 0.0, 1.0));
-    let evapTarget = clamp(currentEvapGain * qSat, 0.08, 2.0);
-    let evapRate = mix(0.35, 0.62, clamp(sstAnom * 0.06 + 0.5, 0.0, 1.0)) * pScale * seaIcePenalty;
+    let windEvapFac = clamp(0.45 + 0.68 * windSpeedNorm, 0.30, 1.42);
+    let windEvapTargetFac = clamp(0.76 + 0.28 * windSpeedNorm, 0.65, 1.18);
+    let evapTarget = clamp(currentEvapGain * windEvapTargetFac * qSat, 0.08, 2.0);
+    let evapRate = mix(0.35, 0.62, clamp(sstAnom * 0.06 + 0.5, 0.0, 1.0)) * windEvapFac * pScale * seaIcePenalty;
     qVap = mix(qVap, evapTarget, clamp(evapRate, 0.08, 0.78));
   } else {
     // Land wind-fetch transport: offshore winds and cold eastern-boundary currents suppress coastal moisture
@@ -563,17 +580,19 @@ fn cs_step_atmosphere(@builtin(global_invocation_id) gid: vec3<u32>) {
   let convDeplete = 1.0 - clamp(conv * 0.035, 0.0, 0.09);
   qVap = clamp(qVap * oroDeplete * convDeplete - petDry * 0.10, 0.015, 2.0);
 
-  // 4. Soil Moisture Equilibrium driven directly by wind-advected humidity, precipitation & Hadley PET
+  // 4. Soil Moisture Equilibrium driven directly by wind-advected humidity, precipitation, desiccation & Hadley PET
   let humidSupply = clamp(qVap / max(0.35, qSat * 0.85), 0.0, 1.25);
+  let windDryLand = smoothstep(0.55, 1.35, windSpeedNorm) * (1.0 - clamp(humidSupply, 0.0, 1.0)) * 0.16 * landMask * pScale;
   let moistBias = sim.planet.moistureBias * 0.35;
   let targetSoil = clamp(
-    0.06 + humidSupply * 0.50 + rainOut * 0.36 - subsideDry * 0.38 - petDry * 0.42 - coldCoastSuppress * 0.36 - downSlope * 0.34 + moistBias,
+    0.06 + humidSupply * 0.50 + rainOut * 0.36 - subsideDry * 0.38 - petDry * 0.42 - coldCoastSuppress * 0.36 - downSlope * 0.34 - windDryLand + moistBias,
     0.02,
     0.98
   );
   let finalSoil = mix(clamp(mix(pSoil, targetSoil, 0.30), 0.02, 0.98), 1.0, (1.0 - landMask) * select(0.0, 1.0, hasSea));
+  let windCloudBoost = clamp((windSpeedNorm - 0.65) * 0.10, 0.0, 0.09) * clamp(humidSupply, 0.0, 1.0);
   let cloudForcing = clamp(
-    0.34 + rainOut * 0.48 + max(0.0, conv) * 0.28 - subsideDry * 0.40 - downSlope * 0.24,
+    0.34 + rainOut * 0.48 + max(0.0, conv) * 0.28 - subsideDry * 0.40 - downSlope * 0.24 + windCloudBoost,
     0.0,
     1.0
   );

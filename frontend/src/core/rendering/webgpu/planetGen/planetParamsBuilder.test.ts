@@ -281,8 +281,41 @@ describe('Stage 3 unified planet params builder, cube-sphere & TSL atlas materia
     expect(ammonia.landHighHex).toBe('#806756');
     expect(ammonia.iceHex).toBe('#e4e7ec');
     expect(ammonia.cloudHex).toBe('#dcd6cf');
-    expect(ammonia.atmoHex).toBe('#b67352');
+    expect(ammonia.atmoHex).toMatch(/^#[0-9a-f]{6}$/i);
+    const nh3N = parseInt(ammonia.atmoHex.slice(1), 16);
+    expect((nh3N >> 16) & 255).toBeGreaterThan(nh3N & 255);
     expect(ammonia.freezingPointK).toBe(195);
+  });
+
+  it('shifts palette atmosphere colors by host star spectral type, pressure, and composition', () => {
+    const earthG = derivePlanetVisualPalette(EARTH_LIKE_BODY, null, null, [
+      { label: 'A', spectralType: 'G2V', Teff: 5778, colorHex: '#fff4e6' } as never,
+    ]);
+    const earthM = derivePlanetVisualPalette(EARTH_LIKE_BODY, null, null, [
+      { label: 'A', spectralType: 'M4V', Teff: 3100, colorHex: '#ff8a5b' } as never,
+    ]);
+    const earthA = derivePlanetVisualPalette(EARTH_LIKE_BODY, null, null, [
+      { label: 'A', spectralType: 'A2V', Teff: 8800, colorHex: '#cad8ff' } as never,
+    ]);
+    expect(earthM.skyZenithHex).not.toBe(earthG.skyZenithHex);
+    expect(earthG.skyZenithHex).not.toBe(earthA.skyZenithHex);
+
+    const thin = derivePlanetVisualPalette({ ...EARTH_LIKE_BODY, pressureBar: 0.08 });
+    const dense = derivePlanetVisualPalette({ ...EARTH_LIKE_BODY, pressureBar: 12.0 });
+    expect(thin.skyZenithHex).not.toBe(dense.skyZenithHex);
+    expect(dense.atmosphereOpacity).toBeGreaterThan(thin.atmosphereOpacity);
+
+    const dryCo2 = derivePlanetVisualPalette({
+      ...EARTH_LIKE_BODY,
+      gases: { CO2: 0.95, N2: 0.05 },
+      hydrosphere: null,
+    } as unknown as RealisticPlanetBody);
+    const ch4Rich = derivePlanetVisualPalette({
+      ...EARTH_LIKE_BODY,
+      gases: { H2: 0.72, He: 0.16, CH4: 0.12 },
+    } as unknown as RealisticPlanetBody);
+    expect(dryCo2.atmoHex).not.toBe(earthG.atmoHex);
+    expect(ch4Rich.atmoHex).not.toBe(dryCo2.atmoHex);
   });
 
   it('builds seamless 6-face cube-sphere geometry with unit normals and aFace in 0..5', () => {

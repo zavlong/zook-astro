@@ -445,7 +445,13 @@ export class PlanetClimateSim {
 
     const baseLayer = slot * 6;
     const hasSea = planet.seaLevel > 0.001 ? 1.0 : 0.0;
-    const pressureScale = Math.max(0.0, Math.min(1.0, planet.lapseRate / 42.0));
+    const pressureScale =
+      pressureBar <= 0.0005
+        ? 0.0
+        : Math.max(
+            Math.min(1.0, pressureBar / 0.35),
+            Math.max(0.0, Math.min(1.0, planet.lapseRate / 42.0))
+          );
     const denseAtmo = Math.max(0.0, Math.min(1.0, Math.log10(1.0 + pressureBar) / 2.0));
 
     packPlanetParams(planet, this.paramsStaging);

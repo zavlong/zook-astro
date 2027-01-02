@@ -31,11 +31,17 @@ import {
   createTSLFallbackPlanetMaterial,
   createTSLPlanetAtmosphereMaterial,
   createTSLPlanetRingMaterial,
+  createTSLVolumetricGlobeCloudsMaterial,
   createTSLVoronoiOverlayMaterial,
+  VOLUMETRIC_CLOUD_R_OUTER,
+  deriveMagnetosphericAurora,
   encodeRuralIntensity,
   getLoadedCustomAlbedoTexture,
+  GslGlobeController,
+  reportSplatTelemetry,
   resolveColonyCityPlacementMode,
   resolveColonyEconomyProfile,
+  resolveSplatBudget,
   useCustomSurfaceMapsVersion,
   type ColonyCitySite,
   type GlobeVoronoiSiteData,
@@ -43,6 +49,11 @@ import {
   type PlanetVisualPalette,
   type RoadSegment,
 } from '../../../../core/rendering/webgpu';
+import { useGraphicsSettings, type VolumetricSplatsMode } from '../../../../core/rendering/graphicsSettings';
+import {
+  resolveOrbitalSecondaryStar,
+  type LightingScenario,
+} from '../../../../core/rendering/webgpu/planetGen';
 import { useRendererPlanetAtlas } from '../../rendering/orrerySurfaceSource';
 import {
   SurfaceGlobeCityOverlay,
@@ -86,6 +97,14 @@ export interface SurfaceGlobe3DProps {
   disableGlobalRural?: boolean;
   rtsControlMode?: boolean;
   active?: boolean;
+  /** Optional override forcing classic shells (`false`), hybrid (`true`/`'hybrid'`), or full surface surfels (`'full'`). */
+  forceVolumetricSplats?: boolean | VolumetricSplatsMode;
+  /** Optional override for magnetospheric polar aurora curtain intensity (`0` off, `0..2` HDR radiance). */
+  auroraIntensity?: number;
+  /** Optional gas-giant atmospheric chemistry archetype (`0`=Jupiter, `1`=Saturn, `2`=Ice Giant, `3`=Hot Jupiter). */
+  gasGiantStyle?: number;
+  /** Optional lighting showcase scenario (`'auto' | 'binary' | 'ringed-moon'`). */
+  lightingScenario?: LightingScenario;
   onHoverCoords?: (coords: { lat: number; lon: number } | null) => void;
   onSelectCoords: (coords: { lat: number; lon: number }) => void;
   onDoubleClickCoords: (coords: { lat: number; lon: number }) => void;
@@ -206,18 +225,42 @@ interface GlobeSceneProps extends Omit<SurfaceGlobe3DProps, 'className'> {
 const SurfaceGlobeScene: React.FC<GlobeSceneProps> = ({
   planet, moon, zone, stars, planetParams, visualPalette,
   displayLayer, cloudCoverage, overlayFlags,
-  selectedCoords, lightingPreset, autoSpin, colonyDesignation, colonyPopulation, colonyPhenotypeId, empireColor, citySites, roadSegments, interCityRoadCount = 0, planetRadiusM = 637_100, customOverlayTexture = null, voronoiSites = null, showVoronoiBorders = true, useEarthRegions = false, disableGlobalRural = false, rtsControlMode = false, active,
+  selectedCoords, lightingPreset, autoSpin, colonyDesignation, colonyPopulation, colonyPhenotypeId, empireColor, citySites, roadSegments, interCityRoadCount = 0, planetRadiusM = 637_100, customOverlayTexture = null, voronoiSites = null, showVoronoiBorders = true, useEarthRegions = false, disableGlobalRural = false, rtsControlMode = false, forceVolumetricSplats, auroraIntensity, gasGiantStyle, lightingScenario = 'auto', active,
   markerSpecs, markerDomRefs,
   onHoverCoords, onSelectCoords, onDoubleClickCoords, onUserInteract,
 }) => {
   const spinGroupRef = useRef<THREE.Group | null>(null);
   const planetMeshRef = useRef<THREE.Mesh | null>(null);
   const cloudMeshRef = useRef<THREE.Mesh | null>(null);
+  const gfx = useGraphicsSettings();
+  const splatMode: VolumetricSplatsMode =
+    forceVolumetricSplats === undefined
+      ? gfx.globeVolumetricSplats
+      : typeof forceVolumetricSplats === 'boolean'
+        ? forceVolumetricSplats
+          ? 'hybrid'
+          : 'off'
+        : forceVolumetricSplats;
+  const useSplatClouds = splatMode !== 'off';
+  const useFullPlanetSplats = splatMode === 'full';
   const pointerDownRef = useRef<{ x: number; y: number } | null>(null);
   const lastTapRef = useRef<number>(0);
 
   const gl = useThree((s) => s.gl);
+  const scene = useThree((s) => s.scene);
   const isWebGpu = (gl as { backend?: { isWebGPUBackend?: boolean } })?.backend?.isWebGPUBackend === true;
+  const gslControllerRef = useRef<GslGlobeController | null>(null);
+  const gslLightDirRef = useRef(LIGHTING_SUN_POSITIONS.dayside.clone());
+  const gslLightDir2Ref = useRef(new THREE.Vector3(0, 1, 0));
+  const gslStarCol2Ref = useRef(new THREE.Vector3(0, 0, 0));
+  const gslRingParamsRef = useRef(new THREE.Vector4(0, 0, 0, 0));
+  const gslRingAxisRef = useRef(new THREE.Vector3(0, 1, 0));
+  const gslCityColorRef = useRef(new THREE.Color('#ffcf75'));
+  const lastAtlasLayersRef = useRef<readonly [number, number, number, number, number, number] | null>(null);
+  const cloudDriftYRef = useRef<number>(0);
+  const cloudTimeRef = useRef<number>(0);
+  const [gslSurfaceReady, setGslSurfaceReady] = useState(false);
+  const [gslGasGiantReady, setGslGasGiantReady] = useState(false);
   const rendererAtlas = useRendererPlanetAtlas(36);
   const customMaps = (moon ? moon.customSurfaceMaps : planet.customSurfaceMaps) ?? null;
   const customMapsVer = useCustomSurfaceMapsVersion(customMaps);
@@ -301,6 +344,105 @@ const SurfaceGlobeScene: React.FC<GlobeSceneProps> = ({
   }, [rendererAtlas, visualPalette.isNoSurface]);
   useEffect(() => () => cloudAtlasHandle?.dispose(), [cloudAtlasHandle]);
 
+  const volumetricCloudHandle = useMemo(() => {
+    if (visualPalette.isNoSurface) return null;
+    return createTSLVolumetricGlobeCloudsMaterial({
+      atlasTexture: rendererAtlas?.threeTexture ?? null,
+      params: planetParams,
+      palette: visualPalette,
+      cloudCoverage,
+      hasAtlas: false,
+      isWorldLight: true,
+      lightDir: LIGHTING_SUN_POSITIONS.dayside,
+      solidRadius: 1.001,
+      steps: 18,
+    });
+  }, [rendererAtlas, visualPalette.isNoSurface]);
+  useEffect(() => () => volumetricCloudHandle?.dispose(), [volumetricCloudHandle]);
+
+  useEffect(() => {
+    volumetricCloudHandle?.applyBody(planetParams, visualPalette);
+  }, [volumetricCloudHandle, planetParams, visualPalette]);
+
+  const splatBudget = useMemo(
+    () =>
+      resolveSplatBudget(
+        {
+          terrainDetail: gfx.terrainDetail,
+          cloudsQuality: gfx.cloudsQuality,
+          volumetricSplats: splatMode,
+          splatCountTarget: gfx.splatCountTarget,
+          splatSizeScale: gfx.splatSizeScale,
+        },
+        isWebGpu ? 'webgpu' : 'webgl2'
+      ),
+    [gfx.terrainDetail, gfx.cloudsQuality, gfx.splatCountTarget, gfx.splatSizeScale, splatMode, isWebGpu]
+  );
+
+  // Unified `gaussian-splat-lite` Orbital Globe controller (WebGPU + WebGL2 fallback).
+  useEffect(() => {
+    const spinGroup = spinGroupRef.current;
+    if (!spinGroup || !gl) return;
+    if ('initialized' in gl && !(gl as { initialized?: boolean }).initialized) return;
+    const controller = new GslGlobeController({
+      renderer: gl as unknown as ConstructorParameters<typeof GslGlobeController>[0]['renderer'],
+      scene,
+      spinGroup,
+      isWebGpu,
+      atlasTexture: rendererAtlas?.threeTexture ?? null,
+      radius: PLANET_RADIUS,
+      onSurfaceReadyChange: setGslSurfaceReady,
+      onGasGiantReadyChange: setGslGasGiantReady,
+    });
+    gslControllerRef.current = controller;
+    if (lastAtlasLayersRef.current) {
+      controller.applyAtlasLayers(lastAtlasLayersRef.current, planetParamsRef.current, visualPalette);
+    }
+    return () => {
+      gslControllerRef.current = null;
+      setGslSurfaceReady(false);
+      setGslGasGiantReady(false);
+      controller.dispose();
+    };
+  }, [gl, scene, isWebGpu]);
+
+  useEffect(() => {
+    gslControllerRef.current?.setAtlasTexture(rendererAtlas?.threeTexture ?? null);
+  }, [rendererAtlas]);
+
+  const effectiveAurora = useMemo(
+    () => deriveMagnetosphericAurora(planet, moon, planetParams, visualPalette, auroraIntensity),
+    [auroraIntensity, planet, moon, planetParams, visualPalette]
+  );
+
+  useEffect(() => {
+    const activeLight = isTidallyLocked
+      ? gslLightDirRef.current.set(Math.sin(lockedBaseRotY) * 30, 0, Math.cos(lockedBaseRotY) * 30)
+      : gslLightDirRef.current.copy(sunPos);
+    gslControllerRef.current?.updateConfig({
+      splatMode,
+      globeSurfaceSplats: splatBudget.globeSurfaceSplats,
+      globeCloudSplats: splatBudget.globeCloudSplats,
+      splatSizeScale: gfx.splatSizeScale,
+      cloudCoverage,
+      displayLayer,
+      dofEnabled: gfx.splatDof,
+      params: planetParams,
+      palette: visualPalette,
+      lightDir: activeLight,
+      auroraIntensity: effectiveAurora.intensity,
+      auroraConfig: effectiveAurora,
+      gasGiantStyle,
+    });
+    reportSplatTelemetry({
+      globeCloudSplats: 0,
+      globeSurfaceSplats:
+        useFullPlanetSplats || (useSplatClouds && visualPalette.isNoSurface)
+          ? Math.max(splatBudget.globeSurfaceSplats, visualPalette.isNoSurface ? 240_000 : 0)
+          : 0,
+    });
+  }, [splatMode, splatBudget.globeCloudSplats, splatBudget.globeSurfaceSplats, gfx.splatSizeScale, gfx.splatDof, cloudCoverage, displayLayer, planetParams, visualPalette, sunPos, isTidallyLocked, lockedBaseRotY, useSplatClouds, useFullPlanetSplats, effectiveAurora, gasGiantStyle]);
+
   const hasVoronoiSites = Boolean(voronoiSites && voronoiSites.length > 0);
   const hasRuralTiles = useMemo(
     () => Boolean(voronoiSites?.some((s) => (s.ruralKind ?? 0) > 0)),
@@ -336,8 +478,11 @@ const SurfaceGlobeScene: React.FC<GlobeSceneProps> = ({
       pin: true,
       force,
     });
+    lastAtlasLayersRef.current = ensured.layers;
     atlasHandle.applyAtlasLayers(ensured.layers, ensured.params, ensured.palette);
     cloudAtlasHandle?.applyAtlasLayers?.(ensured.layers, ensured.params, ensured.palette);
+    volumetricCloudHandle?.applyAtlasLayers(ensured.layers, ensured.params, ensured.palette);
+    gslControllerRef.current?.applyAtlasLayers(ensured.layers, ensured.params, ensured.palette);
     voronoiHandle?.applyAtlasLayers(
       ensured.layers,
       ensured.params.seaLevel,
@@ -348,7 +493,7 @@ const SurfaceGlobeScene: React.FC<GlobeSceneProps> = ({
     return () => {
       rendererAtlas.unpinBodyRootTiles(seed);
     };
-  }, [rendererAtlas, atlasHandle, cloudAtlasHandle, voronoiHandle, planet, moon, zone, stars, planetParams.planetSeed, customMaps?.heightmapUrl, customMapsVer]);
+  }, [rendererAtlas, atlasHandle, cloudAtlasHandle, volumetricCloudHandle, voronoiHandle, planet, moon, zone, stars, planetParams.planetSeed, customMaps?.heightmapUrl, customMapsVer]);
 
   // Instant <1 ms uniform-only switches (zero dispose, zero shader recompile).
   useEffect(() => {
@@ -357,11 +502,21 @@ const SurfaceGlobeScene: React.FC<GlobeSceneProps> = ({
 
   useEffect(() => {
     const cov = visualPalette.isNoSurface ? 0 : cloudCoverage;
-    if (atlasHandle) atlasHandle.uniforms.cloudCoverage.value = cov;
+    const shadowOn = useSplatClouds && displayLayer === 0 && !visualPalette.isNoSurface && cov > 0.005 ? 1.0 : 0.0;
+    const cloudSteps = gfx.cloudsQuality === 'low' ? 12 : gfx.terrainDetail === 'ultra' ? 24 : 18;
+    if (atlasHandle) {
+      atlasHandle.uniforms.cloudCoverage.value = cov;
+      atlasHandle.uniforms.cloudShadowEnabled.value = shadowOn;
+    }
     if (fallbackHandle) fallbackHandle.uniforms.cloudCoverage.value = cov;
     if (cloudAtlasHandle) cloudAtlasHandle.uniforms.cloudCoverage.value = cov;
     if (cloudFallbackHandle) cloudFallbackHandle.uniforms.cloudCoverage.value = cov;
-  }, [atlasHandle, fallbackHandle, cloudAtlasHandle, cloudFallbackHandle, visualPalette.isNoSurface, cloudCoverage]);
+    if (volumetricCloudHandle) {
+      volumetricCloudHandle.uniforms.cloudCoverage.value = cov;
+      volumetricCloudHandle.uniforms.solidRadius.value = useFullPlanetSplats ? 1.008 : 1.001;
+      volumetricCloudHandle.uniforms.steps.value = cloudSteps;
+    }
+  }, [atlasHandle, fallbackHandle, cloudAtlasHandle, cloudFallbackHandle, volumetricCloudHandle, visualPalette.isNoSurface, cloudCoverage, useSplatClouds, useFullPlanetSplats, displayLayer, gfx.cloudsQuality, gfx.terrainDetail]);
 
   useEffect(() => {
     if (atlasHandle) atlasHandle.uniforms.overlayFlags.value = overlayFlags >>> 0;
@@ -463,6 +618,7 @@ const SurfaceGlobeScene: React.FC<GlobeSceneProps> = ({
         isNoSurface: visualPalette.isNoSurface,
       };
       atlasHandle.uniforms.colonyIntensity.value = 0.0;
+      gslControllerRef.current?.applyColonyLights(0.0);
       return;
     }
     lastSettlementRef.current = {
@@ -484,6 +640,8 @@ const SurfaceGlobeScene: React.FC<GlobeSceneProps> = ({
       const cfg = getColonyCityLightConfig(colonyDesignation, empireColor);
       atlasHandle.uniforms.colonyIntensity.value = cfg.intensity;
       atlasHandle.uniforms.cityColor.value.setRGB(cfg.rgb[0], cfg.rgb[1], cfg.rgb[2]);
+      gslCityColorRef.current.setRGB(cfg.rgb[0], cfg.rgb[1], cfg.rgb[2]);
+      gslControllerRef.current?.applyColonyLights(cfg.intensity, gslCityColorRef.current);
       const fMode = cityPlacementModeToFloat(
         resolveColonyCityPlacementMode(planetParams, visualPalette)
       );
@@ -496,6 +654,7 @@ const SurfaceGlobeScene: React.FC<GlobeSceneProps> = ({
       atlasHandle.applyCitySites(citySites ?? [], fMode, popF, mineD, roadSegments, interCityRoadCount, planetRadiusM);
     } else {
       atlasHandle.uniforms.colonyIntensity.value = 0.0;
+      gslControllerRef.current?.applyColonyLights(0.0);
       atlasHandle.applyCitySites([], 0, 0);
     }
   }, [atlasHandle, colonyDesignation, colonyPopulation, colonyPhenotypeId, empireColor, citySites, roadSegments, interCityRoadCount, planetRadiusM, disableGlobalRural, planetParams, visualPalette]);
@@ -505,21 +664,47 @@ const SurfaceGlobeScene: React.FC<GlobeSceneProps> = ({
       spinGroupRef.current.rotation.y = lockedBaseRotY;
     }
     const rotY = isTidallyLocked ? lockedBaseRotY : 0;
+    if (cloudMeshRef.current) cloudMeshRef.current.rotation.y = 0;
+    cloudDriftYRef.current = 0;
+    gslControllerRef.current?.resetCloudDrift();
     if (isTidallyLocked) {
-      if (atlasHandle) atlasHandle.uniforms.lightDir.value.set(Math.sin(rotY) * 30, 0, Math.cos(rotY) * 30);
-      if (fallbackHandle) fallbackHandle.uniforms.lightDir.value.set(Math.sin(rotY) * 30, 0, Math.cos(rotY) * 30);
-      if (cloudAtlasHandle) cloudAtlasHandle.uniforms.lightDir.value.set(Math.sin(rotY) * 30, 0, Math.cos(rotY) * 30);
-      if (cloudFallbackHandle) cloudFallbackHandle.uniforms.lightDir.value.set(Math.sin(rotY) * 30, 0, Math.cos(rotY) * 30);
-      if (voronoiHandle) voronoiHandle.ruralUniforms.lightDir.value.set(Math.sin(rotY) * 30, 0, Math.cos(rotY) * 30);
-      if (cloudMeshRef.current) cloudMeshRef.current.rotation.y = 0;
+      gslLightDirRef.current.set(Math.sin(rotY) * 30, 0, Math.cos(rotY) * 30);
+      if (atlasHandle) atlasHandle.uniforms.lightDir.value.copy(gslLightDirRef.current);
+      if (fallbackHandle) fallbackHandle.uniforms.lightDir.value.copy(gslLightDirRef.current);
+      if (cloudAtlasHandle) cloudAtlasHandle.uniforms.lightDir.value.copy(gslLightDirRef.current);
+      if (cloudFallbackHandle) cloudFallbackHandle.uniforms.lightDir.value.copy(gslLightDirRef.current);
+      if (volumetricCloudHandle) volumetricCloudHandle.uniforms.lightDir.value.copy(gslLightDirRef.current);
+      if (voronoiHandle) voronoiHandle.ruralUniforms.lightDir.value.copy(gslLightDirRef.current);
+      gslControllerRef.current?.setLightDir(gslLightDirRef.current);
     } else {
+      gslLightDirRef.current.copy(sunPos);
       if (atlasHandle) atlasHandle.uniforms.lightDir.value.copy(sunPos);
       if (fallbackHandle) fallbackHandle.uniforms.lightDir.value.copy(sunPos);
       if (cloudAtlasHandle) cloudAtlasHandle.uniforms.lightDir.value.copy(sunPos);
       if (cloudFallbackHandle) cloudFallbackHandle.uniforms.lightDir.value.copy(sunPos);
+      if (volumetricCloudHandle) volumetricCloudHandle.uniforms.lightDir.value.copy(sunPos);
       if (voronoiHandle) voronoiHandle.ruralUniforms.lightDir.value.copy(sunPos);
+      gslControllerRef.current?.setLightDir(sunPos);
     }
-  }, [atlasHandle, fallbackHandle, cloudAtlasHandle, cloudFallbackHandle, voronoiHandle, sunPos, isTidallyLocked, lockedBaseRotY, planetParams.planetSeed]);
+    const primaryL = isTidallyLocked ? gslLightDirRef.current : sunPos;
+    const sec = resolveOrbitalSecondaryStar(stars, [primaryL.x, primaryL.y, primaryL.z], lightingScenario);
+    gslLightDir2Ref.current.set(sec.dir[0], sec.dir[1], sec.dir[2]);
+    gslStarCol2Ref.current.set(sec.colorRgb[0], sec.colorRgb[1], sec.colorRgb[2]);
+    if (atlasHandle) {
+      atlasHandle.uniforms.lightDir2.value.copy(gslLightDir2Ref.current);
+      atlasHandle.uniforms.starColor2.value.copy(gslStarCol2Ref.current);
+    }
+    if (volumetricCloudHandle) {
+      volumetricCloudHandle.uniforms.lightDir2.value.copy(gslLightDir2Ref.current);
+      volumetricCloudHandle.uniforms.starColor2.value.copy(gslStarCol2Ref.current);
+    }
+    gslControllerRef.current?.setSecondaryLighting(
+      gslLightDir2Ref.current,
+      gslStarCol2Ref.current,
+      gslRingParamsRef.current,
+      gslRingAxisRef.current
+    );
+  }, [atlasHandle, fallbackHandle, cloudAtlasHandle, cloudFallbackHandle, volumetricCloudHandle, voronoiHandle, sunPos, isTidallyLocked, lockedBaseRotY, planetParams.planetSeed, stars, lightingScenario]);
 
   // Persistent Rayleigh atmosphere shell — updated in-place.
   const atmoHandle = useMemo(
@@ -543,53 +728,109 @@ const SurfaceGlobeScene: React.FC<GlobeSceneProps> = ({
   }, [atmoHandle, sunPos, isTidallyLocked, lockedBaseRotY, planetParams.planetSeed]);
 
   const hasRings = Boolean(!moon && (planet.rings || planet.ringSystem));
+  const effectiveHasRings = hasRings || (!moon && lightingScenario === 'ringed-moon');
   const ringBundle = useMemo(() => {
-    if (!hasRings) return null;
-    const innerR = Math.max(1.15, Math.min(2.20, planet.ringSystem?.innerRadiusRp ?? 1.28));
-    const outerR = Math.max(innerR + 0.20, Math.min(3.10, planet.ringSystem?.outerRadiusRp ?? 2.05));
-    const tau = planet.ringSystem?.opticalDepth ?? 0.55;
+    if (!effectiveHasRings) return null;
+    const isShowcase = !hasRings && lightingScenario === 'ringed-moon';
+    const innerR = isShowcase ? 1.38 : Math.max(1.15, Math.min(2.20, planet.ringSystem?.innerRadiusRp ?? 1.28));
+    const outerR = isShowcase ? 2.45 : Math.max(innerR + 0.20, Math.min(3.10, planet.ringSystem?.outerRadiusRp ?? 2.05));
+    const tau = isShowcase ? 0.82 : (planet.ringSystem?.opticalDepth ?? 0.55);
     const opacity = Math.max(0.14, Math.min(0.92, 0.14 + Math.sqrt(Math.min(2.2, tau)) * 0.52));
-    const ringIce = planet.ringSystem?.iceFrac ?? 0.6;
+    const ringIce = isShowcase ? 0.52 : (planet.ringSystem?.iceFrac ?? 0.6);
     const ringColor = ringIce > 0.55 ? '#dbeafe' : ringIce > 0.25 ? '#d6c3a5' : '#94a3b8';
     return {
+      innerR,
+      outerR,
+      tau,
       geo: new THREE.RingGeometry(innerR, outerR, 128),
       handle: createTSLPlanetRingMaterial(ringColor, opacity, innerR, outerR),
     };
-  }, [hasRings, planet.ringSystem]);
+  }, [effectiveHasRings, hasRings, lightingScenario, planet.ringSystem]);
   useEffect(() => () => { ringBundle?.geo.dispose(); ringBundle?.handle.dispose(); }, [ringBundle]);
 
   const atmoGeo = useMemo(() => new THREE.SphereGeometry(PLANET_RADIUS * 1.048, 48, 48), []);
   useEffect(() => () => atmoGeo.dispose(), [atmoGeo]);
+
+  const volumetricCloudGeo = useMemo(() => new THREE.SphereGeometry(PLANET_RADIUS * VOLUMETRIC_CLOUD_R_OUTER, 48, 32), []);
+  useEffect(() => () => volumetricCloudGeo.dispose(), [volumetricCloudGeo]);
 
   const overlayGeo = useMemo(() => new THREE.SphereGeometry(PLANET_RADIUS * 1.006, 64, 48), []);
   useEffect(() => () => overlayGeo.dispose(), [overlayGeo]);
 
   const axialTiltRad = useMemo(() => {
     const rawDeg = (moon ? moon.axialTiltDeg : planet.axialTiltDeg) ?? 0;
-    const clamped = hasRings ? Math.max(12, Math.min(32, Math.abs(rawDeg) || 18)) : Math.min(28, Math.abs(rawDeg));
+    const clamped = effectiveHasRings
+      ? Math.max(lightingScenario === 'ringed-moon' ? 22 : 14, Math.min(32, Math.abs(rawDeg) || 20))
+      : Math.min(28, Math.abs(rawDeg));
     return (clamped * Math.PI) / 180;
-  }, [planet.axialTiltDeg, moon, hasRings]);
+  }, [planet.axialTiltDeg, moon, effectiveHasRings, lightingScenario]);
+
+  useEffect(() => {
+    if (ringBundle) {
+      gslRingParamsRef.current.set(ringBundle.innerR, ringBundle.outerR, ringBundle.tau, 1.0);
+      gslRingAxisRef.current.set(-Math.sin(axialTiltRad), Math.cos(axialTiltRad), 0);
+    } else {
+      gslRingParamsRef.current.set(0, 0, 0, 0);
+      gslRingAxisRef.current.set(0, 1, 0);
+    }
+    if (atlasHandle) {
+      atlasHandle.uniforms.ringShadowParams.value.copy(gslRingParamsRef.current);
+      atlasHandle.uniforms.ringAxis.value.copy(gslRingAxisRef.current);
+    }
+    if (volumetricCloudHandle) {
+      volumetricCloudHandle.uniforms.ringShadowParams.value.copy(gslRingParamsRef.current);
+      volumetricCloudHandle.uniforms.ringAxis.value.copy(gslRingAxisRef.current);
+    }
+    gslControllerRef.current?.setSecondaryLighting(
+      gslLightDir2Ref.current,
+      gslStarCol2Ref.current,
+      gslRingParamsRef.current,
+      gslRingAxisRef.current
+    );
+  }, [ringBundle, axialTiltRad, atlasHandle, volumetricCloudHandle]);
 
   useFrame((state, delta) => {
     if (!active) return;
     const dt = Math.min(delta, 0.05);
+    cloudTimeRef.current += dt;
     if (autoSpin && spinGroupRef.current) {
       spinGroupRef.current.rotation.y += dt * 0.14;
-      if (!isTidallyLocked && cloudMeshRef.current) {
-        cloudMeshRef.current.rotation.y += dt * (cloudCoverage > 0.88 ? 0.11 : 0.045);
+      if (!isTidallyLocked) {
+        // Co-rotate tightly with planet (+0.14 rad/s): tiny -1.7% westward lag on Earth-like worlds;
+        // gentle eastward super-rotation only on thick Venusian/Titan shrouds (> 88% coverage).
+        const driftStep = dt * (cloudCoverage > 0.88 ? 0.036 : -0.0024);
+        cloudDriftYRef.current += driftStep;
+        if (cloudMeshRef.current) cloudMeshRef.current.rotation.y += driftStep;
       }
     }
     if (isTidallyLocked && spinGroupRef.current) {
       const rotY = spinGroupRef.current.rotation.y;
       const sx = Math.sin(rotY);
       const sz = Math.cos(rotY);
-      if (atlasHandle) atlasHandle.uniforms.lightDir.value.set(sx * 30, 0, sz * 30);
-      if (fallbackHandle) fallbackHandle.uniforms.lightDir.value.set(sx * 30, 0, sz * 30);
-      if (cloudAtlasHandle) cloudAtlasHandle.uniforms.lightDir.value.set(sx * 30, 0, sz * 30);
-      if (cloudFallbackHandle) cloudFallbackHandle.uniforms.lightDir.value.set(sx * 30, 0, sz * 30);
-      if (voronoiHandle) voronoiHandle.ruralUniforms.lightDir.value.set(sx * 30, 0, sz * 30);
+      gslLightDirRef.current.set(sx * 30, 0, sz * 30);
+      if (atlasHandle) atlasHandle.uniforms.lightDir.value.copy(gslLightDirRef.current);
+      if (fallbackHandle) fallbackHandle.uniforms.lightDir.value.copy(gslLightDirRef.current);
+      if (cloudAtlasHandle) cloudAtlasHandle.uniforms.lightDir.value.copy(gslLightDirRef.current);
+      if (cloudFallbackHandle) cloudFallbackHandle.uniforms.lightDir.value.copy(gslLightDirRef.current);
+      if (volumetricCloudHandle) volumetricCloudHandle.uniforms.lightDir.value.copy(gslLightDirRef.current);
+      if (voronoiHandle) voronoiHandle.ruralUniforms.lightDir.value.copy(gslLightDirRef.current);
       atmoHandle.uniforms.lightDir.value.set(sx, 0, sz);
     }
+    if (atlasHandle) {
+      atlasHandle.uniforms.time.value = cloudTimeRef.current;
+      atlasHandle.uniforms.cloudDriftY.value = cloudDriftYRef.current;
+    }
+    if (volumetricCloudHandle) {
+      volumetricCloudHandle.uniforms.time.value = cloudTimeRef.current;
+      volumetricCloudHandle.uniforms.cloudDriftY.value = cloudDriftYRef.current;
+    }
+    gslControllerRef.current?.syncFrame(state.camera, dt, {
+      autoSpin,
+      isTidallyLocked,
+      cloudCoverage,
+      cloudDriftY: cloudDriftYRef.current,
+      lightDir: isTidallyLocked ? gslLightDirRef.current : undefined,
+    });
     if (planetMeshRef.current && markerSpecs.length > 0) {
       projectGlobeCityMarkers(
         planetMeshRef.current,
@@ -626,6 +867,19 @@ const SurfaceGlobeScene: React.FC<GlobeSceneProps> = ({
     }
   };
 
+  const showFullSplatSurface =
+    useFullPlanetSplats && gslSurfaceReady && !visualPalette.isNoSurface && displayLayer === 0;
+  const showFullSplatGasGiant =
+    useFullPlanetSplats && gslGasGiantReady && visualPalette.isNoSurface && displayLayer === 0;
+  const hideBasePlanetSphere = showFullSplatSurface || showFullSplatGasGiant;
+  const handlePointerMove = onHoverCoords
+    ? (e: ThreeEvent<PointerEvent>) => {
+        const mesh = planetMeshRef.current;
+        if (mesh) onHoverCoords(localUnitVecToLatLon(mesh.worldToLocal(e.point.clone()).normalize()));
+      }
+    : undefined;
+  const handlePointerOut = onHoverCoords ? () => onHoverCoords(null) : undefined;
+
   return (
     <>
       <color attach="background" args={['#02040a']} />
@@ -633,26 +887,28 @@ const SurfaceGlobeScene: React.FC<GlobeSceneProps> = ({
 
       <group rotation={[0, 0, axialTiltRad]}>
         <group ref={spinGroupRef}>
+          {hideBasePlanetSphere && (
+            <mesh
+              geometry={UNIT_CUBESPHERE_HIGH}
+              onPointerDown={handlePointerDown}
+              onPointerMove={handlePointerMove}
+              onPointerOut={handlePointerOut}
+              onClick={handleClick}
+            >
+              <meshBasicMaterial visible={false} />
+            </mesh>
+          )}
           <mesh
             ref={planetMeshRef}
             geometry={UNIT_CUBESPHERE_HIGH}
             material={(atlasHandle ?? fallbackHandle)?.material}
-            visible={Boolean(atlasHandle ?? fallbackHandle)}
+            visible={Boolean(atlasHandle ?? fallbackHandle) && !hideBasePlanetSphere}
             onPointerDown={handlePointerDown}
-            onPointerMove={
-              onHoverCoords
-                ? (e) => {
-                    const mesh = planetMeshRef.current;
-                    if (!mesh) return;
-                    onHoverCoords(localUnitVecToLatLon(mesh.worldToLocal(e.point.clone()).normalize()));
-                  }
-                : undefined
-            }
-            onPointerOut={onHoverCoords ? () => onHoverCoords(null) : undefined}
+            onPointerMove={handlePointerMove}
+            onPointerOut={handlePointerOut}
             onClick={handleClick}
-          >
-            <CoordPinBeacon coords={selectedCoords} />
-          </mesh>
+          />
+          <CoordPinBeacon coords={selectedCoords} />
           {voronoiHandle && hasRuralTiles && displayLayer <= 1 && (
             <mesh
               geometry={UNIT_CUBESPHERE_HIGH}
@@ -668,13 +924,22 @@ const SurfaceGlobeScene: React.FC<GlobeSceneProps> = ({
               geometry={UNIT_CUBESPHERE_HIGH}
               scale={PLANET_RADIUS * 1.016}
               material={(cloudAtlasHandle ?? cloudFallbackHandle)?.material}
-              visible={displayLayer === 0 && !visualPalette.isNoSurface && cloudCoverage > 0.005}
+              visible={!useSplatClouds && displayLayer === 0 && !visualPalette.isNoSurface && cloudCoverage > 0.005}
               renderOrder={1}
               raycast={() => null}
             />
           )}
+          {volumetricCloudHandle && (
+            <mesh
+              geometry={volumetricCloudGeo}
+              material={volumetricCloudHandle.material}
+              visible={useSplatClouds && displayLayer === 0 && !visualPalette.isNoSurface && cloudCoverage > 0.005}
+              renderOrder={2}
+              raycast={() => null}
+            />
+          )}
           {showClimateFlow && climateFlowTex && (
-            <mesh geometry={climateFlowGeo} renderOrder={2} raycast={() => null}>
+            <mesh geometry={climateFlowGeo} renderOrder={3} raycast={() => null}>
               <meshBasicMaterial
                 map={climateFlowTex}
                 transparent
@@ -684,7 +949,7 @@ const SurfaceGlobeScene: React.FC<GlobeSceneProps> = ({
             </mesh>
           )}
           {customOverlayTexture && (
-            <mesh geometry={overlayGeo} renderOrder={2} raycast={() => null}>
+            <mesh geometry={overlayGeo} renderOrder={3} raycast={() => null}>
               <meshBasicMaterial
                 map={customOverlayTexture}
                 transparent
@@ -698,7 +963,7 @@ const SurfaceGlobeScene: React.FC<GlobeSceneProps> = ({
               geometry={UNIT_CUBESPHERE_HIGH}
               scale={PLANET_RADIUS * 1.018}
               material={voronoiHandle.material}
-              renderOrder={3}
+              renderOrder={4}
               raycast={() => null}
             />
           )}

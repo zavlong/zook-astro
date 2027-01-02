@@ -65,6 +65,9 @@ export interface RealisticMagneticField {
   shieldingEfficiencyPct: number;
   radiationLevel: 'Minimal' | 'Moderate' | 'High' | 'Extreme';
   auroraDescription: string;
+  auroralOvalLatDeg?: number;
+  dipoleTiltDeg?: number;
+  auroraPowerIndex?: number;
   biosphereImplication: string;
 }
 

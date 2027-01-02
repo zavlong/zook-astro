@@ -39,12 +39,12 @@ export interface TSLSkyDomeOptions {
 export interface TSLSkyDomeHandle {
   material: MeshBasicNodeMaterial;
   uniforms: {
-    zenith: UniformNode<THREE.Color>;
-    horizon: UniformNode<THREE.Color>;
-    sunColor: UniformNode<THREE.Color>;
-    sunDir: UniformNode<THREE.Vector3>;
-    atmoDensity: UniformNode<number>;
-    sunCosHalf: UniformNode<number>;
+    zenith: UniformNode<'color'>;
+    horizon: UniformNode<'color'>;
+    sunColor: UniformNode<'color'>;
+    sunDir: UniformNode<'vec3'>;
+    atmoDensity: UniformNode<'float'>;
+    sunCosHalf: UniformNode<'float'>;
   };
   dispose: () => void;
 }

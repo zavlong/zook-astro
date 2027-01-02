@@ -30,7 +30,7 @@ import {
   sqrt,
   sin,
   cos,
-  atan2,
+  atan,
   dot,
   cross,
   length,
@@ -40,10 +40,11 @@ import {
   positionLocal,
 } from 'three/tsl';
 import type UniformNode from 'three/src/nodes/core/UniformNode.js';
-import { tslFbm2D5, type TSLNode } from './tslNoise';
+import type Node from 'three/src/nodes/core/Node.js';
+import { tslFbm2D5 } from './tslNoise';
 import { sampleLensedStarfield } from './tslBlackHole';
 
-const blackbodyDiskColor = Fn(([tempIn, isSMBH]: [TSLNode, TSLNode]) => {
+const blackbodyDiskColor = Fn(([tempIn, isSMBH]: [Node<'float'>, Node<'float'>]) => {
   const t = clamp(float(tempIn), 0.0, 1.0);
   const c0 = vec3(0.18, 0.02, 0.01);
   const c1 = vec3(0.88, 0.2, 0.03);
@@ -62,7 +63,7 @@ const blackbodyDiskColor = Fn(([tempIn, isSMBH]: [TSLNode, TSLNode]) => {
   return out;
 });
 
-const acesToneMap = Fn(([xIn]: [TSLNode]) => {
+const acesToneMap = Fn(([xIn]: [Node<'vec3'>]) => {
   const x = vec3(xIn);
   return clamp(
     x.mul(x.mul(2.51).add(0.03)).div(x.mul(x.mul(2.43).add(0.59)).add(0.14)),
@@ -78,14 +79,14 @@ export interface TSLBlackHoleRelativisticOptions {
 export interface TSLBlackHoleRelativisticHandle {
   material: MeshBasicNodeMaterial;
   uniforms: {
-    camPos: UniformNode<THREE.Vector3>;
-    camRight: UniformNode<THREE.Vector3>;
-    camUp: UniformNode<THREE.Vector3>;
-    camForward: UniformNode<THREE.Vector3>;
-    tanHalfFov: UniformNode<number>;
-    aspect: UniformNode<number>;
-    time: UniformNode<number>;
-    isSMBH: UniformNode<number>;
+    camPos: UniformNode<'vec3'>;
+    camRight: UniformNode<'vec3'>;
+    camUp: UniformNode<'vec3'>;
+    camForward: UniformNode<'vec3'>;
+    tanHalfFov: UniformNode<'float'>;
+    aspect: UniformNode<'float'>;
+    time: UniformNode<'float'>;
+    isSMBH: UniformNode<'float'>;
   };
   dispose: () => void;
 }
@@ -180,7 +181,7 @@ export function createTSLBlackHoleRelativisticMaterial(
               pow(max(float(0.0), float(1.0).sub(rNorm)), 1.35)
             );
 
-            const angle = atan2(hitPos.z, hitPos.x);
+            const angle = atan(hitPos.z, hitPos.x);
             const omega = float(5.2).div(pow(hr, 1.5));
             const swirl = angle.sub(uTime.mul(omega)).sub(log(hr).mul(3.1));
             const ringCoord = vec2(cos(swirl), sin(swirl));

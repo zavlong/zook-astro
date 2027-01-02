@@ -26,6 +26,55 @@ export {
   evalZeroMeanTempPerturbation,
 } from './planetTemperatureModel';
 
+export {
+  bearingToCompass16,
+  classifyBeaufort,
+  computeClimateWindFeedbackCpu,
+  formatLocalWindCompact,
+  resolveLocalWindFromClimate,
+  type ClimateWindFeedback,
+  type LocalWindInput,
+  type LocalWindTelemetry,
+} from './planetWindPhysics';
+
+export {
+  classifyPlanetBiosphere,
+  normalizeBiosphereDescription,
+  type BiosphereClassification,
+  type BiosphereFloraTier,
+  type ClassifyBiosphereInput,
+} from './planetBiosphereClass';
+
+export {
+  derivePhysicalAtmosphereColors,
+  evalStarSpectralTint,
+  type PhysicalAtmosphereColors,
+  type PhysicalAtmosphereInput,
+} from './planetAtmosphereColor';
+
+export {
+  deriveGroundCloudRegime,
+  type GroundCloudRegime,
+  type GroundCloudRegimeInput,
+} from './terrainCloudRegimes';
+
+export {
+  computePhysicalExposure,
+  evalEclipseDimFactor,
+  evalPlanetaryRingShadowTransmittance,
+  hexToLinearRgb,
+  resolveCelestialLighting,
+  resolveOrbitalSecondaryStar,
+  type CelestialLightVec,
+  type CelestialLightingState,
+  type LightingScenario,
+  type OrbitalSecondaryStar,
+  type ResolveCelestialLightingInput,
+  type RingLightState,
+} from './planetCelestialLighting';
+
+export { evalPlanetaryWindCellCpu } from './planetClimateSim';
+
 export { default as samplePlanetWgsl } from './samplePlanet.wgsl?raw';
 
 export {
@@ -122,6 +171,15 @@ export {
   type TSLFallbackCloudLayerOptions,
   type TSLPlanetCloudLayerHandle,
 } from './tslPlanetCloudLayerMaterial';
+
+export {
+  VOLUMETRIC_CLOUD_R_INNER,
+  VOLUMETRIC_CLOUD_R_OUTER,
+  VOLUMETRIC_CLOUD_THICKNESS,
+  createTSLVolumetricGlobeCloudsMaterial,
+  type TSLVolumetricGlobeCloudsOptions,
+  type TSLVolumetricGlobeCloudsHandle,
+} from './tslVolumetricGlobeClouds';
 
 export {
   MAX_VORONOI_SITES,

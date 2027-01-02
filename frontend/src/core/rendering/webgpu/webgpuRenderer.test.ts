@@ -85,6 +85,13 @@ describe('GPU Backend Telemetry Store', () => {
     expect(fakeRenderer.nodes?.modelViewMatrix).toBeNull();
     expect(fakeRenderer.nodes?.modelNormalViewMatrix).toBeNull();
 
+    // three@0.188+ exposes `renderer.highPrecision` boolean setter directly.
+    const r188Renderer: { highPrecision: boolean } = { highPrecision: false };
+    configureHighPrecisionModelView(r188Renderer, true);
+    expect(r188Renderer.highPrecision).toBe(true);
+    configureHighPrecisionModelView(r188Renderer, false);
+    expect(r188Renderer.highPrecision).toBe(false);
+
     expect(() => configureHighPrecisionModelView({})).not.toThrow();
   });
 
@@ -106,7 +113,7 @@ describe('GPU Backend Telemetry Store', () => {
     resetGpuFps();
   });
 
-  it('shares a single GPUDevice, retries bare requestDevice, and resets on device.lost', async () => {
+  it('shares a single GPUDevice, requests clamped high limits, retries gracefully, and resets on device.lost', async () => {
     resetSharedWebGPUDevice();
     const origNav = (globalThis as { navigator?: unknown }).navigator;
     const makeFakeDevice = () => {
@@ -122,11 +129,16 @@ describe('GPU Backend Telemetry Store', () => {
     const dev2 = fake2.device;
     const requestDevice = vi
       .fn()
+      .mockRejectedValueOnce(new Error('limits unsupported'))
       .mockRejectedValueOnce(new Error('feature unsupported'))
       .mockResolvedValueOnce(dev1)
       .mockResolvedValueOnce(dev2);
     const requestAdapter = vi.fn().mockResolvedValue({
       features: new Set(['shader-f16']),
+      limits: {
+        maxStorageBufferBindingSize: 2_147_483_648,
+        maxBufferSize: 4_294_967_296,
+      },
       requestDevice,
     });
     Object.defineProperty(globalThis, 'navigator', {
@@ -143,9 +155,16 @@ describe('GPU Backend Telemetry Store', () => {
       expect(b).toBe(dev1);
       expect(c).toBe(dev1);
       expect(requestAdapter).toHaveBeenCalledTimes(1);
-      expect(requestDevice).toHaveBeenCalledTimes(2);
-      expect(requestDevice).toHaveBeenNthCalledWith(1, { requiredFeatures: ['shader-f16'] });
-      expect(requestDevice).toHaveBeenNthCalledWith(2);
+      expect(requestDevice).toHaveBeenCalledTimes(3);
+      expect(requestDevice).toHaveBeenNthCalledWith(1, {
+        requiredFeatures: ['shader-f16'],
+        requiredLimits: {
+          maxStorageBufferBindingSize: 1_073_741_824,
+          maxBufferSize: 2_147_483_648,
+        },
+      });
+      expect(requestDevice).toHaveBeenNthCalledWith(2, { requiredFeatures: ['shader-f16'] });
+      expect(requestDevice).toHaveBeenNthCalledWith(3);
 
       fake1.resolveLost({ reason: 'unknown', message: 'simulated loss' });
       await new Promise((r) => setTimeout(r, 0));
@@ -352,5 +371,33 @@ describe('WebGPU Disposal Safety Regressions', () => {
     expect(destroySpy).toHaveBeenCalledTimes(1);
 
     expect(() => fakeBackend.attributeUtils.destroyAttribute(orphanAttr)).not.toThrow();
+
+    // three@0.188+ moved `_getBufferAttribute` onto `backend.getBufferAttribute`.
+    const r188DestroySpy = vi.fn();
+    const r188Store = new Map<unknown, { buffer?: { destroy: () => void } }>();
+    r188Store.set(interleaved, { buffer: { destroy: r188DestroySpy } });
+    const r188Backend = {
+      get: (key: unknown) => r188Store.get(key) ?? {},
+      delete: (key: unknown) => {
+        r188Store.delete(key);
+      },
+      getBufferAttribute: (attr: THREE.BufferAttribute | THREE.InterleavedBufferAttribute) =>
+        (attr as THREE.InterleavedBufferAttribute).isInterleavedBufferAttribute
+          ? (attr as THREE.InterleavedBufferAttribute).data
+          : attr,
+      attributeUtils: {
+        destroyAttribute(attr: THREE.BufferAttribute | THREE.InterleavedBufferAttribute) {
+          const bufKey = r188Backend.getBufferAttribute(attr);
+          const data = r188Backend.get(bufKey);
+          data.buffer!.destroy();
+          r188Backend.delete(bufKey);
+        },
+      },
+    };
+    patchWebGPUAttributeDisposal({ backend: r188Backend });
+    expect(() => r188Backend.attributeUtils.destroyAttribute(posAttr)).not.toThrow();
+    expect(r188DestroySpy).toHaveBeenCalledTimes(1);
+    expect(() => r188Backend.attributeUtils.destroyAttribute(uvAttr)).not.toThrow();
+    expect(r188DestroySpy).toHaveBeenCalledTimes(1);
   });
 });

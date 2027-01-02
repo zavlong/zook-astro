@@ -47,13 +47,16 @@ fn evalGroundMaterials(
   depthNorm: f32,
   dist: f32,
   seed: u32,
-  H: vec3<f32>
+  H: vec3<f32>,
+  floraRgb: vec3<f32>,
+  dT: f32
 ) -> GroundMaterialOut {
   let fade16 = 1.0 - smoothstep(3200.0, 16000.0, dist);
   let fade4 = 1.0 - smoothstep(280.0, 2600.0, dist);
   let fade1 = 1.0 - smoothstep(22.0, 420.0, dist);
   let fadeVor = 1.0 - smoothstep(18.0, 180.0, dist);
   let fadeSub = 1.0 - smoothstep(6.0, 78.0, dist);
+  let ripFade = 1.0 - smoothstep(4.0, 26.0, dist);
 
   var accMul = vec3<f32>(0.0);
   var accAdd = vec3<f32>(0.0);
@@ -105,7 +108,7 @@ fn evalGroundMaterials(
     accMul = accMul + gMul * wGrass;
     accGrad = accGrad + gGrad * wGrass;
     accRough = accRough + 0.84 * wGrass;
-    accSpec = accSpec + 0.08 * wGrass;
+    accSpec = accSpec + 0.04 * wGrass;
     wSum = wSum + wGrass;
   }
 
@@ -131,10 +134,44 @@ fn evalGroundMaterials(
       fMul = fMul * mix(vec3<f32>(1.0), leafSpeck, 0.68 * fadeSub);
       fGrad = fGrad + vec2<f32>((litter - 0.5) * 0.95, (noise3DPlanetCell(subSplitPlanetCell(c1, 4), seed + 22247u) - 0.5) * 0.75) * fadeSub;
     }
+    // Nyquist-safe distant forest canopy:
+    //   - 16 m Voronoi crowns strictly below 1,750 m (eliminates Overview dot-grid moiré!)
+    //   - Smooth multi-octave fBm woodland stands (64 m + 256 m) carrying cleanly to 45 km.
+    let aerialW = smoothstep(120.0, 420.0, dist) * (1.0 - smoothstep(18000.0, 45000.0, dist));
+    if (aerialW > 0.005) {
+      let oct1W = smoothstep(120.0, 420.0, dist) * (1.0 - smoothstep(650.0, 1750.0, dist));
+      let macroW = smoothstep(500.0, 1500.0, dist);
+      let stand64W = 1.0 - smoothstep(4500.0, 9500.0, dist);
+      let n64 = noise3DPlanetCell(splitPlanetCell(aCell, aFrac, lp, 6u), seed + 22817u);
+      let n256 = noise3DPlanetCell(splitPlanetCell(aCell, aFrac, lp, 8u), seed + 23173u);
+      let groveVal = mix(n256, n64 * 0.62 + n256 * 0.38, stand64W);
+
+      let greenDom = clamp((floraRgb.g - max(floraRgb.r, floraRgb.b)) * 4.0, 0.0, 1.0);
+      let borealT = 1.0 - smoothstep(8.0, 15.0, dT);
+      let tropT = smoothstep(22.0, 29.0, dT);
+
+      var shadeFactor = mix(0.76, 1.12, smoothstep(0.24, 0.78, groveVal));
+      var varT = groveVal;
+      if (oct1W > 0.01) {
+        let v16 = evalPlanetCellVoronoi3D(c16, seed + 22511u);
+        let crownDome = 1.0 - smoothstep(0.08, 0.56, v16.x);
+        let shadowGap = mix(0.48, 1.14, smoothstep(0.0, 0.24, v16.w) * (0.45 + 0.55 * crownDome));
+        shadeFactor = mix(shadeFactor, shadowGap, oct1W);
+        varT = mix(varT, v16.y, oct1W);
+        let vCanX = evalPlanetCellVoronoi3D(splitPlanetCell(aCell, aFrac, lp + eDir * 2.2, 4u), seed + 22511u).x;
+        let vCanZ = evalPlanetCellVoronoi3D(splitPlanetCell(aCell, aFrac, lp + nDir * 2.2, 4u), seed + 22511u).x;
+        fGrad = mix(fGrad, vec2<f32>(-(vCanX - v16.x), (vCanZ - v16.x)) * 1.45, aerialW * oct1W * 0.75);
+      }
+
+      let autumnHue = mix(vec3<f32>(1.18, 0.96, 0.62), vec3<f32>(1.24, 0.68, 0.48), smoothstep(0.58, 0.95, varT));
+      let tempHue = mix(vec3<f32>(0.84, 0.98, 0.88), mix(vec3<f32>(1.08, 1.02, 0.82), autumnHue, greenDom * 0.72), smoothstep(0.36, 0.92, varT));
+      let crownHue = mix(mix(tempHue, vec3<f32>(0.76, 0.90, 0.98), borealT * 0.75), vec3<f32>(0.78, 1.12, 0.82), tropT * 0.70);
+      fMul = mix(fMul, crownHue * shadeFactor, aerialW * mix(0.68, 0.82, max(oct1W, macroW * 0.6)));
+    }
     accMul = accMul + fMul * wForest;
     accGrad = accGrad + fGrad * wForest;
     accRough = accRough + 0.88 * wForest;
-    accSpec = accSpec + 0.06 * wForest;
+    accSpec = accSpec + 0.03 * wForest;
     wSum = wSum + wForest;
   }
 
@@ -143,14 +180,14 @@ fn evalGroundMaterials(
     var sMul = vec3<f32>(1.0 + n16 * 0.14 * fade16 + n4 * 0.12 * fade4);
     var sGrad = vec2<f32>(0.0);
     var sSpark: f32 = 0.0;
-    if (fade1 > 0.005) {
+    if (ripFade > 0.005) {
       let warp = n4 * 1.45 + n1 * 0.55;
       let ripPhase = planetWavePhase(c1, vec3<f32>(1.0, 0.0, 1.0)) + warp;
       let rip = sin(ripPhase);
       let ripSlope = cos(ripPhase);
-      let ripTint = mix(0.89, 1.11, rip * 0.5 + 0.5);
-      sMul = sMul * mix(1.0, ripTint, fade1 * 0.72);
-      sGrad = sGrad + vec2<f32>(-ripSlope * 0.58, -ripSlope * 0.58) * fade1;
+      let ripTint = mix(0.92, 1.08, rip * 0.5 + 0.5);
+      sMul = sMul * mix(1.0, ripTint, ripFade * 0.65);
+      sGrad = sGrad + vec2<f32>(-ripSlope * 0.28, -ripSlope * 0.28) * ripFade;
     }
     if (fadeSub > 0.005) {
       let grain = noise3DPlanetCell(subSplitPlanetCell(c1, 8), seed + 23017u);
@@ -159,7 +196,7 @@ fn evalGroundMaterials(
       sSpark = qGlint * fadeSub * 0.55;
     }
     let sRough = mix(0.74, 0.16, wWetShore);
-    let sSpec = mix(0.14, 0.85, wWetShore);
+    let sSpec = mix(0.06, 0.72, wWetShore);
     accMul = accMul + sMul * wSand;
     accGrad = accGrad + sGrad * wSand;
     accRough = accRough + sRough * wSand;
@@ -194,7 +231,7 @@ fn evalGroundMaterials(
     accMul = accMul + rMul * wRock;
     accGrad = accGrad + rGrad * wRock;
     accRough = accRough + 0.78 * wRock;
-    accSpec = accSpec + 0.18 * wRock;
+    accSpec = accSpec + 0.08 * wRock;
     wSum = wSum + wRock;
   }
 
@@ -253,7 +290,7 @@ fn evalGroundMaterials(
     accMul = accMul + tMul * wTundra;
     accGrad = accGrad + tGrad * wTundra;
     accRough = accRough + 0.86 * wTundra;
-    accSpec = accSpec + 0.08 * wTundra;
+    accSpec = accSpec + 0.04 * wTundra;
     wSum = wSum + wTundra;
   }
 
@@ -263,11 +300,17 @@ fn evalGroundMaterials(
     var bGrad = vec2<f32>(0.0);
     let shallowW = 1.0 - smoothstep(0.02, 0.18, depthNorm);
     if (fade1 > 0.005) {
-      let subRip = sin(planetWavePhase(c1, vec3<f32>(1.0, 0.0, 1.0)) + n4 * 1.1);
-      let ripCol = mix(0.90, 1.10, subRip * 0.5 + 0.5);
       let cobble = noise3DPlanetCell(subSplitPlanetCell(c1, 2), seed + 28019u);
-      bMul = bMul * mix(0.84 + cobble * 0.32, ripCol, shallowW * fade1);
-      bGrad = bGrad + vec2<f32>(cos(planetWavePhase(c1, vec3<f32>(1.0, 0.0, 1.0))) * 0.38 * shallowW, (cobble - 0.5) * 0.45 * (1.0 - shallowW)) * fade1;
+      var subBase = 0.86 + cobble * 0.28;
+      var subGradX = 0.0;
+      if (ripFade > 0.005) {
+        let ripPh = planetWavePhase(c1, vec3<f32>(1.0, 0.0, 1.0)) + n4 * 2.4 + n1 * 0.9;
+        let ripCol = mix(0.95, 1.05, sin(ripPh) * 0.5 + 0.5);
+        subBase = mix(subBase, ripCol, shallowW * ripFade);
+        subGradX = cos(ripPh) * 0.14 * shallowW * ripFade;
+      }
+      bMul = bMul * subBase;
+      bGrad = bGrad + vec2<f32>(subGradX, (cobble - 0.5) * 0.36 * (1.0 - shallowW)) * fade1;
     }
     accMul = accMul + bMul * wSubmerged;
     accGrad = accGrad + bGrad * wSubmerged;

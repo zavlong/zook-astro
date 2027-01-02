@@ -11,6 +11,7 @@ import type {
   RealisticStarNode,
 } from '../../../../types/astrophysics';
 import type { AtmosphereCloudPalette, SolventSeaPalette } from '../data/surfaceModelData';
+import { normalizeBiosphereDescription } from '../../../../core/rendering/webgpu/planetGen/planetBiosphereClass';
 import {
   createPrng,
   lerpHex,
@@ -196,7 +197,7 @@ export function derivePlanetarySurfaceVisualPalette(
     ),
   };
 
-  const hasBiosphere = Boolean(!isNoSurface && hydro?.biosphere);
+  const hasBiosphere = Boolean(!isNoSurface && normalizeBiosphereDescription(hydro?.biosphere));
   const tidalW = (activeBody as { tidalW?: number }).tidalW ?? 0;
 
   const rawCompositionPalette = deriveCrustCompositionPalette({
@@ -279,7 +280,10 @@ export function derivePlanetarySurfaceVisualPalette(
     isSupercritical,
     isMoltenWorld,
     sudarskyClass,
-    Tbase
+    Tbase,
+    starTeff,
+    activeBody.gravityG,
+    hasLiquid
   );
   const atmoMult = isNoSurface ? 1.0 : 0.4;
   const ggHue = (colorPrng() - 0.5) * 15 * atmoMult;

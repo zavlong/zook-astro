@@ -24,6 +24,14 @@ export interface SurfacePointTelemetry {
   biomeColor: string;
   featureName: string;
   cloudDensity?: number;
+  windSpeedMs?: number;
+  windSpeedKmh?: number;
+  windDirE?: number;
+  windDirN?: number;
+  windBearingDeg?: number;
+  windCompass?: string;
+  windBeaufort?: string;
+  visualWindStrength?: number;
 }
 
 export interface SolventSeaPalette {

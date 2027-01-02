@@ -38,6 +38,8 @@ struct TerrainUniforms {
   colonyMeta: vec4<f32>,
   colonyColor: vec4<f32>,
   colonyStyle: vec4<f32>,
+  auroraLight: vec4<f32>,
+  auroraDir: vec4<f32>,
 };
 
 struct ShrubInstance {
@@ -56,7 +58,7 @@ struct ClipmapRingMeta {
 
 const SHRUB_VARIANT_COUNT: u32 = 6u;
 const SHRUB_MAX_PER_VAR: u32 = 4096u;
-const SHRUB_SCATTER_RADIUS_M: f32 = 280.0;
+const SHRUB_SCATTER_RADIUS_M: f32 = 350.0;
 
 @group(0) @binding(0) var<uniform> u: TerrainUniforms;
 @group(0) @binding(1) var<storage, read> ringMeta: array<ClipmapRingMeta>;
@@ -135,7 +137,7 @@ fn shrubBlockedByRoadOrBuilding(posE: f32, posN: f32, shrubDir: vec3<f32>, cityC
 @compute @workgroup_size(8, 8, 1)
 fn cs_place_shrubs(@builtin(global_invocation_id) gid: vec3<u32>) {
   let propDensS = clamp(u.anchorFrac.w, 0.0, 2.0);
-  if (gid.x >= 160u || gid.y >= 160u || propDensS <= 0.001) {
+  if (gid.x >= 192u || gid.y >= 192u || propDensS <= 0.001) {
     return;
   }
 
@@ -144,17 +146,17 @@ fn cs_place_shrubs(@builtin(global_invocation_id) gid: vec3<u32>) {
     return;
   }
 
-  // Camera-centered planet-anchored dominant-axis global i32 4 m lattice (2^2)
+  // Frustum-forward planet-anchored dominant-axis global i32 4 m lattice (2^2)
   let CELL_M: f32 = 4.0;
   let ad = u.anchorDir.xyz;
   let absA = abs(ad);
-  let camE0 = ringMeta[0].originCellSkirt.x;
-  let camN0 = ringMeta[0].originCellSkirt.y;
+  let camE0 = u.landLow.w;
+  let camN0 = u.landHigh.w;
   let camAnchorDelta = camE0 * u.east.xyz + camN0 * u.north.xyz;
   let c2 = splitPlanetCell(u.anchorCell.xyz, u.anchorFrac.xyz, camAnchorDelta, 2u);
 
-  let relA = i32(gid.x) - 80;
-  let relB = i32(gid.y) - 80;
+  let relA = i32(gid.x) - 96;
+  let relB = i32(gid.y) - 96;
 
   var cellA0: i32 = 0;
   var cellB0: i32 = 0;
@@ -207,7 +209,7 @@ fn cs_place_shrubs(@builtin(global_invocation_id) gid: vec3<u32>) {
   // O(1) lookup of finest nested clipmap ring containing (posE, posN)
   var foundRing: i32 = -1;
   var fuv = vec2<f32>(0.0);
-  for (var L: u32 = 0u; L < 5u; L = L + 1u) {
+  for (var L: u32 = 0u; L < 7u; L = L + 1u) {
     let rMeta = ringMeta[L];
     let cs = rMeta.originCellSkirt.z;
     let dx = posE - rMeta.originCellSkirt.x;
@@ -267,7 +269,11 @@ fn cs_place_shrubs(@builtin(global_invocation_id) gid: vec3<u32>) {
   let moistW = smootherstep(0.11, 0.22, moist);
   let dTHeat = select(tempK - 273.15, tempK - freezingK, freezingK > 1.0);
   let heatW = 1.0 - smootherstep(52.0, 74.0, dTHeat);
-  let tempW = select(1.0, smootherstep(freezingK - 10.0, freezingK + 3.0, tempK), freezingK > 1.0) * heatW;
+  let snowBase = 1.0 - smootherstep(freezingK - 22.0, freezingK + 6.0, tempK);
+  let alpineSnow = smootherstep(0.50, 0.90, altNorm) * (1.0 - smootherstep(freezingK - 6.0, freezingK + 18.0, tempK));
+  let landSnowMask = select(0.0, clamp(snowBase * (0.42 + 0.68 * smootherstep(0.08, 0.55, moist)) + alpineSnow * 0.72, 0.0, 1.0), freezingK > 1.0);
+  let snowW = select(1.0, 1.0 - smootherstep(0.32, 0.62, landSnowMask), freezingK > 1.0);
+  let tempW = select(1.0, smootherstep(freezingK + 0.5, freezingK + 6.5, tempK), freezingK > 1.0) * heatW * snowW;
   let slopeW = 1.0 - smootherstep(0.28, 0.54, slope);
   let lavaW = (1.0 - smootherstep(0.04, 0.14, lf.x)) * (1.0 - smootherstep(0.35, 0.58, lf.y));
   let baseSuit = coastW * timberW * moistW * tempW * slopeW * lavaW;
@@ -448,7 +454,8 @@ struct ShrubVSOut {
 fn evalShrubVertex(in: ShrubVSIn, instanceIdx: u32, lodTier: u32) -> ShrubVSOut {
   let inst = shrubInstances[instanceIdx];
   var out: ShrubVSOut;
-  if (inst.scaleYawTintAlive.w < 0.5) {
+  let splatFloraActive = (u.anchorCell.w & 4096) != 0;
+  if (inst.scaleYawTintAlive.w < 0.5 || splatFloraActive) {
     out.pos = vec4<f32>(2.0, 2.0, -1.0, 1.0);
     out.relPos = vec3<f32>(0.0);
     out.normalLocal = vec3<f32>(0.0, 1.0, 0.0);
@@ -479,8 +486,16 @@ fn evalShrubVertex(in: ShrubVSIn, instanceIdx: u32, lodTier: u32) -> ShrubVSOut 
     return out;
   }
 
-  let fade = 1.0 - smoothstep(shrubMaxR * 0.73, shrubMaxR, camDist);
-  if (fade <= 0.005) {
+  var sHashU = ((bitcast<u32>(i32(floor(inst.posAndHeight.x))) * 73856093u) ^ (bitcast<u32>(i32(floor(inst.posAndHeight.z))) * 19349663u) ^ u.planet.planetSeed);
+  sHashU = ((sHashU >> 16u) ^ sHashU) * 0x45d9f3bu; sHashU = ((sHashU >> 16u) ^ sHashU) * 0x45d9f3bu;
+  let instSeed = f32(((sHashU >> 16u) ^ sHashU) & 0x00ffffffu) / 16777216.0;
+  let dE = inst.posAndHeight.x - u.landLow.w; let dN = inst.posAndHeight.z - u.landHigh.w;
+  let dScatter = length(vec2<f32>(dE, dN)); let rimAng = atan2(dN, dE);
+  let rimWarp = 0.88 + 0.08 * sin(rimAng * 3.0 + 0.7) * cos(rimAng * 2.0 - 1.1) + 0.05 * sin(rimAng * 5.0 + 2.3);
+  let effR = shrubMaxR * rimWarp;
+  let dStart = effR * (0.38 + instSeed * 0.34); let dEnd = min(shrubMaxR, dStart + effR * 0.26);
+  let fade = (1.0 - smoothstep(dStart, dEnd, dScatter)) * (1.0 - smoothstep(350.0 + instSeed * 200.0, 950.0 + instSeed * 250.0, max(0.0, u.cameraMeta.x)));
+  if (fade <= 0.01) {
     out.pos = vec4<f32>(2.0, 2.0, -1.0, 1.0);
     out.relPos = baseRel;
     out.normalLocal = vec3<f32>(0.0, 1.0, 0.0);
@@ -537,8 +552,9 @@ fn shadeShrub(in: ShrubVSOut, atlasSample: vec4<f32>) -> vec4<f32> {
   let N = normalize(in.normalLocal);
   let ndl = max(0.0, dot(N, L));
   let dayFactor = smoothstep(-0.14, 0.28, L.y);
+  let sunVis = smoothstep(-0.06, 0.14, L.y);
   let atmo = clamp(u.cameraMeta.y, 0.0, 1.0);
-  let skyAmbient = mix(vec3<f32>(0.09, 0.10, 0.14), mix(u.skyHorizon.rgb, u.atmo.rgb, 0.35), dayFactor * atmo);
+  let skyAmbient = mix(vec3<f32>(0.026, 0.036, 0.058), mix(u.skyHorizon.rgb, u.atmo.rgb, 0.35), dayFactor * atmo);
   let starTint = mix(vec3<f32>(1.0), u.starColor.rgb, 0.32);
 
   var leafTint = u.flora.rgb;
@@ -572,18 +588,22 @@ fn shadeShrub(in: ShrubVSOut, atlasSample: vec4<f32>) -> vec4<f32> {
   }
 
   let V = normalize(-in.relPos);
-  let sss = pow(max(0.0, dot(V, -L)), 3.0) * isLeaf * (0.28 + 0.55 * atlasSample.g) * dayFactor;
+  let sss = pow(max(0.0, dot(V, -L)), 3.0) * isLeaf * (0.28 + 0.55 * atlasSample.g) * sunVis;
   let sssTint = leafTint * starTint * vec3<f32>(1.30, 1.42, 0.68) * sss * 0.55;
 
   let baseCol = mix(barkCol, leafCol, isLeaf) * in.partAO.y * rootAO;
   let wrap = max(0.0, (dot(N, L) + 0.44) / 1.44) * isLeaf * 0.44;
-  var lit = baseCol * (skyAmbient * (0.38 + 0.30 * max(0.0, N.y)) + starTint * (ndl * 1.15 + wrap)) + sssTint;
+  let aurDir = u.auroraDir.xyz;
+  let aurRimCol = mix(u.auroraLight.rgb, u.auroraLight.rgb * vec3<f32>(1.18, 0.88, 1.38), u.auroraDir.w);
+  let aurTop = u.auroraLight.rgb * (0.30 + 0.70 * max(0.0, dot(N, aurDir)));
+  let aurRim = aurRimCol * pow(1.0 - max(0.0, dot(N, V)), 3.0) * smoothstep(-0.12, 0.65, dot(N, aurDir)) * (0.26 * rootAO);
+  var lit = baseCol * (skyAmbient * (0.38 + 0.30 * max(0.0, N.y)) + aurTop + starTint * (ndl * 1.15 + wrap) * sunVis) + sssTint + aurRim;
   lit = lit / (vec3<f32>(0.88) + lit * 0.32);
 
   let pressureBar = max(0.0, u.cameraMeta.z);
   let fogDensity = smoothstep(0.005, 0.12, pressureBar) * clamp(atmo * 0.92 + clamp(log2(1.0 + pressureBar) * 0.22, 0.0, 0.55), 0.0, 0.98);
   let expFogT = clamp((1.0 - exp(-camDist * (2.6 / max(u.extra.x, 1200.0)))) * fogDensity, 0.0, 0.96);
-  let atmoFogColor = mix(vec3<f32>(0.02, 0.032, 0.064), u.skyHorizon.rgb, dayFactor) * (0.35 + 0.65 * dayFactor);
+  let atmoFogColor = mix(vec3<f32>(0.02, 0.032, 0.064), u.skyHorizon.rgb, dayFactor) * (0.35 + 0.65 * dayFactor) + u.auroraLight.rgb * (0.14 * (1.0 - dayFactor));
   lit = mix(lit, atmoFogColor, expFogT);
 
   return vec4<f32>(lit, 1.0);

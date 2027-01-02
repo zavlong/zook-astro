@@ -14,7 +14,6 @@ import {
 } from 'three/webgpu';
 import {
   Fn,
-  materialReference,
   uv,
   float,
   vec2,
@@ -34,6 +33,7 @@ import {
   normalView,
   positionViewDirection,
 } from 'three/tsl';
+import { matRef } from './tslCompat';
 
 export {
   createTSLBlackHoleMarkerMaterial,
@@ -64,10 +64,10 @@ export interface TSLEmpireBubbleOptions {
 }
 
 const SHARED_EMPIRE_BUBBLE_NODE = Fn(() => {
-  const uBaseFill = materialReference('userData.baseFill', 'float');
-  const uRimStrength = materialReference('userData.rimStrength', 'float');
-  const uRimPower = materialReference('userData.rimPower', 'float');
-  const uColor = materialReference('userData.color', 'color');
+  const uBaseFill = matRef('userData.baseFill', 'float');
+  const uRimStrength = matRef('userData.rimStrength', 'float');
+  const uRimPower = matRef('userData.rimPower', 'float');
+  const uColor = matRef('userData.color', 'color');
   const ndv = max(float(0.0), dot(normalize(normalView), normalize(positionViewDirection)));
   const rim = pow(float(1.0).sub(ndv), uRimPower).mul(uRimStrength);
   const alpha = clamp(uBaseFill.add(rim), 0.0, 0.78);
@@ -104,7 +104,7 @@ export function createTSLEmpireBubbleMaterial(options: TSLEmpireBubbleOptions = 
 }
 
 const SHARED_RETICLE_SPHERE_NODE = Fn(() => {
-  const uColor = materialReference('userData.color', 'color');
+  const uColor = matRef('userData.color', 'color');
   const ndv = max(float(0.0), dot(normalize(normalView), normalize(positionViewDirection)));
   const rim = pow(float(1.0).sub(ndv), 2.1).mul(0.65);
   const alpha = clamp(float(0.05).add(rim), 0.0, 0.85);
@@ -142,12 +142,12 @@ export interface TSLHyperlaneOptions {
 }
 
 const SHARED_HYPERLANE_NODE = Fn(() => {
-  const uColor = materialReference('userData.color', 'color');
-  const uOpacity = materialReference('userData.opacity', 'float');
-  const uTime = materialReference('userData.time', 'float');
-  const uPulseSpeed = materialReference('userData.pulseSpeed', 'float');
-  const uPulseFreq = materialReference('userData.pulseFreq', 'float');
-  const uPulseStrength = materialReference('userData.pulseStrength', 'float');
+  const uColor = matRef('userData.color', 'color');
+  const uOpacity = matRef('userData.opacity', 'float');
+  const uTime = matRef('userData.time', 'float');
+  const uPulseSpeed = matRef('userData.pulseSpeed', 'float');
+  const uPulseFreq = matRef('userData.pulseFreq', 'float');
+  const uPulseStrength = matRef('userData.pulseStrength', 'float');
   const wave = sin(length(positionLocal).mul(uPulseFreq).sub(uTime.mul(uPulseSpeed)))
     .mul(0.5)
     .add(0.5);
@@ -197,10 +197,10 @@ export interface TSLGlowSpriteOptions {
 }
 
 const SHARED_GLOW_SPRITE_NODE = Fn(() => {
-  const uColor = materialReference('userData.color', 'color');
-  const uOpacity = materialReference('userData.opacity', 'float');
-  const uFalloff = materialReference('userData.falloff', 'float');
-  const uCoreBoost = materialReference('userData.coreBoost', 'float');
+  const uColor = matRef('userData.color', 'color');
+  const uOpacity = matRef('userData.opacity', 'float');
+  const uFalloff = matRef('userData.falloff', 'float');
+  const uCoreBoost = matRef('userData.coreBoost', 'float');
   const p = uv().sub(vec2(0.5, 0.5));
   const d = length(p);
   const edgeMask = smoothstep(0.5, 0.44, d);

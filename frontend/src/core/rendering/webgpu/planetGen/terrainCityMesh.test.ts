@@ -34,10 +34,11 @@ function validateCityAtlas(label: string, atlas: CityAtlasMeshData, expectedVari
       if (y < minY) minY = y;
       if (y > maxY) maxY = y;
     }
-    expect(minY, `${label} var ${range.variantId} minY`).toBeLessThanOrEqual(-0.15);
+    const isGlassShell = label.startsWith('Dome') && range.variantId === 1;
+    expect(minY, `${label} var ${range.variantId} minY`).toBeLessThanOrEqual(isGlassShell ? -0.03 : -0.15);
     const minFloor = range.variantId === 19 ? -0.86 : -0.35;
     expect(minY, `${label} var ${range.variantId} minY`).toBeGreaterThanOrEqual(minFloor);
-    expect(maxY, `${label} var ${range.variantId} maxY`).toBeLessThanOrEqual(1.05);
+    expect(maxY, `${label} var ${range.variantId} maxY`).toBeLessThanOrEqual(1.02);
   }
 }
 
@@ -52,10 +53,39 @@ describe('createProceduralCityAtlasMeshes', () => {
     expect(lod0.indexCount).toBeGreaterThan(lod1.indexCount);
   });
 
-  it('builds valid translucent geodesic dome shells across LOD0 and LOD1 with sunk anchor collars', () => {
+  it('builds valid translucent geodesic dome shells across LOD0 and LOD1 with hollow outer foundation collars', () => {
     const domes = createTranslucentDomeShellMeshes();
-    validateCityAtlas('DomeLOD0', domes.lod0, 1);
-    validateCityAtlas('DomeLOD1', domes.lod1, 1);
+    validateCityAtlas('DomeLOD0', domes.lod0, 2);
+    validateCityAtlas('DomeLOD1', domes.lod1, 2);
     expect(domes.lod0.indexCount).toBeGreaterThan(domes.lod1.indexCount);
+
+    const fpb = CITY_VERTEX_STRIDE / 4;
+    for (const [label, atlas] of [['DomeLOD0', domes.lod0], ['DomeLOD1', domes.lod1]] as const) {
+      let metalCount = 0;
+      let domeCount = 0;
+      let minMetalY = Infinity;
+      for (let vi = 0; vi < atlas.vertexCount; vi++) {
+        const b = vi * fpb;
+        const x = atlas.vertices[b + 0];
+        const y = atlas.vertices[b + 1];
+        const z = atlas.vertices[b + 2];
+        const matTag = atlas.vertices[b + 6];
+        const rad = Math.hypot(x, z);
+
+        if (y <= 0.05) {
+          expect(rad, `${label} vert ${vi} (y=${y.toFixed(3)}) must stay on perimeter`).toBeGreaterThanOrEqual(0.95);
+        }
+        if (Math.abs(matTag - 0.75) < 0.02) {
+          metalCount++;
+          if (y < minMetalY) minMetalY = y;
+          expect(rad, `${label} collar vert ${vi} perimeter radius`).toBeGreaterThanOrEqual(0.99);
+        } else if (Math.abs(matTag - 0.50) < 0.02) {
+          domeCount++;
+        }
+      }
+      expect(metalCount, `${label} should include MAT_METAL foundation collar`).toBeGreaterThan(0);
+      expect(domeCount, `${label} should include MAT_DOME glass hemisphere`).toBeGreaterThan(0);
+      expect(minMetalY, `${label} collar should sink to <= -0.20`).toBeLessThanOrEqual(-0.20);
+    }
   });
 });

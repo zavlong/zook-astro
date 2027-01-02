@@ -441,17 +441,17 @@ func synthesizeTemperateAtmo(
 			*pW = h.rand(0.0004, 0.0032)
 			targetT := h.rand(276, 342)
 			*pC = solveCO2ForTargetTemp(targetT, st.teq, *pN, pH, 0.0005, *pW, 0, 0, st.grav, 0.001, math.Min(1.65, avCO2))
-			bioAridChance := 0.12
+			bioAridChance := 0.30
 			if ctx.isNeutronOrBH {
 				bioAridChance = 0
 			} else if ctx.isWhiteDwarf {
 				bioAridChance = 0.01
 			} else if ctx.isFGKStar {
-				bioAridChance = 0.24
+				bioAridChance = 0.48
 			}
-			minAridAge := 2.0
+			minAridAge := 1.5
 			if ctx.isFGKStar {
-				minAridAge = 1.6
+				minAridAge = 1.1
 			}
 			bioArid := ctx.z.Age >= minAridAge && *pC < 1.5 && h.random() < bioAridChance
 			if bioArid {
@@ -497,27 +497,29 @@ func synthesizeTemperateAtmo(
 				}
 				return
 			}
-			bioChance := 0.76
+			bioChance := 0.86
 			if ctx.isNeutronOrBH {
 				bioChance = 0
 			} else if ctx.isWhiteDwarf {
 				bioChance = 0.025
 			} else if ctx.isFGKStar {
-				bioChance = 0.91
+				bioChance = 0.96
 			}
-			minBioAge := 1.5
+			minBioAge := 1.1
 			if ctx.isFGKStar {
-				minBioAge = 1.0
+				minBioAge = 0.75
 			}
 			bio := ctx.z.Age >= minBioAge && *pC < 4.5 && h.random() < bioChance
 			if bio {
+				atmoColumnBar := *pC + *pN + pH + *pW
+				surfaceShielded := magField.ShieldingEfficiencyPct >= 10 || atmoColumnBar >= 0.35
 				var desc string
 				if ctx.isWhiteDwarf {
 					desc = "Active Unicellular Radiotolerant Microbial Biosphere (White Dwarf Relic)"
-				} else if magField.ShieldingEfficiencyPct >= 35 {
-					ageCut := 2.6
+				} else if surfaceShielded {
+					ageCut := 1.9
 					if ctx.isFGKStar {
-						ageCut = 1.9
+						ageCut = 1.3
 					}
 					if ctx.z.Age >= ageCut {
 						desc = "Active Multicellular Aerobic (O2-N2) Continental & Marine Biosphere"
@@ -525,9 +527,9 @@ func synthesizeTemperateAtmo(
 						desc = "Active Unicellular Microbial (Archaean/Prokaryotic) Continental & Marine Biosphere"
 					}
 				} else {
-					ageCut := 3.0
+					ageCut := 2.3
 					if ctx.isFGKStar {
-						ageCut = 2.3
+						ageCut = 1.7
 					}
 					if ctx.z.Age >= ageCut {
 						desc = "Active Multicellular Pelagic & Benthic Marine Biosphere (Radiotolerant Terrestrial Algal Mats)"
@@ -582,10 +584,10 @@ func synthesizeTemperateAtmo(
 			if ctx.isWhiteDwarf {
 				desc = "Active Unicellular Deep-Water Microbial Biosphere (White Dwarf Relic)"
 			} else {
-				isShielded := magField.ShieldingEfficiencyPct >= 50
-				ageCut := 3.0
+				isShielded := magField.ShieldingEfficiencyPct >= 15 || (*pC+*pN+pH+*pW) >= 0.45
+				ageCut := 2.3
 				if ctx.isFGKStar {
-					ageCut = 2.2
+					ageCut = 1.6
 				}
 				if ctx.z.Age >= ageCut {
 					if isShielded {

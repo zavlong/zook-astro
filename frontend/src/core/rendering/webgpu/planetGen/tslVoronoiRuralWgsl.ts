@@ -8,6 +8,7 @@
  */
 
 import { wgslFn } from 'three/tsl';
+import { typedWgslFn } from '../tslCompat';
 
 type WgslFnIncludeParam = NonNullable<Parameters<typeof wgslFn>[1]>[number];
 
@@ -97,7 +98,7 @@ const ruralVoronoi3DFn = wgslFn(
  * - `cfg4`:  (hasOcean [0/1], pxFoot, displayLayerF, seedF)
  * - `lit4`:  (ndl [0..1], nightMask [0..1], _pad, _pad)
  */
-export const wgslEvalTileRural = wgslFn(
+export const wgslEvalTileRural = typedWgslFn<'vec4'>(
   `
   fn evalTileRural(
     p: vec3<f32>,

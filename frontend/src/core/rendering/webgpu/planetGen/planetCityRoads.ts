@@ -612,15 +612,15 @@ export function generateLocalCityRoads(
     return segs;
   }
 
-  // Standard / Humanoid: 4–8 curved radial arterials (incl. ports) + 2–3 broken concentric rings + random collectors
-  const radialCount = 4 + Math.floor(rng(5) * 5);
+  // Standard / Humanoid: 4–6 clean spaced radial arterials (min 45° apart) + 2–3 concentric rings
+  const radialCount = 4 + Math.floor(rng(5) * 3);
   const rot = rng(6) * Math.PI * 2;
   const radAngles: number[] = [];
   for (let i = 0; i < radialCount; i++) {
-    const ang = rot + (i / radialCount) * Math.PI * 2 + (rng(10 + i) - 0.5) * 0.34;
+    const ang = rot + (i / radialCount) * Math.PI * 2 + (rng(10 + i) - 0.5) * 0.16;
     radAngles.push(ang);
-    const rLen = subR * (0.68 + rng(30 + i) * 0.28);
-    addPoly(city.dir, ptAt(ang, rLen), 3, subR * 0.065, wArt, ROAD_TYPE_ARTERIAL, 100 + i * 7);
+    const rLen = subR * (0.68 + rng(30 + i) * 0.26);
+    addPoly(city.dir, ptAt(ang, rLen), 3, subR * 0.032, wArt, ROAD_TYPE_ARTERIAL, 100 + i * 7);
   }
   if (hasSp) addPoly(city.dir, city.spaceportPos!, 3, subR * 0.045, wLink, ROAD_TYPE_ARTERIAL, 260);
   if (hasOp) addPoly(city.dir, city.oceanPortPos!, 3, subR * 0.045, wLink, ROAD_TYPE_ARTERIAL, 270);

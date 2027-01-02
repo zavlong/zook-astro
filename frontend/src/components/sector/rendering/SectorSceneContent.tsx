@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ThreeEvent, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import type { SectorHexGridData, SectorHexSystem } from '../../../core/data/sectorData';
+import { useGraphicsSettings } from '../../../core/rendering/graphicsSettings';
 import {
   buildSystemColonyMap,
   type SectorEmpire,
@@ -18,6 +19,7 @@ import {
   createTSLDustCloudMaterial,
   createTSLGasCloudMaterial,
 } from '../../../core/rendering/webgpu';
+import { SectorVolumetricNebula } from './SectorVolumetricNebula';
 import type {
   AdjacentSectorDescriptor,
   AdjacentSectors3DBuffers,
@@ -90,9 +92,14 @@ export const SectorSceneContent: React.FC<SectorScene3DProps> = ({
   onHoverAdjacentSector,
 }) => {
   const { gl } = useThree();
+  const gfx = useGraphicsSettings();
   const pixelRatio = Math.min(2, gl.getPixelRatio() || 1);
   const hitMeshRef = useRef<THREE.InstancedMesh | null>(null);
+  const [gslNebulaReady, setGslNebulaReady] = useState(false);
   const [hoveredAdjacentCoord, setHoveredAdjacentCoord] = useState<string | null>(null);
+
+  const wantGslNebula = showNebulae && gfx.volumetricSplats !== 'off' && gasOpacity > 0.005;
+  const showLegacyNebula = !wantGslNebula || !gslNebulaReady;
 
   useEffect(() => {
     return () => {
@@ -314,7 +321,16 @@ export const SectorSceneContent: React.FC<SectorScene3DProps> = ({
         />
       )}
 
-      {showNebulae && sceneData.gasCount > 0 && gasOpacity > 0.005 && (
+      <SectorVolumetricNebula
+        gridData={gridData}
+        sceneData={sceneData}
+        showNebulae={showNebulae}
+        gasOpacity={gasOpacity}
+        dustOpacity={dustOpacity}
+        onReadyChange={setGslNebulaReady}
+      />
+
+      {showNebulae && showLegacyNebula && sceneData.gasCount > 0 && gasOpacity > 0.005 && (
         <mesh
           geometry={geometries.gasGeo}
           material={cloudMats.gasMat.material}
@@ -378,7 +394,7 @@ export const SectorSceneContent: React.FC<SectorScene3DProps> = ({
         <primitive object={starfields.giants.sprite} renderOrder={5} raycast={NOOP_RAYCAST} />
       )}
 
-      {showNebulae && sceneData.dustCount > 0 && dustOpacity > 0.005 && (
+      {showNebulae && showLegacyNebula && sceneData.dustCount > 0 && dustOpacity > 0.005 && (
         <mesh
           geometry={geometries.dustGeo}
           material={cloudMats.dustMat.material}

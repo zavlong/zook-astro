@@ -13,7 +13,6 @@ import { MeshBasicNodeMaterial } from 'three/webgpu';
 import {
   Fn,
   If,
-  materialReference,
   float,
   vec3,
   vec4,
@@ -42,6 +41,8 @@ import {
   positionViewDirection,
   cameraViewMatrix,
 } from 'three/tsl';
+import type Node from 'three/src/nodes/core/Node.js';
+import { matRef } from '../tslCompat';
 import type { PlanetParams } from './planetParams';
 import type { PlanetVisualPalette } from './planetParamsBuilder';
 
@@ -83,13 +84,13 @@ function makePropRef<T>(ud: Record<string, unknown>, key: string): TSLFallbackPl
   };
 }
 
-let sharedFallbackColorNode: ReturnType<ReturnType<typeof Fn>> | null = null;
+let sharedFallbackColorNode: Node<'vec4'> | null = null;
 
-function hash3(p: ReturnType<typeof vec3>) {
+function hash3(p: Node<'vec3'>) {
   return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))).mul(43758.5453123));
 }
 
-function noise3(p: ReturnType<typeof vec3>) {
+function noise3(p: Node<'vec3'>) {
   const i = floor(p);
   const f = fract(p);
   const u = f.mul(f).mul(vec3(3.0).sub(f.mul(2.0)));
@@ -112,26 +113,26 @@ function getSharedFallbackColorNode() {
   if (sharedFallbackColorNode) return sharedFallbackColorNode;
 
   sharedFallbackColorNode = Fn(() => {
-    const uLightDir = materialReference('userData.lightDir', 'vec3');
-    const uStarColor = materialReference('userData.starColor', 'color');
-    const uOceanDeep = materialReference('userData.oceanDeep', 'color');
-    const uOceanShallow = materialReference('userData.oceanShallow', 'color');
-    const uLandLow = materialReference('userData.landLow', 'color');
-    const uLandHigh = materialReference('userData.landHigh', 'color');
-    const uFlora = materialReference('userData.flora', 'color');
-    const uIce = materialReference('userData.ice', 'color');
-    const uAtmo = materialReference('userData.atmo', 'color');
-    const uAtmoOpacity = materialReference('userData.atmoOpacity', 'float');
-    const uSeaLevel = materialReference('userData.seaLevel', 'float');
-    const uHasLiquid = materialReference('userData.hasLiquid', 'float');
-    const uHasBiosphere = materialReference('userData.hasBiosphere', 'float');
-    const uIsMolten = materialReference('userData.isMolten', 'float');
-    const uHasColdIce = materialReference('userData.hasColdIce', 'float');
-    const uIceCapThreshold = materialReference('userData.iceCapThreshold', 'float');
-    const uIsNoSurface = materialReference('userData.isNoSurface', 'float');
-    const uOpacity = materialReference('userData.opacity', 'float');
-    const uPlanetSeedF = materialReference('userData.planetSeedF', 'float');
-    const uIsWorldLight = materialReference('userData.isWorldLight', 'float');
+    const uLightDir = matRef('userData.lightDir', 'vec3');
+    const uStarColor = matRef('userData.starColor', 'color');
+    const uOceanDeep = matRef('userData.oceanDeep', 'color');
+    const uOceanShallow = matRef('userData.oceanShallow', 'color');
+    const uLandLow = matRef('userData.landLow', 'color');
+    const uLandHigh = matRef('userData.landHigh', 'color');
+    const uFlora = matRef('userData.flora', 'color');
+    const uIce = matRef('userData.ice', 'color');
+    const uAtmo = matRef('userData.atmo', 'color');
+    const uAtmoOpacity = matRef('userData.atmoOpacity', 'float');
+    const uSeaLevel = matRef('userData.seaLevel', 'float');
+    const uHasLiquid = matRef('userData.hasLiquid', 'float');
+    const uHasBiosphere = matRef('userData.hasBiosphere', 'float');
+    const uIsMolten = matRef('userData.isMolten', 'float');
+    const uHasColdIce = matRef('userData.hasColdIce', 'float');
+    const uIceCapThreshold = matRef('userData.iceCapThreshold', 'float');
+    const uIsNoSurface = matRef('userData.isNoSurface', 'float');
+    const uOpacity = matRef('userData.opacity', 'float');
+    const uPlanetSeedF = matRef('userData.planetSeedF', 'float');
+    const uIsWorldLight = matRef('userData.isWorldLight', 'float');
 
     const p = normalize(positionLocal).toVar();
     const geomN = normalize(normalView).toVar();
@@ -325,7 +326,7 @@ export function createTSLFallbackPlanetMaterial(
   ud.seaLevel = params?.seaLevel ?? 0.48;
   ud.cloudCoverage = Math.max(0, Math.min(1, options.cloudCoverage ?? pal?.defaultCloudCoverage ?? 0));
   ud.hasLiquid = pal?.hasLiquid ? 1.0 : 0.0;
-  ud.hasBiosphere = pal?.hasBiosphere ? 1.0 : 0.0;
+  ud.hasBiosphere = pal?.hasTerrestrialFlora ? 1.0 : 0.0;
   ud.isMolten = pal?.isMolten ? 1.0 : 0.0;
   const initIce = resolveFallbackIceParams(params, pal);
   ud.hasColdIce = initIce.hasColdIce;
@@ -350,7 +351,7 @@ export function createTSLFallbackPlanetMaterial(
     ud.atmoOpacity = nextPal.atmosphereOpacity;
     ud.seaLevel = nextParams.seaLevel;
     ud.hasLiquid = nextPal.hasLiquid ? 1.0 : 0.0;
-    ud.hasBiosphere = nextPal.hasBiosphere ? 1.0 : 0.0;
+    ud.hasBiosphere = nextPal.hasTerrestrialFlora ? 1.0 : 0.0;
     ud.isMolten = nextPal.isMolten ? 1.0 : 0.0;
     const nextIce = resolveFallbackIceParams(nextParams, nextPal);
     ud.hasColdIce = nextIce.hasColdIce;

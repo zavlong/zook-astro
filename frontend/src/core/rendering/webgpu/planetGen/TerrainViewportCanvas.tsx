@@ -23,8 +23,15 @@ import terrainGroundMaterialsWgsl from './terrainGroundMaterials.wgsl?raw';
 import terrainCityFieldWgsl from './terrainCityField.wgsl?raw';
 import terrainPatchComputeWgsl from './terrainPatchCompute.wgsl?raw';
 import terrainPatchWgsl from './terrainPatch.wgsl?raw';
+import terrainSkyAuroraWgsl from './terrainSkyAurora.wgsl?raw';
+import terrainSkyCelestialsWgsl from './terrainSkyCelestials.wgsl?raw';
+import terrainSkyCloudsWgsl from './terrainSkyClouds.wgsl?raw';
 import terrainSkyDomeWgsl from './terrainSkyDome.wgsl?raw';
 import terrainWaterWgsl from './terrainWater.wgsl?raw';
+import terrainStormMapsWgsl from '../splats/terrainStormMaps.wgsl?raw';
+import { getOrCreateStormMaps, type StormMapsResources } from '../splats/terrainStormMaps';
+import { getOrCreateSkyCloudNoise3D, type SkyCloudNoise3DResources } from './terrainCloudNoise3D';
+import { deriveGroundCloudRegime } from './terrainCloudRegimes';
 import type { AlienPhenotypeId, ColonyDesignation } from '../../../data/empireData';
 import { getColonyCityLightConfig } from '../../../../components/stargen/rendering/cityLightsTextureGen';
 import {
@@ -49,6 +56,14 @@ import {
   type CityPoint,
   type RoadSegment,
 } from './planetCityField';
+import {
+  createRoadGradeState,
+  destroyRoadGradeState,
+  dispatchRoadGrade,
+  getOrCreateRoadGradePipeline,
+  type RoadGradePipeline,
+  type RoadGradeState,
+} from './terrainRoadGrade';
 import {
   createCanvasPropState,
   createSharedPropResources,
@@ -82,7 +97,9 @@ import {
   queryPlanetPointGpu,
   type SharedPlanetGpuDevice,
 } from './sharedPlanetGpu';
-import type { PlanetClimateSim } from './planetClimateSim';
+import { evalPlanetaryWindCellCpu, type PlanetClimateSim } from './planetClimateSim';
+import { resolveLocalWindFromClimate, type LocalWindTelemetry } from './planetWindPhysics';
+import { computeFrustumForwardScatterAnchor } from './terrainHorizonLod';
 import {
   DEFAULT_PATCH_OUTER_SPAN_M,
   MIN_COMPRESSED_SURFACE_RADIUS_M,
@@ -114,6 +131,55 @@ import {
   getGraphicsSettings,
   packTerrainGraphicsFlags,
 } from '../../graphicsSettings';
+import {
+  createCanvasGroundSplatState,
+  createSharedGroundSplatResources,
+  destroyCanvasGroundSplatState,
+  dispatchGroundSplats,
+  encodeSkyCloudSplatDraws,
+  encodeSurfaceSplatDraws,
+  resolveSplatBudget,
+  type CanvasGroundSplatState,
+  type SharedGroundSplatResources,
+} from '../splats';
+import {
+  HDR_COLOR_FORMAT,
+  createCanvasHdrPostState,
+  createSharedHdrPostResources,
+  destroyCanvasHdrPostState,
+  encodeHdrPostPasses,
+  resizeCanvasHdrPostState,
+  type CanvasHdrPostState,
+  type SharedHdrPostResources,
+} from '../splats/terrainHdrPost';
+import { computeGroundAuroraLight, deriveMagnetosphericAurora } from '../splats/auroraPhysics';
+import { getOrCreatePlanetaryPbr, type PlanetaryPbrResources } from './planetaryPbrTextures';
+import {
+  buildEnvLightWgsl,
+  createCanvasEnvLightingState,
+  destroyCanvasEnvLightingState,
+  dispatchEnvLightingUpdate,
+  getOrCreateSharedEnvLightingResources,
+  type CanvasEnvLightingState,
+  type SharedEnvLightingResources,
+} from './terrainSkyIbl';
+import {
+  computePhysicalExposure,
+  resolveCelestialLighting,
+  type LightingScenario,
+} from './planetCelestialLighting';
+import {
+  CSM_CASCADE0_RADIUS_M,
+  CSM_CASCADE1_RADIUS_M,
+  computeCsmCascadeMatrices,
+  createCanvasSunShadowState,
+  destroyCanvasSunShadowState,
+  encodeSunShadowPasses,
+  getOrCreateSharedSunShadowResources,
+  type CanvasSunShadowState,
+  type SharedSunShadowResources,
+} from './terrainSunShadow';
+import type { RealisticStarNode } from '../../../../types/astrophysics';
 import { recordGpuFrame } from '../createWebGPURenderer';
 
 export interface TerrainViewportCanvasHandle {
@@ -136,6 +202,7 @@ export interface TerrainViewportCanvasProps {
   timeOfDayDeg?: number;
   planetRadiusM?: number;
   pressureBar?: number;
+  auroraIntensity?: number;
   planetaryNebula?: PlanetaryNebulaData | null;
   displayLayer?: number;
   colonyDesignation?: ColonyDesignation;
@@ -151,6 +218,12 @@ export interface TerrainViewportCanvasProps {
   onCoordsChange?: (coords: { lat: number; lon: number }) => void;
   onGroundTelemetry?: (telemetry: SurfacePointTelemetry) => void;
   onHeadingChange?: (headingDeg: number) => void;
+  /** Optional debug wind strength override (`0..1.8`). When `null`/undefined, uses planetary climate AUTO. */
+  windOverrideStrength?: number | null;
+  /** Optional star list for binary/trinary multi-star illumination & sky discs. */
+  stars?: ReadonlyArray<RealisticStarNode> | null;
+  /** Optional lighting showcase override (`'auto' | 'binary' | 'ringed-moon'`). */
+  lightingScenario?: LightingScenario;
   active?: boolean;
   className?: string;
 }
@@ -160,7 +233,12 @@ interface SharedTerrainCoreResources {
   bakePipeline: GPUComputePipeline;
   bakeNormalsPipeline: GPUComputePipeline;
   terrainPipeline: GPURenderPipeline;
+  terrainBaseFloorPipeline: GPURenderPipeline;
   waterPipeline: GPURenderPipeline;
+  stormMaps: StormMapsResources;
+  pbrMaps: PlanetaryPbrResources;
+  cloudNoise3D: SkyCloudNoise3DResources;
+  envLightRes: SharedEnvLightingResources;
   ringVertsBuf: GPUBuffer;
   solidIndexBuf: GPUBuffer;
   hollowIndexBuf: GPUBuffer;
@@ -194,7 +272,8 @@ function getOrCreateSharedPropResources(
   ctx: SharedPlanetGpuDevice
 ): Promise<SharedPropResources | null> {
   if (cachedPropResourcesPromise) return cachedPropResourcesPromise;
-  cachedPropResourcesPromise = createSharedPropResources(ctx, compileShaderOrThrow).catch((err) => {
+  const hdrCtx: SharedPlanetGpuDevice = { device: ctx.device, format: HDR_COLOR_FORMAT };
+  cachedPropResourcesPromise = createSharedPropResources(hdrCtx, compileShaderOrThrow).catch((err) => {
     console.error('[Stage 5] Failed to compile terrain prop pipelines:', err);
     cachedPropResourcesPromise = null;
     return null;
@@ -207,11 +286,11 @@ function getOrCreateSharedTerrainCoreResources(
 ): Promise<SharedTerrainCoreResources | null> {
   if (cachedCoreResourcesPromise) return cachedCoreResourcesPromise;
   cachedCoreResourcesPromise = (async () => {
-    const [skyMod, bakeMod, terrainMod, waterMod] = await Promise.all([
+    const [skyMod, bakeMod, terrainMod, waterMod, envLightRes] = await Promise.all([
       compileShaderOrThrow(
         ctx.device,
         'terrainSkyDomeModule',
-        `${samplePlanetWgsl}\n${terrainSkyDomeWgsl}`
+        `${samplePlanetWgsl}\n${terrainSkyAuroraWgsl}\n${buildEnvLightWgsl(1)}\n${terrainSkyCelestialsWgsl}\n${terrainSkyCloudsWgsl}\n${terrainSkyDomeWgsl}`
       ),
       compileShaderOrThrow(
         ctx.device,
@@ -221,21 +300,74 @@ function getOrCreateSharedTerrainCoreResources(
       compileShaderOrThrow(
         ctx.device,
         'terrainPatchModule',
-        `${samplePlanetWgsl}\n${planetCellNoiseWgsl}\n${terrainGroundMaterialsWgsl}\n${terrainCityFieldWgsl}\n${terrainPatchWgsl}`
+        `${samplePlanetWgsl}\n${planetCellNoiseWgsl}\n${terrainGroundMaterialsWgsl}\n${terrainCityFieldWgsl}\n${buildEnvLightWgsl(2)}${terrainPatchWgsl}`
       ),
       compileShaderOrThrow(
         ctx.device,
         'terrainWaterModule',
-        `${samplePlanetWgsl}\n${planetCellNoiseWgsl}\n${terrainCityFieldWgsl}\n${terrainWaterWgsl}`
+        `${samplePlanetWgsl}\n${planetCellNoiseWgsl}\n${terrainCityFieldWgsl}\n${terrainStormMapsWgsl}\n${buildEnvLightWgsl(2)}${terrainWaterWgsl}`
       ),
+      getOrCreateSharedEnvLightingResources(ctx.device),
     ]);
+    if (!envLightRes) return null;
 
-    const [skyPipeline, bakePipeline, bakeNormalsPipeline, terrainPipeline, waterPipeline] = await Promise.all([
+    const stormMaps = getOrCreateStormMaps(ctx.device);
+    const pbrMaps = getOrCreatePlanetaryPbr(ctx.device);
+    const cloudNoise3D = getOrCreateSkyCloudNoise3D(ctx.device);
+    const skyGroup0BGL = ctx.device.createBindGroupLayout({
+      label: 'terrainSkyDomeGroup0BGL',
+      entries: [
+        { binding: 0, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, buffer: { type: 'uniform' } },
+      ],
+    });
+    const skyPipelineLayout = ctx.device.createPipelineLayout({
+      label: 'terrainSkyDomePipelineLayout',
+      bindGroupLayouts: [skyGroup0BGL, envLightRes.envLightBGL, cloudNoise3D.bgl],
+    });
+    const terrainGroup0BGL = ctx.device.createBindGroupLayout({
+      label: 'terrainPatchGroup0BGL',
+      entries: [
+        { binding: 0, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, buffer: { type: 'uniform' } },
+        { binding: 1, visibility: GPUShaderStage.VERTEX, buffer: { type: 'read-only-storage' } },
+        { binding: 2, visibility: GPUShaderStage.VERTEX, buffer: { type: 'read-only-storage' } },
+        { binding: 3, visibility: GPUShaderStage.VERTEX, buffer: { type: 'read-only-storage' } },
+        { binding: 4, visibility: GPUShaderStage.VERTEX, buffer: { type: 'read-only-storage' } },
+        { binding: 5, visibility: GPUShaderStage.VERTEX, buffer: { type: 'read-only-storage' } },
+        { binding: 6, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, buffer: { type: 'read-only-storage' } },
+      ],
+    });
+    const terrainPipelineLayout = ctx.device.createPipelineLayout({
+      label: 'terrainPatchPipelineLayout',
+      bindGroupLayouts: [terrainGroup0BGL, pbrMaps.bgl, envLightRes.envLightBGL],
+    });
+    const waterGroup0BGL = ctx.device.createBindGroupLayout({
+      label: 'terrainWaterGroup0BGL',
+      entries: [
+        { binding: 0, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, buffer: { type: 'uniform' } },
+        { binding: 1, visibility: GPUShaderStage.VERTEX, buffer: { type: 'read-only-storage' } },
+        { binding: 2, visibility: GPUShaderStage.VERTEX, buffer: { type: 'read-only-storage' } },
+        { binding: 3, visibility: GPUShaderStage.VERTEX, buffer: { type: 'read-only-storage' } },
+        { binding: 4, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, buffer: { type: 'read-only-storage' } },
+      ],
+    });
+    const waterPipelineLayout = ctx.device.createPipelineLayout({
+      label: 'terrainWaterPipelineLayout',
+      bindGroupLayouts: [waterGroup0BGL, stormMaps.bgl, envLightRes.envLightBGL],
+    });
+
+    const [
+      skyPipeline,
+      bakePipeline,
+      bakeNormalsPipeline,
+      terrainPipeline,
+      terrainBaseFloorPipeline,
+      waterPipeline,
+    ] = await Promise.all([
       ctx.device.createRenderPipelineAsync({
         label: 'terrainSkyDomePipeline',
-        layout: 'auto',
+        layout: skyPipelineLayout,
         vertex: { module: skyMod, entryPoint: 'vs_main' },
-        fragment: { module: skyMod, entryPoint: 'fs_main', targets: [{ format: ctx.format }] },
+        fragment: { module: skyMod, entryPoint: 'fs_main', targets: [{ format: HDR_COLOR_FORMAT }] },
         primitive: { topology: 'triangle-list', cullMode: 'none' },
         depthStencil: {
           format: 'depth32float',
@@ -255,9 +387,9 @@ function getOrCreateSharedTerrainCoreResources(
       }),
       ctx.device.createRenderPipelineAsync({
         label: 'terrainPatchPipeline',
-        layout: 'auto',
+        layout: terrainPipelineLayout,
         vertex: { module: terrainMod, entryPoint: 'vs_main' },
-        fragment: { module: terrainMod, entryPoint: 'fs_main', targets: [{ format: ctx.format }] },
+        fragment: { module: terrainMod, entryPoint: 'fs_main', targets: [{ format: HDR_COLOR_FORMAT }] },
         primitive: { topology: 'triangle-list', frontFace: 'ccw', cullMode: 'back' },
         depthStencil: {
           format: 'depth32float',
@@ -266,15 +398,27 @@ function getOrCreateSharedTerrainCoreResources(
         },
       }),
       ctx.device.createRenderPipelineAsync({
+        label: 'terrainBaseFloorPipeline',
+        layout: terrainPipelineLayout,
+        vertex: { module: terrainMod, entryPoint: 'vs_main' },
+        fragment: { module: terrainMod, entryPoint: 'fs_main', targets: [{ format: HDR_COLOR_FORMAT }] },
+        primitive: { topology: 'triangle-list', frontFace: 'ccw', cullMode: 'back' },
+        depthStencil: {
+          format: 'depth32float',
+          depthWriteEnabled: false,
+          depthCompare: 'greater-equal',
+        },
+      }),
+      ctx.device.createRenderPipelineAsync({
         label: 'terrainWaterPipeline',
-        layout: 'auto',
+        layout: waterPipelineLayout,
         vertex: { module: waterMod, entryPoint: 'vs_water' },
         fragment: {
           module: waterMod,
           entryPoint: 'fs_water',
           targets: [
             {
-              format: ctx.format,
+              format: HDR_COLOR_FORMAT,
               blend: {
                 color: {
                   srcFactor: 'src-alpha',
@@ -326,7 +470,12 @@ function getOrCreateSharedTerrainCoreResources(
       bakePipeline,
       bakeNormalsPipeline,
       terrainPipeline,
+      terrainBaseFloorPipeline,
       waterPipeline,
+      stormMaps,
+      pbrMaps,
+      cloudNoise3D,
+      envLightRes,
       ringVertsBuf,
       solidIndexBuf,
       hollowIndexBuf,
@@ -345,14 +494,17 @@ function getOrCreateSharedTerrainCoreResources(
 }
 
 /**
- * Warms up WebGPU terrain core and prop pipelines in the background while the
+ * Warms up WebGPU terrain core, HDR post, and prop pipelines in the background while the
  * user is inspecting the Globe/Map so switching to Overview/First-Person is instant.
  */
 export function prewarmTerrainResources(): void {
   void getSharedPlanetGpuDevice()
     .then(async (dev) => {
       if (!dev) return;
-      await getOrCreateSharedTerrainCoreResources(dev);
+      await Promise.all([
+        getOrCreateSharedTerrainCoreResources(dev),
+        createSharedHdrPostResources(dev.device, dev.format),
+      ]);
       void getOrCreateSharedPropResources(dev);
     })
     .catch(() => {});
@@ -397,6 +549,7 @@ export const TerrainViewportCanvas = React.forwardRef<
       timeOfDayDeg = 52,
       planetRadiusM,
       pressureBar = 1.0,
+      auroraIntensity,
       planetaryNebula = null,
       displayLayer = 0,
       colonyDesignation,
@@ -412,6 +565,9 @@ export const TerrainViewportCanvas = React.forwardRef<
       onCoordsChange,
       onGroundTelemetry,
       onHeadingChange,
+      windOverrideStrength = null,
+      stars = null,
+      lightingScenario = 'auto',
       active = true,
       className,
     },
@@ -482,6 +638,24 @@ export const TerrainViewportCanvas = React.forwardRef<
       lastRawSample: { elevation: number; temperatureK: number; moisture: number; cloudDensity: number } | null;
       lastReportedElevM: number;
       lastElevEmitMs: number;
+      climateWindE: number;
+      climateWindN: number;
+      smoothWindDirE: number;
+      smoothWindDirN: number;
+      smoothWindStrength: number;
+      windSmoothingInit: boolean;
+      smoothCloudRegimeA: [number, number, number, number];
+      smoothCloudRegimeB: [number, number, number, number];
+      smoothCloudRegimeC: [number, number, number, number];
+      cloudRegimeInit: boolean;
+      lastReportedWindKey: string;
+      lastLocalWind: LocalWindTelemetry | null;
+      gustTimes: [number, number, number, number];
+      wakeTrail: [
+        [number, number, number, number],
+        [number, number, number, number],
+        [number, number, number, number],
+      ];
     }>({
       frame: createTangentFrameFromLatLon(initialCoords.lat, initialCoords.lon),
       groundHeightM: 0,
@@ -514,7 +688,7 @@ export const TerrainViewportCanvas = React.forwardRef<
       orbitPitch: 0.56,
       orbitDistM: 7500,
       fpYaw: 0.0,
-      fpPitch: -0.05,
+      fpPitch: -0.09,
       fpFovDeg: 52,
       fpDiveDepthM: 0,
       overviewDiveM: 0,
@@ -536,6 +710,24 @@ export const TerrainViewportCanvas = React.forwardRef<
       lastRawSample: null,
       lastReportedElevM: NaN,
       lastElevEmitMs: 0,
+      climateWindE: evalPlanetaryWindCellCpu(initialCoords.lat, params.rotationBands, params.rotationBands <= 0.25).windE,
+      climateWindN: evalPlanetaryWindCellCpu(initialCoords.lat, params.rotationBands, params.rotationBands <= 0.25).windN,
+      smoothWindDirE: 0,
+      smoothWindDirN: 0,
+      smoothWindStrength: 0,
+      windSmoothingInit: false,
+      smoothCloudRegimeA: [0.65, 0.25, 0.25, 0.45],
+      smoothCloudRegimeB: [2.0, 4.8, 0.46, 1.0],
+      smoothCloudRegimeC: [0.08, 0.09, 0.28, 0.24],
+      cloudRegimeInit: false,
+      lastReportedWindKey: '',
+      lastLocalWind: null,
+      gustTimes: [-99, -99, -99, -99],
+      wakeTrail: [
+        [0, 0, 0, 0],
+        [0, 0, 0, 0],
+        [0, 0, 0, 0],
+      ],
     });
 
     const latestPropsRef = useRef({
@@ -550,8 +742,10 @@ export const TerrainViewportCanvas = React.forwardRef<
       cameraMode,
       eyeHeightM,
       timeOfDayDeg,
+      rawRadiusM,
       resolvedRadiusM,
       pressureBar,
+      auroraIntensity,
       planetaryNebula,
       displayLayer,
       colonyDesignation,
@@ -567,6 +761,9 @@ export const TerrainViewportCanvas = React.forwardRef<
       onCoordsChange,
       onGroundTelemetry,
       onHeadingChange,
+      windOverrideStrength,
+      stars,
+      lightingScenario,
     });
     latestPropsRef.current = {
       planet,
@@ -580,8 +777,10 @@ export const TerrainViewportCanvas = React.forwardRef<
       cameraMode,
       eyeHeightM,
       timeOfDayDeg,
+      rawRadiusM,
       resolvedRadiusM,
       pressureBar,
+      auroraIntensity,
       planetaryNebula,
       displayLayer,
       colonyDesignation,
@@ -597,6 +796,9 @@ export const TerrainViewportCanvas = React.forwardRef<
       onCoordsChange,
       onGroundTelemetry,
       onHeadingChange,
+      windOverrideStrength,
+      stars,
+      lightingScenario,
     };
 
     const gpuRef = useRef<{
@@ -604,7 +806,15 @@ export const TerrainViewportCanvas = React.forwardRef<
       climateSim: PlanetClimateSim;
       canvasCtx: GPUCanvasContext;
       res: SharedTerrainCoreResources;
+      hdrRes: SharedHdrPostResources;
+      hdrState: CanvasHdrPostState;
+      envLightState: CanvasEnvLightingState;
+      sunShadowRes: SharedSunShadowResources | null;
+      sunShadowState: CanvasSunShadowState | null;
       propRes: SharedPropResources | null;
+      splatRes: SharedGroundSplatResources | null;
+      roadGradePipe: RoadGradePipeline | null;
+      roadGradeState: RoadGradeState | null;
       skyBuf: GPUBuffer;
       bakeBuf: GPUBuffer;
       ringMetaBuf: GPUBuffer;
@@ -616,6 +826,7 @@ export const TerrainViewportCanvas = React.forwardRef<
       groundProbeReadBuf: GPUBuffer;
       probeReadInFlight: boolean;
       propState: CanvasPropState | null;
+      splatState: CanvasGroundSplatState | null;
       centerHeightsGpuBuf: GPUBuffer;
       centerHeightsReadBuf: GPUBuffer;
       centerReadInFlight: boolean;
@@ -625,6 +836,7 @@ export const TerrainViewportCanvas = React.forwardRef<
       cityPointsBuf: GPUBuffer;
       cityPointsStaging: Float32Array;
       lastPackedCityCount: number;
+      settlementVersion: number;
       lastSettlementKey: {
         hasColony: boolean;
         citySites: readonly CityPoint[] | undefined;
@@ -636,6 +848,7 @@ export const TerrainViewportCanvas = React.forwardRef<
       bakeBG: GPUBindGroup;
       bakeNormalsBG: GPUBindGroup;
       terrainBG: GPUBindGroup;
+      terrainBaseFloorBG: GPUBindGroup;
       waterBG: GPUBindGroup;
       depthTex: GPUTexture | null;
       depthW: number;
@@ -667,8 +880,12 @@ export const TerrainViewportCanvas = React.forwardRef<
       const p = latestPropsRef.current;
       if (!p.onGroundTelemetry || !s.lastTelemetry) return;
       const liveElevM = p.palette.isNoSurface ? 0 : Math.round(s.groundHeightM);
-      if (!force && liveElevM === s.lastReportedElevM) return;
+      const windKey = s.lastLocalWind
+        ? `${Math.round(s.lastLocalWind.windSpeedKmh)}|${s.lastLocalWind.windCompass}|${s.lastLocalWind.windBeaufort}`
+        : '';
+      if (!force && liveElevM === s.lastReportedElevM && windKey === s.lastReportedWindKey) return;
       s.lastReportedElevM = liveElevM;
+      s.lastReportedWindKey = windKey;
       const liveElevKm = +(liveElevM / 1000).toFixed(2);
       const activeBody = p.moon || p.planet;
       const basePressure = activeBody.pressureBar ?? 0;
@@ -685,6 +902,7 @@ export const TerrainViewportCanvas = React.forwardRef<
         elevationMeters: liveElevM,
         elevationKm: liveElevKm,
         pressureBar: localPressure,
+        ...(s.lastLocalWind ?? {}),
       };
       p.onGroundTelemetry(
         applyCityBiomeToTelemetry(
@@ -722,6 +940,10 @@ export const TerrainViewportCanvas = React.forwardRef<
           if (!res) return;
           s.lastRawSample = res.raw;
           s.lastTelemetry = res.telemetry;
+          if (typeof res.raw.windE === 'number' && typeof res.raw.windN === 'number') {
+            s.climateWindE = res.raw.windE;
+            s.climateWindN = res.raw.windN;
+          }
           if (!s.centerHeights) {
             s.groundHeightM = elevationToGroundMeters(
               res.raw.elevation,
@@ -760,7 +982,7 @@ export const TerrainViewportCanvas = React.forwardRef<
       s.orbitPitch = 0.56;
       s.orbitDistM = 7500;
       s.fpYaw = 0.0;
-      s.fpPitch = -0.05;
+      s.fpPitch = -0.09;
       s.fpFovDeg = 52;
       s.fpDiveDepthM = 0;
       s.overviewDiveM = 0;
@@ -782,8 +1004,8 @@ export const TerrainViewportCanvas = React.forwardRef<
       const s = stateRef.current;
       const seedChanged = s.lastSeed !== params.planetSeed;
       const coordJump =
-        Math.abs(initialCoords.lat - s.lastInitLat) > 0.35 ||
-        Math.abs(initialCoords.lon - s.lastInitLon) > 0.35;
+        Math.abs(initialCoords.lat - s.lastInitLat) > 0.002 ||
+        Math.abs(initialCoords.lon - s.lastInitLon) > 0.002;
       if (seedChanged || coordJump) {
         s.lastSeed = params.planetSeed;
         s.lastInitLat = initialCoords.lat;
@@ -801,6 +1023,15 @@ export const TerrainViewportCanvas = React.forwardRef<
         s.lastProbeReqE = NaN;
         s.fpDiveDepthM = 0;
         s.overviewDiveM = 0;
+        const initCell = evalPlanetaryWindCellCpu(
+          initialCoords.lat,
+          params.rotationBands,
+          params.rotationBands <= 0.25
+        );
+        s.climateWindE = initCell.windE;
+        s.climateWindN = initCell.windN;
+        s.windSmoothingInit = false;
+        s.lastReportedWindKey = '';
         s.frame = createTangentFrameFromLatLon(initialCoords.lat, initialCoords.lon);
         sampleGroundHeight(true);
       }
@@ -818,17 +1049,20 @@ export const TerrainViewportCanvas = React.forwardRef<
           getSharedPlanetAtlas(),
         ]);
         if (!ctx || !atlas || cancelled) return;
-        // Start core terrain AND prop pipeline compilation in parallel immediately
+        // Start core terrain, HDR post, AND prop pipeline compilation in parallel immediately
         const propsPromise = getOrCreateSharedPropResources(ctx);
-        const res = await getOrCreateSharedTerrainCoreResources(ctx);
-        if (!res || cancelled) return;
+        const [res, hdrRes] = await Promise.all([
+          getOrCreateSharedTerrainCoreResources(ctx),
+          createSharedHdrPostResources(ctx.device, ctx.format),
+        ]);
+        if (!res || !hdrRes || cancelled) return;
 
         const canvasCtx = canvas.getContext('webgpu');
         if (!canvasCtx) return;
         canvasCtx.configure({ device: ctx.device, format: ctx.format, alphaMode: 'opaque' });
 
         const skyBuf = ctx.device.createBuffer({
-          size: 352,
+          size: 464,
           usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
         });
         const bakeBuf = ctx.device.createBuffer({
@@ -843,7 +1077,7 @@ export const TerrainViewportCanvas = React.forwardRef<
         const bakedSamplesBuf = ctx.device.createBuffer({
           label: 'terrainBakedSamplesBuf',
           size: CLIPMAP_TOTAL_BAKE_VERTS * 16,
-          usage: GPUBufferUsage.STORAGE,
+          usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC,
         });
         const bakedLandformsBuf = ctx.device.createBuffer({
           label: 'terrainBakedLandformsBuf',
@@ -862,12 +1096,12 @@ export const TerrainViewportCanvas = React.forwardRef<
         });
         const groundProbeGpuBuf = ctx.device.createBuffer({
           label: 'terrainGroundProbeGpuBuf',
-          size: 16,
+          size: 32,
           usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC,
         });
         const groundProbeReadBuf = ctx.device.createBuffer({
           label: 'terrainGroundProbeReadBuf',
-          size: 16,
+          size: 32,
           usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST,
         });
         const centerHeightsGpuBuf = ctx.device.createBuffer({
@@ -881,7 +1115,7 @@ export const TerrainViewportCanvas = React.forwardRef<
           usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST,
         });
         const terrainBuf = ctx.device.createBuffer({
-          size: 480,
+          size: 512,
           usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
         });
         const cityPointsBuf = ctx.device.createBuffer({
@@ -906,6 +1140,7 @@ export const TerrainViewportCanvas = React.forwardRef<
             { binding: 7, resource: { buffer: groundProbeGpuBuf } },
             { binding: 8, resource: atlas.climateSim.climateCacheView },
             { binding: 9, resource: atlas.climateSim.linearSampler },
+            { binding: 10, resource: atlas.climateSim.windCacheView },
           ],
         });
         const bakeNormalsBG = ctx.device.createBindGroup({
@@ -929,6 +1164,25 @@ export const TerrainViewportCanvas = React.forwardRef<
             { binding: 6, resource: { buffer: cityPointsBuf } },
           ],
         });
+        const terrainBaseFloorBG = ctx.device.createBindGroup({
+          layout: res.terrainBaseFloorPipeline.getBindGroupLayout(0),
+          entries: [
+            { binding: 0, resource: { buffer: terrainBuf } },
+            { binding: 1, resource: { buffer: res.ringVertsBuf } },
+            { binding: 2, resource: { buffer: bakedSamplesBuf } },
+            { binding: 3, resource: { buffer: bakedLandformsBuf } },
+            { binding: 4, resource: { buffer: bakedNormalsBuf } },
+            { binding: 5, resource: { buffer: ringMetaBuf } },
+            { binding: 6, resource: { buffer: cityPointsBuf } },
+          ],
+        });
+        const hdrState = createCanvasHdrPostState(
+          ctx.device,
+          hdrRes,
+          Math.max(2, canvas.width || 640),
+          Math.max(2, canvas.height || 360)
+        );
+        const envLightState = createCanvasEnvLightingState(ctx.device, res.envLightRes);
         const waterBG = ctx.device.createBindGroup({
           layout: res.waterPipeline.getBindGroupLayout(0),
           entries: [
@@ -939,17 +1193,25 @@ export const TerrainViewportCanvas = React.forwardRef<
             { binding: 4, resource: { buffer: cityPointsBuf } },
           ],
         });
-        const skyStaging = new ArrayBuffer(352);
+        const skyStaging = new ArrayBuffer(464);
         const bakeStaging = new ArrayBuffer(192);
         const ringMetaStaging = new ArrayBuffer(CLIPMAP_RING_META_BYTE_LENGTH);
-        const terrainStaging = new ArrayBuffer(480);
+        const terrainStaging = new ArrayBuffer(512);
 
         const curGpu = {
           ctx,
           climateSim: atlas.climateSim,
           canvasCtx,
           res,
+          hdrRes,
+          hdrState,
+          envLightState,
+          sunShadowRes: null as SharedSunShadowResources | null,
+          sunShadowState: null as CanvasSunShadowState | null,
           propRes: null as SharedPropResources | null,
+          splatRes: null as SharedGroundSplatResources | null,
+          roadGradePipe: null as RoadGradePipeline | null,
+          roadGradeState: null as RoadGradeState | null,
           skyBuf,
           bakeBuf,
           ringMetaBuf,
@@ -961,6 +1223,7 @@ export const TerrainViewportCanvas = React.forwardRef<
           groundProbeReadBuf,
           probeReadInFlight: false,
           propState: null as CanvasPropState | null,
+          splatState: null as CanvasGroundSplatState | null,
           centerHeightsGpuBuf,
           centerHeightsReadBuf,
           centerReadInFlight: false,
@@ -970,11 +1233,13 @@ export const TerrainViewportCanvas = React.forwardRef<
           cityPointsBuf,
           cityPointsStaging,
           lastPackedCityCount: 0,
+          settlementVersion: 0,
           lastSettlementKey: null,
           skyBG,
           bakeBG,
           bakeNormalsBG,
           terrainBG,
+          terrainBaseFloorBG,
           waterBG,
           depthTex: null,
           depthW: 0,
@@ -1004,8 +1269,23 @@ export const TerrainViewportCanvas = React.forwardRef<
         setGpuReady(true);
         sampleGroundHeight(true);
 
-        // Attach props asynchronously as soon as they finish compiling — zero delay to first terrain frame
-        void propsPromise.then((propRes) => {
+        // Attach props, CSM sun shadows & linear HDR 3DGS splats asynchronously — zero delay to first terrain frame
+        const splatsPromise = createSharedGroundSplatResources(ctx.device, HDR_COLOR_FORMAT);
+        const sunShadowPromise = getOrCreateSharedSunShadowResources(ctx.device);
+        const roadGradePromise = getOrCreateRoadGradePipeline(ctx.device);
+        void Promise.all([propsPromise, splatsPromise, sunShadowPromise, roadGradePromise]).then(([propRes, splatRes, sunShadowRes, roadGradePipe]) => {
+          if (roadGradePipe && !cancelled && !curGpu.destroyed) {
+            curGpu.roadGradePipe = roadGradePipe;
+            curGpu.roadGradeState = createRoadGradeState(
+              ctx.device,
+              roadGradePipe,
+              terrainBuf,
+              ringMetaBuf,
+              cityPointsBuf,
+              bakedSamplesBuf,
+              bakedNormalsBuf
+            );
+          }
           if (!propRes || cancelled || curGpu.destroyed) return;
           curGpu.propRes = propRes;
           curGpu.propState = createCanvasPropState(
@@ -1018,6 +1298,36 @@ export const TerrainViewportCanvas = React.forwardRef<
             bakedNormalsBuf,
             cityPointsBuf
           );
+          if (sunShadowRes && !cancelled && !curGpu.destroyed) {
+            curGpu.sunShadowRes = sunShadowRes;
+            curGpu.sunShadowState = createCanvasSunShadowState(
+              ctx.device,
+              sunShadowRes,
+              curGpu.propState,
+              res.ringVertsBuf,
+              bakedSamplesBuf,
+              ringMetaBuf
+            );
+          }
+          if (splatRes && !cancelled && !curGpu.destroyed) {
+            curGpu.splatRes = splatRes;
+            curGpu.splatState = createCanvasGroundSplatState(
+              ctx.device,
+              splatRes,
+              terrainBuf,
+              curGpu.propState.treeInstancesBuf,
+              curGpu.propState.treeIndirectBuf,
+              ringMetaBuf,
+              bakedSamplesBuf,
+              bakedLandformsBuf,
+              bakedNormalsBuf,
+              curGpu.propState.shrubInstancesBuf,
+              curGpu.propState.shrubIndirectBuf,
+              cityPointsBuf,
+              curGpu.propState.rockInstancesBuf,
+              curGpu.propState.rockIndirectBuf
+            );
+          }
           // Force clean prop placement pass on next frame
           curGpu.lastBakeKey = '';
         });
@@ -1032,6 +1342,9 @@ export const TerrainViewportCanvas = React.forwardRef<
           try { g.centerHeightsReadBuf.unmap(); } catch {}
           try { g.groundProbeReadBuf.unmap(); } catch {}
           g.depthTex?.destroy();
+          destroyCanvasHdrPostState(g.hdrState);
+          destroyCanvasEnvLightingState(g.envLightState);
+          destroyCanvasSunShadowState(g.sunShadowState);
           g.skyBuf.destroy();
           g.bakeBuf.destroy();
           g.ringMetaBuf.destroy();
@@ -1042,6 +1355,8 @@ export const TerrainViewportCanvas = React.forwardRef<
           g.groundProbeGpuBuf.destroy();
           g.groundProbeReadBuf.destroy();
           if (g.propState) destroyCanvasPropState(g.propState);
+          if (g.splatState) destroyCanvasGroundSplatState(g.splatState);
+          destroyRoadGradeState(g.roadGradeState);
           g.centerHeightsGpuBuf.destroy();
           g.centerHeightsReadBuf.destroy();
           g.terrainBuf.destroy();
@@ -1061,8 +1376,9 @@ export const TerrainViewportCanvas = React.forwardRef<
           stateRef.current.keys.clear();
           return;
         }
-        const tag = (e.target as HTMLElement | null)?.tagName;
-        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+        const targetEl = e.target as HTMLElement | null;
+        const tag = targetEl?.tagName;
+        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || tag === 'BUTTON' || tag === 'A' || targetEl?.isContentEditable) return;
         if (typeof document !== 'undefined' && document.querySelector('[role="dialog"][aria-modal="true"]')) {
           return;
         }
@@ -1085,7 +1401,16 @@ export const TerrainViewportCanvas = React.forwardRef<
             'ShiftRight',
           ].includes(e.code)
         ) {
-          if (e.code === 'Space') e.preventDefault();
+          if (e.code === 'Space') {
+            e.preventDefault();
+            if (!e.repeat) {
+              const gt = stateRef.current.gustTimes;
+              gt[3] = gt[2];
+              gt[2] = gt[1];
+              gt[1] = gt[0];
+              gt[0] = stateRef.current.timeSec;
+            }
+          }
           stateRef.current.keys.add(e.code);
         }
       };
@@ -1211,6 +1536,9 @@ export const TerrainViewportCanvas = React.forwardRef<
             s.lastPropScatterN = NaN;
             s.analyticProbeH = null;
             s.lastProbeReqE = NaN;
+            s.wakeTrail[0][3] = 0;
+            s.wakeTrail[1][3] = 0;
+            s.wakeTrail[2][3] = 0;
             sampleGroundHeight(false);
           }
 
@@ -1267,6 +1595,9 @@ export const TerrainViewportCanvas = React.forwardRef<
           });
           g.depthW = w;
           g.depthH = h;
+        }
+        if (g.hdrState.width !== w || g.hdrState.height !== h) {
+          resizeCanvasHdrPostState(g.ctx.device, g.hdrRes, g.hdrState, w, h);
         }
 
         // Zero-latency bilinear sampling from the widened 25×25 Ring 0 window (atomic origin!)
@@ -1387,9 +1718,29 @@ export const TerrainViewportCanvas = React.forwardRef<
           p.onHeadingChange?.(headingDeg);
         }
 
+        // Decay & advance rolling 3-point grass/flora footstep wake trail
+        const wakeDecay = Math.exp(-dt * 0.85);
+        for (let wi = 0; wi < 3; wi++) {
+          s.wakeTrail[wi][3] = s.wakeTrail[wi][3] > 0.005 ? s.wakeTrail[wi][3] * wakeDecay : 0;
+        }
+        if (isFp && speedNow > 0.25) {
+          const curE = s.frame.camOffsetEastM;
+          const curZ = -s.frame.camOffsetNorthM;
+          const w0 = s.wakeTrail[0];
+          if (w0[3] < 0.05 || Math.hypot(curE - w0[0], curZ - w0[2]) >= 0.75) {
+            s.wakeTrail[2][0] = s.wakeTrail[1][0]; s.wakeTrail[2][1] = s.wakeTrail[1][1];
+            s.wakeTrail[2][2] = s.wakeTrail[1][2]; s.wakeTrail[2][3] = s.wakeTrail[1][3];
+            s.wakeTrail[1][0] = w0[0]; s.wakeTrail[1][1] = w0[1];
+            s.wakeTrail[1][2] = w0[2]; s.wakeTrail[1][3] = w0[3];
+            w0[0] = curE; w0[1] = s.groundHeightM; w0[2] = curZ;
+            w0[3] = clamp(speedNow / 9.0, 0.35, 1.0);
+          }
+        }
+
         // Reverse-Z infinite-far perspective matrix (near -> 1.0, far -> 0.0)
+        const fovRad = ((p.cameraMode === 'overview' ? 52 : s.fpFovDeg) * Math.PI) / 180;
         buildReverseZInfinitePerspectiveMatrix(
-          ((p.cameraMode === 'overview' ? 52 : s.fpFovDeg) * Math.PI) / 180,
+          fovRad,
           w / h,
           camState.nearM,
           g.projMat
@@ -1400,10 +1751,58 @@ export const TerrainViewportCanvas = React.forwardRef<
         const sunLocal = computeSunDirLocal(p.timeOfDayDeg);
         const cellOrigin = computePlanetCellOrigin(s.frame.anchorDir, p.resolvedRadiusM);
 
+        // Resolve live local planetary wind vector & air-density-scaled torque from climate sim
+        const siteTempK =
+          s.lastTelemetry?.temperatureK ??
+          (p.moon ? p.moon.surfaceTempK : p.planet.surfaceTempK) ??
+          p.params.eqTemp;
+        if (p.palette.isNoSurface || p.params.tectonicMode === 4) {
+          const curLl = tangentFrameToLatLonDeg(s.frame, p.resolvedRadiusM);
+          const jetCell = evalPlanetaryWindCellCpu(
+            curLl.lat,
+            p.params.rotationBands,
+            p.params.rotationBands <= 0.25
+          );
+          s.climateWindE = jetCell.windE;
+          s.climateWindN = jetCell.windN;
+        }
+        const localWind = resolveLocalWindFromClimate({
+          windE: s.climateWindE,
+          windN: s.climateWindN,
+          pressureBar: localPressureBar,
+          tempK: siteTempK,
+          rotationBands: p.params.rotationBands,
+          elevationMeters: s.groundHeightM,
+          isOcean: s.lastTelemetry?.isOcean ?? false,
+          isNoSurface: p.palette.isNoSurface,
+          planetSeed: p.params.planetSeed,
+        });
+        s.lastLocalWind = localWind;
+        const targetWindStr =
+          typeof p.windOverrideStrength === 'number' && Number.isFinite(p.windOverrideStrength)
+            ? clamp(p.windOverrideStrength, 0, 1.8)
+            : localWind.visualWindStrength;
+        if (!s.windSmoothingInit) {
+          s.smoothWindDirE = localWind.windDirE;
+          s.smoothWindDirN = localWind.windDirN;
+          s.smoothWindStrength = targetWindStr;
+          s.windSmoothingInit = true;
+        } else {
+          const wBlend = 1 - Math.exp(-dt * 3.0);
+          const mixE = s.smoothWindDirE + (localWind.windDirE - s.smoothWindDirE) * wBlend;
+          const mixN = s.smoothWindDirN + (localWind.windDirN - s.smoothWindDirN) * wBlend;
+          const mixLen = Math.hypot(mixE, mixN);
+          if (mixLen > 1e-4) {
+            s.smoothWindDirE = mixE / mixLen;
+            s.smoothWindDirN = mixN / mixLen;
+          }
+          s.smoothWindStrength = s.smoothWindStrength + (targetWindStr - s.smoothWindStrength) * wBlend;
+        }
+
         // Pack PlanetParams once per frame for both SkyDome (cloud field) and Terrain Patch
         packPlanetParams(p.params, g.paramsStaging);
 
-        // Pack Sky Dome Uniforms (352 bytes)
+        // Pack Sky Dome Uniforms (464 bytes)
         const sf = g.skyF32;
         sf.set(g.invVpMat, 0);
         sf[16] = sunLocal[0]; sf[17] = sunLocal[1]; sf[18] = sunLocal[2]; sf[19] = s.timeSec;
@@ -1430,11 +1829,49 @@ export const TerrainViewportCanvas = React.forwardRef<
         }
         const underwaterDepthM = hasOceanSurface && camState.camHeightM < 0 ? -camState.camHeightM : 0;
         writeHex4(sf, 64, p.palette.oceanDeepHex, underwaterDepthM);
-        sf[68] = p.resolvedRadiusM * 0.001;
+        const useHybridSplats =
+          gfx.volumetricSplats !== 'off' &&
+          Boolean(g.splatRes && g.splatState && g.propState);
+        const splatBudget = useHybridSplats ? resolveSplatBudget(gfx, 'webgpu') : null;
+        sf[68] = p.rawRadiusM * 0.001;
         sf[69] = p.palette.isNoSurface ? 1 : 0;
+        // Keep continuous raymarched volumetric clouds active even when splat cloud fringes are enabled
         sf[70] = cloudsQualityToInt(gfx.cloudsQuality);
-        sf[71] = 0;
+        const aur = deriveMagnetosphericAurora(p.planet, p.moon, p.params, p.palette, p.auroraIntensity);
+        sf[71] = aur.intensity;
         g.skyU32.set(g.paramsStaging.u32, 72); // bytes 288..351
+        sf[88] = aur.ovalLatRad; sf[89] = aur.dipoleTiltRad; sf[90] = aur.magnetopauseRp; sf[91] = aur.isGasWorld ? 1 : 0;
+        sf[92] = aur.lowerRgb[0]; sf[93] = aur.lowerRgb[1]; sf[94] = aur.lowerRgb[2]; sf[95] = s.smoothWindDirE;
+        sf[96] = aur.coreRgb[0]; sf[97] = aur.coreRgb[1]; sf[98] = aur.coreRgb[2]; sf[99] = s.smoothWindDirN;
+        sf[100] = aur.upperRgb[0]; sf[101] = aur.upperRgb[1]; sf[102] = aur.upperRgb[2]; sf[103] = s.smoothWindStrength;
+        const targetRegime = deriveGroundCloudRegime({
+          moisture: s.lastRawSample?.moisture ?? (p.palette.hasLiquid ? 0.58 : 0.16),
+          tempK: siteTempK,
+          freezingK: p.palette.freezingPointK,
+          pressureBar: localPressureBar,
+          gravityG: p.params.gravity,
+          windStrength: s.smoothWindStrength,
+          cloudCoverage: p.palette.isNoSurface ? 0.85 : p.cloudCoverage,
+          hasLiquid: p.palette.hasLiquid,
+          isMolten: p.palette.isMolten,
+          rotationBands: p.params.rotationBands,
+        });
+        if (!s.cloudRegimeInit) {
+          s.smoothCloudRegimeA = [...targetRegime.regimeA];
+          s.smoothCloudRegimeB = [...targetRegime.regimeB];
+          s.smoothCloudRegimeC = [...targetRegime.regimeC];
+          s.cloudRegimeInit = true;
+        } else {
+          const rBlend = 1 - Math.exp(-dt * 1.5);
+          for (let ri = 0; ri < 4; ri++) {
+            s.smoothCloudRegimeA[ri] += (targetRegime.regimeA[ri] - s.smoothCloudRegimeA[ri]) * rBlend;
+            s.smoothCloudRegimeB[ri] += (targetRegime.regimeB[ri] - s.smoothCloudRegimeB[ri]) * rBlend;
+            s.smoothCloudRegimeC[ri] += (targetRegime.regimeC[ri] - s.smoothCloudRegimeC[ri]) * rBlend;
+          }
+        }
+        sf[104] = s.smoothCloudRegimeA[0]; sf[105] = s.smoothCloudRegimeA[1]; sf[106] = s.smoothCloudRegimeA[2]; sf[107] = s.smoothCloudRegimeA[3];
+        sf[108] = s.smoothCloudRegimeB[0]; sf[109] = s.smoothCloudRegimeB[1]; sf[110] = s.smoothCloudRegimeB[2]; sf[111] = s.smoothCloudRegimeB[3];
+        sf[112] = s.smoothCloudRegimeC[0]; sf[113] = s.smoothCloudRegimeC[1]; sf[114] = s.smoothCloudRegimeC[2]; sf[115] = s.smoothCloudRegimeC[3];
         g.ctx.device.queue.writeBuffer(g.skyBuf, 0, g.skyStaging);
 
         // Pack Terrain Patch Uniforms (432 bytes)
@@ -1448,12 +1885,12 @@ export const TerrainViewportCanvas = React.forwardRef<
         tf[40] = s.frame.north[0]; tf[41] = s.frame.north[1]; tf[42] = s.frame.north[2]; tf[43] = gfx.lodDistanceScale;
         tf[44] = camState.camHeightM; tf[45] = localSkyOpacity; tf[46] = localPressureBar; tf[47] = s.timeSec;
         tf[48] = sunLocal[0]; tf[49] = sunLocal[1]; tf[50] = sunLocal[2]; tf[51] = p.palette.freezingPointK;
-        tf[52] = p.palette.hasBiosphere ? 1.0 : 0.0;
+        tf[52] = p.palette.hasTerrestrialFlora ? 1.0 : 0.0;
         tf[53] = p.palette.hasLiquid ? 1.0 : 0.0;
         tf[54] = p.palette.isMolten ? 1.0 : 0.0;
         tf[55] = p.palette.isNoSurface ? 1.0 : 0.0;
         writeHex4(tf, 56, p.palette.oceanDeepHex);
-        writeHex4(tf, 60, p.palette.oceanShallowHex);
+        writeHex4(tf, 60, p.palette.oceanShallowHex, p.palette.hasMarineFlora ? 1.0 : 0.0);
         writeHex4(tf, 64, p.palette.landLowHex);
         writeHex4(tf, 68, p.palette.landHighHex);
         writeHex4(tf, 72, p.palette.floraHex);
@@ -1461,6 +1898,29 @@ export const TerrainViewportCanvas = React.forwardRef<
         writeHex4(tf, 80, p.palette.atmoHex);
         writeHex4(tf, 84, p.palette.starColorHex);
         writeHex4(tf, 88, p.skyHorizonHex);
+        const desiredScatter = computeFrustumForwardScatterAnchor({
+          cameraMode: p.cameraMode,
+          camEastM: -camState.tileRelCam[0],
+          camNorthM: camState.tileRelCam[2],
+          orbitTargetEastM: s.frame.camOffsetEastM,
+          orbitTargetNorthM: s.frame.camOffsetNorthM,
+          camHeightAboveGroundM: Math.max(0, camState.camHeightM - surfaceFloorM),
+          lookDirLocal: camState.lookDirLocal,
+          orbitPitchRad: s.orbitPitch,
+          fovRad,
+          scatterRadiusM: 2000,
+          snapStepM: 32,
+        });
+        const scatterShiftM = Number.isFinite(s.lastPropScatterE)
+          ? Math.hypot(desiredScatter.eastM - s.lastPropScatterE, desiredScatter.northM - s.lastPropScatterN)
+          : Infinity;
+        tf[67] = scatterShiftM >= 96.0 ? desiredScatter.eastM : s.lastPropScatterE;
+        tf[71] = scatterShiftM >= 96.0 ? desiredScatter.northM : s.lastPropScatterN;
+        tf[75] = s.smoothWindStrength;
+        tf[79] = s.smoothWindDirE;
+        tf[83] = s.smoothWindDirN;
+        tf[91] = p.cloudCoverage;
+        tf[59] = s.gustTimes[0];
         tf[92] = p.cameraMode === 'overview' ? reliefBounds.fogMaxDistOverviewM : reliefBounds.fogMaxDistFpM;
         tf[93] = p.displayLayer ?? 0;
         tf[94] = CLIPMAP_BAKE_STRIDE;
@@ -1484,10 +1944,6 @@ export const TerrainViewportCanvas = React.forwardRef<
           ? getColonyCityLightConfig(p.colonyDesignation, p.empireColor)
           : null;
         const colonyType = colonyDesignationToTypeIndex(p.colonyDesignation);
-        const siteTempK =
-          s.lastTelemetry?.temperatureK ??
-          (p.moon ? p.moon.surfaceTempK : p.planet.surfaceTempK) ??
-          p.params.eqTemp;
         const pressurizedMode = colonyCfg
           ? computeColonyPressurizedMode(p.palette, localPressureBar, siteTempK)
           : false;
@@ -1522,6 +1978,7 @@ export const TerrainViewportCanvas = React.forwardRef<
             g.cityPointsStaging.fill(0, MAX_COLONY_CITIES * CITY_POINT_FLOATS, MAX_COLONY_CITIES * CITY_POINT_FLOATS + 8);
           }
           g.lastPackedCityCount = packedCityCount;
+          g.settlementVersion += 1;
           g.lastSettlementKey = {
             hasColony: hasColonyNow,
             citySites: p.citySites,
@@ -1545,6 +2002,18 @@ export const TerrainViewportCanvas = React.forwardRef<
         tf[117] = techLevel;
         tf[118] = profile.mineDensity;
         tf[119] = profile.industrialCityBias;
+        const gAur = computeGroundAuroraLight(
+          aur,
+          s.frame.anchorDir,
+          sunLocal[1],
+          localSkyOpacity,
+          localPressureBar,
+          p.cloudCoverage,
+          s.timeSec,
+          p.params.planetSeed
+        );
+        tf[120] = gAur.lightRgb[0]; tf[121] = gAur.lightRgb[1]; tf[122] = gAur.lightRgb[2]; tf[123] = gAur.strength;
+        tf[124] = gAur.dirLocal[0]; tf[125] = gAur.dirLocal[1]; tf[126] = gAur.dirLocal[2]; tf[127] = gAur.rimTintWeight;
         g.ctx.device.queue.writeBuffer(g.terrainBuf, 0, g.terrainStaging);
 
         const firstCity =
@@ -1563,7 +2032,8 @@ export const TerrainViewportCanvas = React.forwardRef<
           p.palette.hasLiquid ? 1 : 0,
           p.palette.isNoSurface ? 1 : 0,
           p.palette.isMolten ? 1 : 0,
-          p.palette.hasBiosphere ? 1 : 0,
+          p.palette.hasTerrestrialFlora ? 1 : 0,
+          p.palette.hasMarineFlora ? 1 : 0,
           p.pressureBar.toFixed(3),
           Math.round(p.resolvedRadiusM),
           p.colonyDesignation ?? '',
@@ -1580,7 +2050,7 @@ export const TerrainViewportCanvas = React.forwardRef<
         ].join('|');
 
         const propsActive = gfx.propDensity > 0.001;
-        const drawTrees = propsActive && !p.palette.isNoSurface && !p.palette.isMolten && p.palette.hasBiosphere;
+        const drawTrees = propsActive && !p.palette.isNoSurface && !p.palette.isMolten && p.palette.hasTerrestrialFlora;
         const drawRocks = propsActive && !p.palette.isNoSurface;
         const drawIcebergs =
           propsActive &&
@@ -1593,7 +2063,7 @@ export const TerrainViewportCanvas = React.forwardRef<
           propsActive &&
           !p.palette.isNoSurface &&
           !p.palette.isMolten &&
-          p.palette.hasBiosphere &&
+          p.palette.hasMarineFlora &&
           p.palette.hasLiquid &&
           p.params.seaLevel > 0.001;
         const drawCities = Boolean(
@@ -1628,15 +2098,13 @@ export const TerrainViewportCanvas = React.forwardRef<
         let centerCopySnapE = 0;
         let centerCopySnapN = 0;
         let shouldMapProbe = false;
-        const propMovedM = Number.isFinite(s.lastPropScatterE)
-          ? Math.hypot(clipUpdate.rings[0].snapEastM - s.lastPropScatterE, clipUpdate.rings[0].snapNorthM - s.lastPropScatterN)
-          : Infinity;
         const propsNeedScatter = Boolean(
           g.propRes &&
             g.propState &&
             (needsFullRebake ||
+              settlementChanged ||
               !Number.isFinite(s.lastPropScatterE) ||
-              propMovedM >= 64.0 ||
+              scatterShiftM >= 96.0 ||
               Math.abs(gfx.propDensity - s.lastPropDensity) > 0.001)
         );
         if (clipUpdate.anyDirty || shouldProbe) {
@@ -1681,7 +2149,7 @@ export const TerrainViewportCanvas = React.forwardRef<
           if (shouldProbe) {
             s.lastProbeReqE = s.frame.camOffsetEastM;
             s.lastProbeReqN = s.frame.camOffsetNorthM;
-            enc.copyBufferToBuffer(g.groundProbeGpuBuf, 0, g.groundProbeReadBuf, 0, 16);
+            enc.copyBufferToBuffer(g.groundProbeGpuBuf, 0, g.groundProbeReadBuf, 0, 32);
             shouldMapProbe = true;
             g.probeReadInFlight = true;
           }
@@ -1692,6 +2160,11 @@ export const TerrainViewportCanvas = React.forwardRef<
           cPass2.setBindGroup(0, g.bakeNormalsBG);
           cPass2.dispatchWorkgroups(wg, wg, CLIPMAP_RING_COUNT);
           cPass2.end();
+
+          // Pass 2.5: Race-free road corridor & urban plaza grading (rings 0..5)
+          if (g.roadGradePipe && g.roadGradeState && hasColonyNow && !p.palette.isNoSurface) {
+            dispatchRoadGrade(enc, g.roadGradePipe, g.roadGradeState, g.bakedSamplesBuf);
+          }
 
           const centerDistFromOrigin = Math.hypot(
             clipUpdate.rings[0].snapEastM - s.centerHeightsOriginE,
@@ -1719,13 +2192,18 @@ export const TerrainViewportCanvas = React.forwardRef<
           pPass.setBindGroup(0, g.bakeBG);
           pPass.dispatchWorkgroups(1, 1, 1);
           pPass.end();
-          enc.copyBufferToBuffer(g.groundProbeGpuBuf, 0, g.groundProbeReadBuf, 0, 16);
+          enc.copyBufferToBuffer(g.groundProbeGpuBuf, 0, g.groundProbeReadBuf, 0, 32);
           shouldMapProbe = true;
           g.probeReadInFlight = true;
         }
 
-        // Pass 3: Decoupled GPU-driven prop scatter (re-runs every 64 m walked or on density change, keeping cityFootprintGrid synced)
+        // Pass 3: Decoupled GPU-driven frustum-forward prop scatter (re-runs every 96 m shift or on density change)
         if (propsNeedScatter && g.propRes && g.propState) {
+          if (tf[67] !== desiredScatter.eastM || tf[71] !== desiredScatter.northM) {
+            tf[67] = desiredScatter.eastM;
+            tf[71] = desiredScatter.northM;
+            g.ctx.device.queue.writeBuffer(g.terrainBuf, 0, g.terrainStaging);
+          }
           dispatchPropPlacement(g.ctx.device, enc, g.propRes, g.propState, {
             drawTrees,
             drawRocks,
@@ -1735,15 +2213,155 @@ export const TerrainViewportCanvas = React.forwardRef<
             treesDirty: true,
             rocksDirty: true,
           });
-          s.lastPropScatterE = clipUpdate.rings[0].snapEastM;
-          s.lastPropScatterN = clipUpdate.rings[0].snapNorthM;
+          s.lastPropScatterE = desiredScatter.eastM;
+          s.lastPropScatterN = desiredScatter.northM;
           s.lastPropDensity = gfx.propDensity;
+        }
+
+        const celLight = resolveCelestialLighting({
+          planet: p.planet,
+          moon: p.moon,
+          stars: p.stars,
+          palette: p.palette,
+          sunDirLocal: sunLocal,
+          anchorDir: s.frame.anchorDir,
+          timeSec: s.timeSec,
+          scenario: p.lightingScenario,
+          primaryStarAngularRad: sunAngRad,
+        });
+        const exposureGain = computePhysicalExposure(
+          sunLocal[1],
+          localSkyOpacity,
+          gAur.strength,
+          celLight.celestial.intensity + celLight.ring.shineIntensity
+        );
+        const csmActive =
+          Boolean(g.sunShadowRes && g.sunShadowState && g.propRes && g.propState) &&
+          sunLocal[1] > 0.03 &&
+          !p.palette.isNoSurface &&
+          (p.displayLayer ?? 0) === 0;
+        if (csmActive && g.sunShadowState) {
+          computeCsmCascadeMatrices(
+            sunLocal,
+            camState.lookDirLocal,
+            g.sunShadowState.vp0,
+            g.sunShadowState.vp1
+          );
+        }
+        dispatchEnvLightingUpdate(g.ctx.device, enc, g.res.envLightRes, g.envLightState, {
+          sunDirLocal: sunLocal,
+          starColorRgb: hexToRgb01(p.palette.starColorHex),
+          atmoColorRgb: hexToRgb01(p.palette.atmoHex),
+          atmoOpacity: localSkyOpacity,
+          skyZenithRgb: hexToRgb01(p.skyZenithHex),
+          skyHorizonRgb: hexToRgb01(p.skyHorizonHex),
+          groundTintRgb: hexToRgb01(p.palette.landLowHex),
+          pressureBar: localPressureBar,
+          cloudCoverage: p.cloudCoverage,
+          hasOcean: hasOceanSurface,
+          auroraLightRgb: gAur.lightRgb,
+          auroraStrength: gAur.strength,
+          auroraDirLocal: gAur.dirLocal,
+          nebulaTintRgb: neb ? hexToRgb01(neb.outerColorHex) : [0, 0, 0],
+          nebulaIntensity: neb ? 0.34 : 0,
+          celestial: celLight,
+          timeSec: s.timeSec,
+          exposureGain,
+          csmEnabled: csmActive,
+          csmViewProj0: csmActive && g.sunShadowState ? g.sunShadowState.vp0 : undefined,
+          csmViewProj1: csmActive && g.sunShadowState ? g.sunShadowState.vp1 : undefined,
+          csm0RadiusM: CSM_CASCADE0_RADIUS_M,
+          csm1RadiusM: CSM_CASCADE1_RADIUS_M,
+          bodyRadiusKm: p.resolvedRadiusM * 0.001,
+          localLatRad: (tangentFrameToLatLonDeg(s.frame, p.resolvedRadiusM).lat * Math.PI) / 180,
+          forceIblUpdate: needsFullRebake,
+        });
+
+        // Pass 3a: 2-Cascade Directional Sun Shadow Maps (skipped at night for 0 ms overhead)
+        if (csmActive && g.sunShadowRes && g.sunShadowState && g.propRes && g.propState) {
+          encodeSunShadowPasses(
+            g.ctx.device,
+            enc,
+            g.sunShadowRes,
+            g.sunShadowState,
+            g.propRes,
+            g.propState,
+            {
+              cascadeViews: g.envLightState.csmCascadeViews,
+              tileRelCam: camState.tileRelCam,
+              sunDirLocal: sunLocal,
+              timeSec: s.timeSec,
+              atmoOpacity: localSkyOpacity,
+              windStrength: s.smoothWindStrength,
+              planetSeed: p.params.planetSeed,
+              gustTime0: s.gustTimes[0],
+              drawTrees,
+              drawRocks,
+              drawIcebergs,
+              drawCities,
+              solidIndexBuf: g.res.solidIndexBuf,
+              hollowIndexBuf: g.res.hollowIndexBuf,
+              solidIndexCount: g.res.solidIndexCount,
+              hollowIndexCount: g.res.hollowIndexCount,
+            }
+          );
+        }
+
+        // Pass 3b: Unified True 3DGS Engine (emit -> EWA project -> 3-pass LSD radix sort)
+        if (useHybridSplats && splatBudget && g.splatRes && g.splatState) {
+          const cHex = p.palette.cloudHex.replace('#', '');
+          const cr = parseInt(cHex.slice(0, 2), 16) / 255 || 0.94;
+          const cg = parseInt(cHex.slice(2, 4), 16) / 255 || 0.96;
+          const cb = parseInt(cHex.slice(4, 6), 16) / 255 || 0.98;
+          dispatchGroundSplats(g.ctx.device, enc, g.splatRes, g.splatState, {
+            splatMode: gfx.volumetricSplats,
+            budget: splatBudget,
+            splatSizeScale: gfx.splatSizeScale,
+            cloudCoverage: p.cloudCoverage,
+            cloudQualityInt: cloudsQualityToInt(gfx.cloudsQuality),
+            cloudColorRgb: [cr, cg, cb],
+            planetRadiusM: p.resolvedRadiusM,
+            hasBiosphere: p.palette.hasTerrestrialFlora,
+            hasMarineFlora: p.palette.hasMarineFlora,
+            hasMicrobialAlgalMats:
+              p.palette.hasBiosphere &&
+              !p.palette.hasTerrestrialFlora &&
+              !p.palette.isMolten &&
+              !p.palette.isNoSurface,
+            hasLiquid: p.palette.hasLiquid,
+            isMolten: p.palette.isMolten,
+            isNoSurface: p.palette.isNoSurface,
+            pressureBar: p.pressureBar,
+            displayLayer: p.displayLayer ?? 0,
+            timeSec: s.timeSec,
+            lodDistanceScale: gfx.lodDistanceScale,
+            planetSeed: p.params.planetSeed,
+            scatterVersion: `${s.lastPropScatterE}:${s.lastPropScatterN}:${s.lastPropDensity}`,
+            camPos: [s.frame.camOffsetEastM, camState.camHeightM, -s.frame.camOffsetNorthM],
+            camFwd: camState.lookDirLocal,
+            tileRelCam: camState.tileRelCam,
+            sunDir: sunLocal,
+            viewMat: g.viewMat,
+            projMat: g.projMat,
+            viewport: [w, h],
+            nearM: camState.nearM,
+            fovRad,
+            windStrength: s.smoothWindStrength,
+            gustTimes: s.gustTimes,
+            dofEnabled: gfx.splatDof,
+            wakeTrail: s.wakeTrail,
+            envLightBG: g.envLightState.envLightBG,
+            hasColony: drawCities,
+            settlementVersion: g.settlementVersion,
+            camAltM: Math.max(0, camState.camHeightM - surfaceFloorM),
+            forceEmit: propsNeedScatter || clipUpdate.anyDirty,
+          });
         }
 
         const pass = enc.beginRenderPass({
           colorAttachments: [
             {
-              view: g.canvasCtx.getCurrentTexture().createView(),
+              view: g.hdrState.hdrColorView,
               loadOp: 'clear',
               storeOp: 'store',
               clearValue: { r: 0.012, g: 0.018, b: 0.036, a: 1 },
@@ -1756,11 +2374,6 @@ export const TerrainViewportCanvas = React.forwardRef<
             depthStoreOp: 'store',
           },
         });
-
-        // Draw Sky Dome (Reverse-Z infinite far plane z = 0.0, depth-compare greater-equal)
-        pass.setPipeline(g.res.skyPipeline);
-        pass.setBindGroup(0, g.skyBG);
-        pass.draw(3);
 
         // Per-ring conservative relief-scaled frustum culling
         const visibleRings: boolean[] = new Array(CLIPMAP_RING_COUNT);
@@ -1781,19 +2394,24 @@ export const TerrainViewportCanvas = React.forwardRef<
           );
         }
 
-        // Draw 12 nested geo-clipmap rings (skip farthest 2 rings in First-Person Low terrainDetail)
-        const maxActiveRing =
-          isFp && gfx.terrainDetail === 'low' ? CLIPMAP_RING_COUNT - 2 : CLIPMAP_RING_COUNT;
-        pass.setPipeline(g.res.terrainPipeline);
-        pass.setBindGroup(0, g.terrainBG);
-        if (visibleRings[0]) {
-          pass.setIndexBuffer(g.res.solidIndexBuf, 'uint32');
-          pass.drawIndexed(g.res.solidIndexCount, 1, 0, 0, 0);
-        }
-        pass.setIndexBuffer(g.res.hollowIndexBuf, 'uint32');
-        for (let L = 1; L < maxActiveRing; L++) {
-          if (visibleRings[L]) {
-            pass.drawIndexed(g.res.hollowIndexCount, 1, 0, 0, L);
+        // Draw 12 nested geo-clipmap rings with exact Reverse-Z depth write in ALL modes
+        // so distant ocean/terrain rings can never bleed through foreground Ring 0..5 hills.
+        if (!(useHybridSplats && p.palette.isNoSurface)) {
+          const maxActiveRing =
+            isFp && gfx.terrainDetail === 'low' ? CLIPMAP_RING_COUNT - 2 : CLIPMAP_RING_COUNT;
+          pass.setPipeline(g.res.terrainPipeline);
+          pass.setBindGroup(0, g.terrainBG);
+          pass.setBindGroup(1, g.res.pbrMaps.bindGroup);
+          pass.setBindGroup(2, g.envLightState.envLightBG);
+          if (visibleRings[0]) {
+            pass.setIndexBuffer(g.res.solidIndexBuf, 'uint32');
+            pass.drawIndexed(g.res.solidIndexCount, 1, 0, 0, 0);
+          }
+          pass.setIndexBuffer(g.res.hollowIndexBuf, 'uint32');
+          for (let L = 1; L < maxActiveRing; L++) {
+            if (visibleRings[L]) {
+              pass.drawIndexed(g.res.hollowIndexCount, 1, 0, 0, L);
+            }
           }
         }
 
@@ -1805,31 +2423,89 @@ export const TerrainViewportCanvas = React.forwardRef<
             drawIcebergs,
             drawMarineFlora,
             drawCities,
+            envLightBG: g.envLightState.envLightBG,
           });
         }
 
-        // Draw translucent 3D liquid water layer over nested clipmap rings (surface indices only — zero skirts)
+        // Draw Sky Dome AFTER opaque terrain & props so Reverse-Z hardware Early-Z skips
+        // 100% of occluded sky/cloud raymarch pixels (still behind water, 3DGS splats & domes).
+        pass.setPipeline(g.res.skyPipeline);
+        pass.setBindGroup(0, g.skyBG);
+        pass.setBindGroup(1, g.envLightState.envLightBG);
+        pass.setBindGroup(2, g.res.cloudNoise3D.bindGroup);
+        pass.draw(3);
+
+        // Draw translucent 3D liquid water layer far-to-near so distant misty rings never overdraw near swells
         if (drawWater) {
+          g.res.stormMaps.updateGusts(g.ctx.device, s.timeSec);
           pass.setPipeline(g.res.waterPipeline);
           pass.setBindGroup(0, g.waterBG);
-          if (visibleRings[0]) {
-            pass.setIndexBuffer(g.res.solidIndexBuf, 'uint32');
-            pass.drawIndexed(g.res.solidSurfaceIndexCount, 1, 0, 0, 0);
-          }
+          pass.setBindGroup(1, g.res.stormMaps.bindGroup);
+          pass.setBindGroup(2, g.envLightState.envLightBG);
           pass.setIndexBuffer(g.res.hollowIndexBuf, 'uint32');
-          for (let L = 1; L < CLIPMAP_RING_COUNT; L++) {
+          for (let L = CLIPMAP_RING_COUNT - 1; L >= 1; L--) {
             if (visibleRings[L]) {
               pass.drawIndexed(g.res.hollowSurfaceIndexCount, 1, 0, 0, L);
             }
           }
+          if (visibleRings[0]) {
+            pass.setIndexBuffer(g.res.solidIndexBuf, 'uint32');
+            pass.drawIndexed(g.res.solidSurfaceIndexCount, 1, 0, 0, 0);
+          }
+        }
+
+        // Unified sorted 3DGS pass (terrain surfels, grass, canopy leaves, mist & sky clouds)
+        if (useHybridSplats && g.splatRes && g.splatState) {
+          encodeSurfaceSplatDraws(pass, g.splatRes, g.splatState);
         }
 
         // Translucent geodesic dome shells composited over terrain, buildings, and floating decks
         if (g.propRes && g.propState) {
-          encodeCityDomeDraws(pass, g.propRes, g.propState, drawCities);
+          encodeCityDomeDraws(pass, g.propRes, g.propState, drawCities, g.envLightState.envLightBG);
+        }
+
+        // Backwards-compatible no-op (sky clouds are unified into the sorted 3DGS pass above)
+        if (useHybridSplats && splatBudget && splatBudget.groundSkyCloudSplats > 0 && g.splatRes && g.splatState) {
+          encodeSkyCloudSplatDraws(pass, g.splatRes, g.splatState);
         }
 
         pass.end();
+
+        // Linear HDR -> Half-Res Soft-Knee Bloom -> Sun-Shafts -> ACES Filmic Tone Mapping -> Swapchain
+        const vp = g.vpMat;
+        const sunClipX = vp[0] * sunLocal[0] + vp[4] * sunLocal[1] + vp[8] * sunLocal[2];
+        const sunClipY = vp[1] * sunLocal[0] + vp[5] * sunLocal[1] + vp[9] * sunLocal[2];
+        const sunClipW = vp[3] * sunLocal[0] + vp[7] * sunLocal[1] + vp[11] * sunLocal[2];
+        const sunInFront = sunClipW > 0.01;
+        const sunNdcX = sunInFront ? clamp(sunClipX / sunClipW, -2.5, 2.5) : 0;
+        const sunNdcY = sunInFront ? clamp(sunClipY / sunClipW, -2.5, 2.5) : 0;
+        const sunLookDot =
+          camState.lookDirLocal[0] * sunLocal[0] +
+          camState.lookDirLocal[1] * sunLocal[1] +
+          camState.lookDirLocal[2] * sunLocal[2];
+        const sunDay = clamp((sunLocal[1] + 0.06) / 0.24, 0, 1);
+        const sunShaftStrength =
+          sunInFront && underwaterDepthM <= 0.1
+            ? clamp((sunLookDot - 0.15) / 0.75, 0, 1) * sunDay * clamp(localSkyOpacity * 0.85 + 0.15, 0, 1)
+            : 0;
+        const nightBloomBoost = 1 - sunDay;
+        encodeHdrPostPasses(
+          g.ctx.device,
+          enc,
+          g.hdrRes,
+          g.hdrState,
+          g.canvasCtx.getCurrentTexture().createView(),
+          {
+            sunScreenNdc: [sunNdcX, sunNdcY],
+            sunShaftStrength,
+            starTintRgb: hexToRgb01(p.palette.starColorHex),
+            threshold: 1.35 - nightBloomBoost * 0.30,
+            knee: 0.30,
+            bloomStrength: 0.16 + nightBloomBoost * 0.16,
+            exposure: exposureGain,
+          }
+        );
+
         g.ctx.device.queue.submit([enc.finish()]);
 
         if (shouldMapCenter) {
@@ -1865,11 +2541,16 @@ export const TerrainViewportCanvas = React.forwardRef<
             .mapAsync(GPUMapMode.READ)
             .then(() => {
               if (g.destroyed) return;
-              const out = new Float32Array(g.groundProbeReadBuf.getMappedRange(0, 16).slice(0));
+              const out = new Float32Array(g.groundProbeReadBuf.getMappedRange(0, 32).slice(0));
               g.groundProbeReadBuf.unmap();
               stateRef.current.analyticProbeH = out[3];
               stateRef.current.analyticProbeE = reqE;
               stateRef.current.analyticProbeN = reqN;
+              const lp = latestPropsRef.current;
+              if (!lp.palette.isNoSurface && lp.params.tectonicMode !== 4) {
+                stateRef.current.climateWindE = out[4];
+                stateRef.current.climateWindN = out[5];
+              }
               g.probeReadInFlight = false;
             })
             .catch(() => {

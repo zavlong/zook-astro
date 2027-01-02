@@ -577,6 +577,7 @@ export const PlanetarySurfaceExplorer: React.FC<PlanetarySurfaceExplorerProps> =
           <SurfaceCloseupView
             planet={planet}
             moon={moon}
+            stars={stars}
             surfaceModel={surfaceModel}
             planetParams={planetParams}
             visualPalette={visualPalette}
@@ -629,6 +630,7 @@ export const PlanetarySurfaceExplorer: React.FC<PlanetarySurfaceExplorerProps> =
               onToggleOverlayFlag={handleToggleOverlayFlag}
               onDownloadMap={handleDownloadMap}
               drawerOpen={drawerOpen} onToggleDrawer={() => setDrawerOpen((v) => !v)}
+              currentTelemetry={currentTelemetry}
             />
 
             <SurfaceDossierDrawer
@@ -664,6 +666,11 @@ export const PlanetarySurfaceExplorer: React.FC<PlanetarySurfaceExplorerProps> =
                 <div className="text-ink font-medium truncate max-w-[220px]">{currentTelemetry.biome}</div>
                 <div className="font-mono text-[10px] text-ink-2 zk-num">
                   {currentTelemetry.lat.toFixed(1)}°, {currentTelemetry.lon.toFixed(1)}° · {currentTelemetry.temperatureK} K · {currentTelemetry.elevationMeters >= 0 ? '+' : ''}{currentTelemetry.elevationMeters}m
+                  {currentTelemetry.windBeaufort === 'Vacuum'
+                    ? ' · Vacuum'
+                    : currentTelemetry.windSpeedKmh !== undefined
+                      ? ` · ${Math.round(currentTelemetry.windSpeedKmh)} km/h${currentTelemetry.windCompass && currentTelemetry.windCompass !== '—' ? ` ${currentTelemetry.windCompass}` : ''}`
+                      : ''}
                 </div>
               </div>
             </div>

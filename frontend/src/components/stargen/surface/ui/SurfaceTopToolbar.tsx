@@ -12,7 +12,23 @@ import {
   Grid,
   Cloud,
   Wind,
+  Sparkles,
 } from 'lucide-react';
+import {
+  updateGraphicsSettings,
+  useGraphicsSettings,
+  type VolumetricSplatsMode,
+} from '../../../../core/rendering/graphicsSettings';
+import {
+  SPLAT_COUNT_STEPS,
+  formatSplatCount,
+  resolveSplatBudget,
+  splatCountToStepIndex,
+  useSplatTelemetry,
+} from '../../../../core/rendering/webgpu/splats';
+import { useGpuBackend } from '../../../../core/rendering/webgpu/createWebGPURenderer';
+import { formatLocalWindCompact } from '../../../../core/rendering/webgpu/planetGen';
+import type { SurfacePointTelemetry } from '../data/surfaceModelData';
 import {
   SURFACE_DISPLAY_LAYERS,
   SURFACE_OVERLAY_FLAGS,
@@ -37,6 +53,7 @@ export interface SurfaceTopToolbarProps {
   onDownloadMap: () => void;
   drawerOpen: boolean;
   onToggleDrawer: () => void;
+  currentTelemetry?: SurfacePointTelemetry | null;
 }
 
 export const SurfaceTopToolbar: React.FC<SurfaceTopToolbarProps> = ({
@@ -53,6 +70,7 @@ export const SurfaceTopToolbar: React.FC<SurfaceTopToolbarProps> = ({
   onDownloadMap,
   drawerOpen,
   onToggleDrawer,
+  currentTelemetry,
 }) => {
   const is2DOrGlobeMode = displayMode === 'map' || displayMode === 'globe';
   const cloudPct = Math.round(cloudCoverage * 100);
@@ -60,6 +78,15 @@ export const SurfaceTopToolbar: React.FC<SurfaceTopToolbarProps> = ({
   const hexActive = hasOverlayFlag(overlayFlags, SURFACE_OVERLAY_FLAGS.HEX_TILES);
   const gridActive = hasOverlayFlag(overlayFlags, SURFACE_OVERLAY_FLAGS.GRID);
   const climateFlowActive = hasOverlayFlag(overlayFlags, SURFACE_OVERLAY_FLAGS.CLIMATE_FLOW);
+  const gfx = useGraphicsSettings();
+  const gpu = useGpuBackend();
+  const splatTel = useSplatTelemetry();
+  const splatMode = gfx.volumetricSplats;
+  const globeSplatMode = gfx.globeVolumetricSplats;
+  const splatsActive = splatMode !== 'off' || globeSplatMode !== 'off';
+  const splatBudget = resolveSplatBudget(gfx, gpu.backend);
+  const splatStepIdx = splatCountToStepIndex(gfx.splatCountTarget);
+  const gpuCapped = gpu.backend === 'webgpu' && (splatTel.deviceMaxSplats ?? 0) > 0 && gfx.splatCountTarget > (splatTel.deviceMaxSplats ?? 0);
 
   const handleToggleClouds = () => {
     onChangeCloudCoverage(cloudsOn ? 0 : Math.max(0.25, defaultCloudCoverage));
@@ -67,9 +94,8 @@ export const SurfaceTopToolbar: React.FC<SurfaceTopToolbarProps> = ({
 
   return (
     <div
-      className="pointer-events-none absolute top-[var(--zk-hud-inset)] z-20 flex justify-center transition-[left,right] duration-[var(--zk-dur-3)] ease-[var(--zk-ease-out)]"
+      className="pointer-events-none absolute top-[var(--zk-hud-inset)] left-[var(--zk-hud-inset)] lg:left-[calc(var(--zk-hud-inset)+192px)] z-20 flex justify-center transition-[left,right] duration-[var(--zk-dur-3)] ease-[var(--zk-ease-out)]"
       style={{
-        left: 'var(--zk-hud-inset)',
         right: drawerOpen ? 'calc(420px + 2 * var(--zk-hud-inset))' : 'var(--zk-hud-inset)',
       }}
     >
@@ -219,6 +245,162 @@ export const SurfaceTopToolbar: React.FC<SurfaceTopToolbarProps> = ({
         </Popover>
 
         <div className="h-4 w-px bg-line mx-0.5 shrink-0" aria-hidden />
+
+        <Popover
+          label="Gaussian splatting controls"
+          align="end"
+          width={260}
+          trigger={({ toggle, triggerProps }) => (
+            <Button
+              variant="ghost"
+              size="sm"
+              aria-pressed={splatsActive}
+              icon={<Sparkles className={splatsActive ? 'text-accent' : undefined} />}
+              onClick={toggle}
+              title="Configure Gaussian Splat mode, count (250k–20.0M), and size"
+              {...triggerProps}
+            >
+              <span className="hidden md:inline">
+                {!splatsActive
+                  ? 'Splats'
+                  : `Splats · ${formatSplatCount(gfx.splatCountTarget)}`}
+              </span>
+            </Button>
+          )}
+        >
+          {() => (
+            <div className="p-2 flex flex-col gap-2">
+              <div className="zk-label">Ground Splats</div>
+              <div className="grid grid-cols-3 gap-1">
+                {([
+                  { id: 'off', label: 'Classic' },
+                  { id: 'hybrid', label: 'Hybrid' },
+                  { id: 'full', label: 'Full' },
+                ] as readonly { id: VolumetricSplatsMode; label: string }[]).map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    aria-pressed={splatMode === opt.id}
+                    onClick={() => updateGraphicsSettings({ volumetricSplats: opt.id })}
+                    className={`py-1 rounded-sm border font-mono text-[10px] uppercase tracking-[0.06em] cursor-pointer transition-colors ${
+                      splatMode === opt.id
+                        ? 'bg-accent/20 text-accent border-accent/55'
+                        : 'bg-canvas/50 text-ink-2 border-line hover:text-ink hover:border-line-strong'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+              <div className="zk-label pt-0.5">Orbital Globe</div>
+              <div className="grid grid-cols-3 gap-1">
+                {([
+                  { id: 'off', label: 'Classic' },
+                  { id: 'hybrid', label: 'Hybrid' },
+                  { id: 'full', label: 'Full' },
+                ] as readonly { id: VolumetricSplatsMode; label: string }[]).map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    aria-pressed={globeSplatMode === opt.id}
+                    onClick={() => updateGraphicsSettings({ globeVolumetricSplats: opt.id })}
+                    className={`py-1 rounded-sm border font-mono text-[10px] uppercase tracking-[0.06em] cursor-pointer transition-colors ${
+                      globeSplatMode === opt.id
+                        ? 'bg-accent/20 text-accent border-accent/55'
+                        : 'bg-canvas/50 text-ink-2 border-line hover:text-ink hover:border-line-strong'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+              <p className="text-[10px] text-ink-3 leading-snug whitespace-normal">
+                Globe defaults to Hybrid (crisp mountains + 3DGS clouds) independently of Ground.
+              </p>
+              <div className="border-t border-line pt-1.5 space-y-1">
+                <div className="flex items-center justify-between text-[10.5px]">
+                  <span className="text-ink-2">Splat Count</span>
+                  <span className="font-mono text-accent zk-num">
+                    {formatSplatCount(gfx.splatCountTarget)}
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={SPLAT_COUNT_STEPS.length - 1}
+                  step={1}
+                  value={splatStepIdx}
+                  aria-label="Splat count"
+                  onChange={(e) =>
+                    updateGraphicsSettings({
+                      splatCountTarget: SPLAT_COUNT_STEPS[Number(e.target.value)] ?? 500_000,
+                    })
+                  }
+                  className="w-full h-1 accent-accent cursor-pointer"
+                />
+              </div>
+              <div className="space-y-1">
+                <div className="flex items-center justify-between text-[10.5px]">
+                  <span className="text-ink-2">Splat Size</span>
+                  <span className="font-mono text-ink zk-num">
+                    {gfx.splatSizeScale.toFixed(2)}×
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={0.5}
+                  max={1.8}
+                  step={0.05}
+                  value={gfx.splatSizeScale}
+                  aria-label="Splat size"
+                  onChange={(e) => updateGraphicsSettings({ splatSizeScale: Number(e.target.value) })}
+                  className="w-full h-1 accent-accent cursor-pointer"
+                />
+              </div>
+              <div className="flex items-center justify-between text-[10.5px] py-0.5">
+                <span className="text-ink-2">Local Wind (Climate)</span>
+                <span className="font-mono text-ink zk-num">
+                  {formatLocalWindCompact(currentTelemetry)}
+                </span>
+              </div>
+              <div className="flex items-center justify-between text-[10.5px]">
+                <span className="text-ink-2">Depth of Field</span>
+                <div className="inline-flex gap-1">
+                  {([
+                    { v: false, label: 'Off' },
+                    { v: true, label: 'Subtle' },
+                  ] as const).map((opt) => (
+                    <button
+                      key={opt.label}
+                      type="button"
+                      aria-pressed={gfx.splatDof === opt.v}
+                      onClick={() => updateGraphicsSettings({ splatDof: opt.v })}
+                      className={`px-2 py-0.5 rounded-sm border font-mono text-[9.5px] uppercase tracking-[0.05em] cursor-pointer transition-colors ${
+                        gfx.splatDof === opt.v
+                          ? 'bg-accent/20 text-accent border-accent/55'
+                          : 'bg-canvas/50 text-ink-2 border-line hover:text-ink hover:border-line-strong'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className="border-t border-line pt-1.5 font-mono text-[9.5px] text-ink-3 flex flex-col gap-1">
+                <div className="flex justify-between gap-1.5">
+                  <span>Globe {formatSplatCount(splatBudget.globeSurfaceSplats)}</span>
+                  <span>Clouds 3D Vol</span>
+                  <span>Sky 3D Vol</span>
+                </div>
+                {gpuCapped && (
+                  <span className="text-amber-300/90 leading-tight whitespace-normal">
+                    GPU cap: {formatSplatCount(splatTel.deviceMaxSplats ?? 0)} ({splatTel.deviceMaxStorageBindingMiB ?? 128} MiB buffer limit)
+                  </span>
+                )}
+              </div>
+            </div>
+          )}
+        </Popover>
 
         <Button
           variant="ghost"

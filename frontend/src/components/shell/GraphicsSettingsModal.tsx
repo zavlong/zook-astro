@@ -19,9 +19,17 @@ import {
   type GraphicsPresetId,
   type TerrainDetailTierName,
   type TextureResolutionTierName,
+  type VolumetricSplatsMode,
   type WaterQualityName,
 } from '../../core/rendering/graphicsSettings';
-import { useGpuFps } from '../../core/rendering/webgpu/createWebGPURenderer';
+import {
+  SPLAT_COUNT_STEPS,
+  formatSplatCount,
+  resolveSplatBudget,
+  splatCountToStepIndex,
+  useSplatTelemetry,
+} from '../../core/rendering/webgpu/splats';
+import { useGpuBackend, useGpuFps } from '../../core/rendering/webgpu/createWebGPURenderer';
 
 export interface GraphicsSettingsModalProps {
   open: boolean;
@@ -58,6 +66,12 @@ const CLOUD_OPTIONS: readonly { value: CloudsQualityName; label: string }[] = [
 const WATER_OPTIONS: readonly { value: WaterQualityName; label: string }[] = [
   { value: 'low', label: 'Low' },
   { value: 'high', label: 'High' },
+];
+
+const SPLAT_OPTIONS: readonly { value: VolumetricSplatsMode; label: string }[] = [
+  { value: 'off', label: 'Classic' },
+  { value: 'hybrid', label: 'Hybrid' },
+  { value: 'full', label: 'Full' },
 ];
 
 function SegmentedRow<T extends string>({
@@ -142,6 +156,29 @@ function SectionTitle({ icon, title }: { icon: React.ReactNode; title: string })
     <div className="flex items-center gap-1.5 pt-1 pb-1 border-b border-line/70 text-[10px] font-mono uppercase tracking-[0.16em] text-ink-3">
       <span className="text-signal">{icon}</span>
       {title}
+    </div>
+  );
+}
+
+function SplatBudgetHint({ settings }: { settings: ReturnType<typeof useGraphicsSettings> }) {
+  const gpu = useGpuBackend();
+  const tel = useSplatTelemetry();
+  const budget = resolveSplatBudget(settings, gpu.backend);
+  const capped = gpu.backend === 'webgpu' && (tel.deviceMaxSplats ?? 0) > 0 && settings.splatCountTarget > (tel.deviceMaxSplats ?? 0);
+  return (
+    <div className="text-[10.5px] font-mono text-ink-3 pb-1 leading-snug space-y-0.5">
+      <p>
+        {gpu.backend === 'webgl2' ? 'WebGL2 cap' : 'WebGPU'}:{' '}
+        <span className="text-signal">{formatSplatCount(capped ? (tel.deviceMaxSplats ?? 0) : budget.surfaceSplatBudget)}</span> surface ·{' '}
+        <span className="text-signal">3D Vol</span> clouds ·{' '}
+        <span className="text-signal">{formatSplatCount(budget.globeSurfaceSplats)}</span> globe ·{' '}
+        <span className="text-ink-2">~{budget.vramEstimateMb} MB</span>
+      </p>
+      {capped && (
+        <p className="text-[10px] text-amber-300/90">
+          Active GPU buffer limit caps splats at {formatSplatCount(tel.deviceMaxSplats ?? 0)} ({tel.deviceMaxStorageBindingMiB ?? 128} MiB binding).
+        </p>
+      )}
     </div>
   );
 }
@@ -334,6 +371,46 @@ export function GraphicsSettingsModal({ open, onClose }: GraphicsSettingsModalPr
               options={WATER_OPTIONS}
               onChange={(v) => updateGraphicsSettings({ waterQuality: v })}
             />
+            <SegmentedRow label="Ground & Nebula Splats" value={settings.volumetricSplats} options={SPLAT_OPTIONS} onChange={(v) => updateGraphicsSettings({ volumetricSplats: v })} />
+            <SegmentedRow label="Orbital Globe Splats" value={settings.globeVolumetricSplats} options={SPLAT_OPTIONS} onChange={(v) => updateGraphicsSettings({ globeVolumetricSplats: v })} />
+            {(settings.volumetricSplats !== 'off' || settings.globeVolumetricSplats !== 'off') && (
+              <>
+                <SliderRow
+                  label="Splat Count Budget"
+                  ariaLabel="Splat count budget"
+                  valueText={`${formatSplatCount(settings.splatCountTarget)} splats`}
+                  min={0}
+                  max={SPLAT_COUNT_STEPS.length - 1}
+                  step={1}
+                  value={splatCountToStepIndex(settings.splatCountTarget)}
+                  onChange={(idx) =>
+                    updateGraphicsSettings({
+                      splatCountTarget: SPLAT_COUNT_STEPS[Math.round(idx)] ?? 500_000,
+                    })
+                  }
+                />
+                <SliderRow
+                  label="Splat Size / Crispness"
+                  ariaLabel="Splat size scale"
+                  valueText={`${settings.splatSizeScale.toFixed(2)}×`}
+                  min={0.5}
+                  max={1.8}
+                  step={0.05}
+                  value={settings.splatSizeScale}
+                  onChange={(v) => updateGraphicsSettings({ splatSizeScale: v })}
+                />
+                <SegmentedRow
+                  label="Depth of Field"
+                  value={settings.splatDof ? 'subtle' : 'off'}
+                  options={[
+                    { value: 'off', label: 'Off' },
+                    { value: 'subtle', label: 'Subtle' },
+                  ]}
+                  onChange={(v) => updateGraphicsSettings({ splatDof: v === 'subtle' })}
+                />
+                <SplatBudgetHint settings={settings} />
+              </>
+            )}
             <div className="flex items-center justify-between gap-3 py-1.5">
               <span className="text-[11.5px] text-ink-2">Show Live FPS Counter</span>
               <button

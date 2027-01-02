@@ -14,6 +14,7 @@ import type {
   RealisticStarNode,
 } from '../../../../types/astrophysics';
 import { buildPlanetParamsForBody } from '../../../../core/rendering/webgpu/planetGen/planetParamsBuilder';
+import { normalizeBiosphereDescription } from '../../../../core/rendering/webgpu/planetGen/planetBiosphereClass';
 import type {
   CrustCompositionPalette,
   FloraPigmentPalette,
@@ -264,8 +265,8 @@ export function derivePlanetarySurfaceMetadata(
   const prng = createPrng(seed);
   const colorPrng = createPrng(seed ^ 0x6c8e9cf5);
 
-  const hasBiosphere = Boolean(!isNoSurface && hydro?.biosphere);
-  const bioDesc = (hydro?.biosphere || '').toLowerCase();
+  const bioDesc = normalizeBiosphereDescription(hydro?.biosphere).toLowerCase();
+  const hasBiosphere = Boolean(!isNoSurface && bioDesc);
   const isMulticellularLife = Boolean(
     hasBiosphere &&
       (bioDesc.includes('multicellular') ||
@@ -322,7 +323,10 @@ export function derivePlanetarySurfaceMetadata(
     isSupercritical,
     isMoltenWorld,
     !isMoon ? planet.sudarskyClass : null,
-    Tbase
+    Tbase,
+    starTeff,
+    activeBody.gravityG,
+    hasLiquid
   );
 
   const isDeepWaterOrIceShell =
@@ -403,7 +407,12 @@ export function derivePlanetarySurfaceMetadata(
     isGasGiant,
     isSupercritical,
     isMoltenWorld,
-    starTeff
+    starTeff,
+    activeBody.gravityG,
+    Tbase,
+    hasLiquid,
+    isIceGiant,
+    !isMoon ? planet.sudarskyClass : null
   );
   const gpuParams = buildPlanetParamsForBody(planet, moon, zone, stars);
   const starDistAU = Math.max(0.02, planet.a);

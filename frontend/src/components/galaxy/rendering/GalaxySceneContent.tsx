@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ThreeEvent, useFrame, useThree } from '@react-three/fiber';
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
 import * as THREE from 'three';
@@ -20,6 +20,7 @@ import {
 import { useOrbitKeyboardNav } from '../../../core/rendering/useOrbitKeyboardNav';
 import { TrackpadOrbitControls } from '../../../core/rendering/TrackpadOrbitControls';
 import { NOOP_RAYCAST, useSpatialPicking } from '../../../core/rendering/useSpatialPicking';
+import { GalaxyVolumetricDisk } from './GalaxyVolumetricDisk';
 
 export type Galaxy3DCameraPreset = 'oblique' | 'top' | 'edge';
 
@@ -94,12 +95,8 @@ const CameraPresetController: React.FC<{
       autoRotateSpeed={0.38}
       minDistance={24}
       maxDistance={420}
-      onStart={() => {
-        targetCamPos.current = null;
-      }}
-      onInteract={() => {
-        targetCamPos.current = null;
-      }}
+      onStart={() => { targetCamPos.current = null; }}
+      onInteract={() => { targetCamPos.current = null; }}
     />
   );
 };
@@ -188,6 +185,7 @@ export const GalaxySceneContent: React.FC<GalaxyScene3DProps> = ({
 }) => {
   const { gl } = useThree();
   const pixelRatio = Math.min(2, gl.getPixelRatio() || 1);
+  const [volDiskReady, setVolDiskReady] = useState(false);
 
   // Cloud billboard & hex line geometries
   const geometries = useMemo(() => {
@@ -232,17 +230,8 @@ export const GalaxySceneContent: React.FC<GalaxyScene3DProps> = ({
       sizes[i] = 1.6 + rand() * 1.4;
     }
     return createInstancedStarfield({
-      positions: pos,
-      colors: col,
-      sizes,
-      count,
-      style: 'soft-glow',
-      opacity: 0.72,
-      distanceScale: 240,
-      minDistance: 50,
-      minPixelSize: 1.2,
-      maxPixelSize: 3.6,
-      pixelRatio,
+      positions: pos, colors: col, sizes, count, style: 'soft-glow', opacity: 0.72,
+      distanceScale: 240, minDistance: 50, minPixelSize: 1.2, maxPixelSize: 3.6, pixelRatio,
     });
   }, [pixelRatio]);
 
@@ -251,52 +240,24 @@ export const GalaxySceneContent: React.FC<GalaxyScene3DProps> = ({
   // WebGPU instanced starfields (stars, disk glow, H-II nebula knots, hero giants)
   const starfields = useMemo(() => {
     const stars = createInstancedStarfield({
-      positions: pointCloud.starPositions,
-      colors: pointCloud.starColors,
-      sizes: pointCloud.starSizes,
-      count: pointCloud.starCount,
-      style: 'soft-glow',
-      distanceScale: 340,
-      minDistance: 12,
-      minPixelSize: 1.4,
-      maxPixelSize: 28,
-      pixelRatio,
+      positions: pointCloud.starPositions, colors: pointCloud.starColors, sizes: pointCloud.starSizes,
+      count: pointCloud.starCount, style: 'soft-glow', distanceScale: 340, minDistance: 12,
+      minPixelSize: 1.4, maxPixelSize: 28, pixelRatio,
     });
     const glows = createInstancedStarfield({
-      positions: pointCloud.glowPositions,
-      colors: pointCloud.glowColors,
-      sizes: pointCloud.glowSizes,
-      count: pointCloud.glowCount,
-      style: 'galaxy-glow',
-      distanceScale: 340,
-      minDistance: 20,
-      minPixelSize: 4,
-      maxPixelSize: 110,
-      pixelRatio,
+      positions: pointCloud.glowPositions, colors: pointCloud.glowColors, sizes: pointCloud.glowSizes,
+      count: pointCloud.glowCount, style: 'galaxy-glow', distanceScale: 340, minDistance: 20,
+      minPixelSize: 4, maxPixelSize: 110, pixelRatio,
     });
     const nebulae = createInstancedStarfield({
-      positions: pointCloud.nebulaPositions,
-      colors: pointCloud.nebulaColors,
-      sizes: pointCloud.nebulaSizes,
-      count: pointCloud.nebulaCount,
-      style: 'nebula-wisp',
-      distanceScale: 340,
-      minDistance: 20,
-      minPixelSize: 5,
-      maxPixelSize: 92,
-      pixelRatio,
+      positions: pointCloud.nebulaPositions, colors: pointCloud.nebulaColors, sizes: pointCloud.nebulaSizes,
+      count: pointCloud.nebulaCount, style: 'nebula-wisp', distanceScale: 340, minDistance: 20,
+      minPixelSize: 5, maxPixelSize: 92, pixelRatio,
     });
     const giants = createInstancedStarfield({
-      positions: pointCloud.giantPositions,
-      colors: pointCloud.giantColors,
-      sizes: pointCloud.giantSizes,
-      count: pointCloud.giantCount,
-      style: 'diffraction-giant',
-      distanceScale: 340,
-      minDistance: 12,
-      minPixelSize: 1.4,
-      maxPixelSize: 28,
-      pixelRatio,
+      positions: pointCloud.giantPositions, colors: pointCloud.giantColors, sizes: pointCloud.giantSizes,
+      count: pointCloud.giantCount, style: 'diffraction-giant', distanceScale: 340, minDistance: 12,
+      minPixelSize: 1.4, maxPixelSize: 28, pixelRatio,
     });
     return { stars, glows, nebulae, giants };
   }, [pointCloud, pixelRatio]);
@@ -326,12 +287,16 @@ export const GalaxySceneContent: React.FC<GalaxyScene3DProps> = ({
   useEffect(() => {
     starfields.stars.uniforms.opacity.value = Math.max(0.15, Math.min(1.0, sectorOpacity));
     starfields.giants.uniforms.opacity.value = Math.max(0.25, Math.min(1.0, sectorOpacity));
-    starfields.glows.uniforms.opacity.value = Math.max(0, Math.min(0.42, glowOpacity * 0.36));
+    starfields.glows.uniforms.opacity.value = volDiskReady
+      ? Math.max(0, Math.min(0.14, glowOpacity * 0.10))
+      : Math.max(0, Math.min(0.42, glowOpacity * 0.36));
     starfields.nebulae.uniforms.opacity.value =
-      glowOpacity <= 0.01 ? 0 : Math.max(0.18, Math.min(0.55, glowOpacity * 0.62));
+      glowOpacity <= 0.01 ? 0 : volDiskReady
+        ? Math.max(0.06, Math.min(0.22, glowOpacity * 0.18))
+        : Math.max(0.18, Math.min(0.55, glowOpacity * 0.62));
     cloudMats.gasMat.setOpacity(Math.max(0, Math.min(0.22, glowOpacity * 0.14)));
     cloudMats.dustMat.setOpacity(Math.max(0.04, Math.min(0.28, glowOpacity * 0.24)));
-  }, [starfields, cloudMats, sectorOpacity, glowOpacity]);
+  }, [starfields, cloudMats, sectorOpacity, glowOpacity, volDiskReady]);
 
   const { columns, rows } = galaxyData.config;
 
@@ -413,13 +378,20 @@ export const GalaxySceneContent: React.FC<GalaxyScene3DProps> = ({
     <>
       <color attach="background" args={['#08090b']} />
       <primitive object={bgStarfield.sprite} renderOrder={0} raycast={NOOP_RAYCAST} />
+      <GalaxyVolumetricDisk
+        config={galaxyData.config}
+        worldRadius={pointCloud.worldRadius}
+        showGasAndDust={showGasAndDust}
+        glowOpacity={glowOpacity}
+        onReadyChange={setVolDiskReady}
+      />
       {pointCloud.glowCount > 0 && glowOpacity > 0.01 && (
         <primitive object={starfields.glows.sprite} renderOrder={1} raycast={NOOP_RAYCAST} />
       )}
       {pointCloud.nebulaCount > 0 && glowOpacity > 0.01 && (
         <primitive object={starfields.nebulae.sprite} renderOrder={2} raycast={NOOP_RAYCAST} />
       )}
-      {showGasAndDust && pointCloud.gasCount > 0 && glowOpacity > 0.01 && (
+      {!volDiskReady && showGasAndDust && pointCloud.gasCount > 0 && glowOpacity > 0.01 && (
         <mesh
           geometry={geometries.gasGeo}
           material={cloudMats.gasMat.material}
@@ -434,7 +406,7 @@ export const GalaxySceneContent: React.FC<GalaxyScene3DProps> = ({
       {pointCloud.giantCount > 0 && (
         <primitive object={starfields.giants.sprite} renderOrder={4} raycast={NOOP_RAYCAST} />
       )}
-      {showGasAndDust && pointCloud.dustCount > 0 && glowOpacity > 0.01 && (
+      {!volDiskReady && showGasAndDust && pointCloud.dustCount > 0 && glowOpacity > 0.01 && (
         <mesh
           geometry={geometries.dustGeo}
           material={cloudMats.dustMat.material}

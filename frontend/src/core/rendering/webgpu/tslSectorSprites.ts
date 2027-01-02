@@ -28,34 +28,35 @@ import {
   exp,
   sin,
   cos,
-  atan2,
+  atan,
   length,
   max,
   modelViewMatrix,
   cameraProjectionMatrix,
   screenSize,
 } from 'three/tsl';
-import type { TSLNode } from './tslNoise';
+import type Node from 'three/src/nodes/core/Node.js';
+import { mat4Element } from './tslCompat';
 
 function buildPixelClampedSpriteScale(
-  posNode: TSLNode,
-  sizeNode: TSLNode,
+  posNode: Node<'vec3'>,
+  sizeNode: Node<'float'>,
   distanceScale: number,
   minDist: number,
   minPx: number,
   maxPx: number
-): TSLNode {
+): Node<'vec2'> {
   return Fn(() => {
     const mvPos = modelViewMatrix.mul(vec4(posNode, 1.0));
     const viewDepth = max(float(0.05), mvPos.z.negate());
     const clampedDist = max(float(minDist), viewDepth);
-    // `screenSize.y` is physical framebuffer height in three@0.174.0; clamp in physical pixels.
+    // `screenSize.y` is physical framebuffer height in three@0.188.0; clamp in physical pixels.
     const desiredPx = clamp(
       sizeNode.mul(float(distanceScale).div(clampedDist)),
       float(minPx),
       float(maxPx)
     );
-    const projY = max(float(0.001), cameraProjectionMatrix.element(1).element(1));
+    const projY = max(float(0.001), mat4Element(cameraProjectionMatrix, 1, 1));
     const screenH = max(float(1.0), screenSize.y);
     const worldSize = desiredPx.mul(viewDepth).mul(2.0).div(projY.mul(screenH));
     return vec2(worldSize, worldSize);
@@ -82,13 +83,23 @@ export function createTSLBlackHoleMarkerMaterial(options: TSLBlackHoleMarkerOpti
     options.alphas ?? new Float32Array(count).fill(1.0),
     1
   );
-  const posNode = instancedBufferAttribute(
-    new THREE.InstancedBufferAttribute(options.positions, 3)
+  const posNode = instancedBufferAttribute<'vec3'>(
+    new THREE.InstancedBufferAttribute(options.positions, 3),
+    'vec3'
   );
-  const colNode = instancedBufferAttribute(new THREE.InstancedBufferAttribute(options.colors, 3));
-  const sizeNode = instancedBufferAttribute(new THREE.InstancedBufferAttribute(options.sizes, 1));
-  const tiltNode = instancedBufferAttribute(new THREE.InstancedBufferAttribute(options.tilts, 1));
-  const alphaNode = instancedBufferAttribute(alphaAttr);
+  const colNode = instancedBufferAttribute<'vec3'>(
+    new THREE.InstancedBufferAttribute(options.colors, 3),
+    'vec3'
+  );
+  const sizeNode = instancedBufferAttribute<'float'>(
+    new THREE.InstancedBufferAttribute(options.sizes, 1),
+    'float'
+  );
+  const tiltNode = instancedBufferAttribute<'float'>(
+    new THREE.InstancedBufferAttribute(options.tilts, 1),
+    'float'
+  );
+  const alphaNode = instancedBufferAttribute<'float'>(alphaAttr, 'float');
   const uPixelRatio = uniform(options.pixelRatio ?? 1.0);
 
   const material = new SpriteNodeMaterial({
@@ -185,20 +196,27 @@ export function createTSLPlanetaryNebulaMarkerMaterial(
     options.alphas ?? new Float32Array(count).fill(1.0),
     1
   );
-  const posNode = instancedBufferAttribute(
-    new THREE.InstancedBufferAttribute(options.positions, 3)
+  const posNode = instancedBufferAttribute<'vec3'>(
+    new THREE.InstancedBufferAttribute(options.positions, 3),
+    'vec3'
   );
-  const innerCol = instancedBufferAttribute(
-    new THREE.InstancedBufferAttribute(options.innerColors, 3)
+  const innerCol = instancedBufferAttribute<'vec3'>(
+    new THREE.InstancedBufferAttribute(options.innerColors, 3),
+    'vec3'
   );
-  const outerCol = instancedBufferAttribute(
-    new THREE.InstancedBufferAttribute(options.outerColors, 3)
+  const outerCol = instancedBufferAttribute<'vec3'>(
+    new THREE.InstancedBufferAttribute(options.outerColors, 3),
+    'vec3'
   );
-  const sizeNode = instancedBufferAttribute(new THREE.InstancedBufferAttribute(options.sizes, 1));
-  const morphNode = instancedBufferAttribute(
-    new THREE.InstancedBufferAttribute(options.morphs, 1)
+  const sizeNode = instancedBufferAttribute<'float'>(
+    new THREE.InstancedBufferAttribute(options.sizes, 1),
+    'float'
   );
-  const alphaNode = instancedBufferAttribute(alphaAttr);
+  const morphNode = instancedBufferAttribute<'float'>(
+    new THREE.InstancedBufferAttribute(options.morphs, 1),
+    'float'
+  );
+  const alphaNode = instancedBufferAttribute<'float'>(alphaAttr, 'float');
   const uPixelRatio = uniform(options.pixelRatio ?? 1.0);
 
   const material = new SpriteNodeMaterial({
@@ -221,7 +239,7 @@ export function createTSLPlanetaryNebulaMarkerMaterial(
     const p = uv().sub(vec2(0.5, 0.5));
     const d = length(p);
     const edgeMask = smoothstep(0.5, 0.44, d);
-    const a = atan2(p.y, p.x);
+    const a = atan(p.y, p.x);
     const intensity = float(0.0).toVar();
     const colMix = smoothstep(0.1, 0.4, d).toVar();
 
@@ -296,15 +314,23 @@ export function createTSLColonyBadgeMaterial(options: TSLColonyBadgeOptions) {
     options.alphas ?? new Float32Array(count).fill(1.0),
     1
   );
-  const posNode = instancedBufferAttribute(
-    new THREE.InstancedBufferAttribute(options.positions, 3)
+  const posNode = instancedBufferAttribute<'vec3'>(
+    new THREE.InstancedBufferAttribute(options.positions, 3),
+    'vec3'
   );
-  const colNode = instancedBufferAttribute(new THREE.InstancedBufferAttribute(options.colors, 3));
-  const kindNode = instancedBufferAttribute(new THREE.InstancedBufferAttribute(options.kinds, 1));
-  const countNode = instancedBufferAttribute(
-    new THREE.InstancedBufferAttribute(options.counts, 1)
+  const colNode = instancedBufferAttribute<'vec3'>(
+    new THREE.InstancedBufferAttribute(options.colors, 3),
+    'vec3'
   );
-  const alphaNode = instancedBufferAttribute(alphaAttr);
+  const kindNode = instancedBufferAttribute<'float'>(
+    new THREE.InstancedBufferAttribute(options.kinds, 1),
+    'float'
+  );
+  const countNode = instancedBufferAttribute<'float'>(
+    new THREE.InstancedBufferAttribute(options.counts, 1),
+    'float'
+  );
+  const alphaNode = instancedBufferAttribute<'float'>(alphaAttr, 'float');
   const uPixelRatio = uniform(options.pixelRatio ?? 1.0);
 
   const material = new SpriteNodeMaterial({

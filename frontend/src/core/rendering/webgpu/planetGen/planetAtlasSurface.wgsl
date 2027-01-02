@@ -290,6 +290,7 @@ fn evaluateLayerColor(
   let shrubMask =
     smootherstep(0.14, 0.24, moist) *
     (1.0 - smootherstep(0.28, 0.38, moist)) *
+    smootherstep(1.0, 8.0, dT) *
     (1.0 - smootherstep(0.32, 0.64, altNorm)) *
     u.hasBiosphere *
     heatBioW;
@@ -302,6 +303,7 @@ fn evaluateLayerColor(
     heatBioW;
   let forestMask =
     smootherstep(0.40, 0.54, moist) *
+    smootherstep(1.0, 8.0, dT) *
     (1.0 - smootherstep(0.36, 0.74, altNorm)) *
     u.hasBiosphere *
     heatBioW;
@@ -571,7 +573,7 @@ fn evaluateLayerColor(
       } else if (u.displayLayer == 0u) {
         let vorFade = 1.0 - smoothstep(1.0, 3.8, lod);
         let vor = evalAgriVoronoi3D(dCity, 95.0, citySeed);
-        let agriCol = evalAgriAlbedo(vor.x, vor.y, vor.z, vorFade);
+        let agriCol = evalAgriAlbedo(vor.x, vor.y, vor.z, vorFade, u.flora.rgb, u.landLow.rgb);
         biomeCol = mix(biomeCol, agriCol, agriMask * 0.86);
       }
     }

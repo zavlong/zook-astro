@@ -30,6 +30,7 @@ import {
   useCustomSurfaceMapsVersion,
 } from '../../../core/rendering/webgpu';
 import { useRendererPlanetAtlas } from './orrerySurfaceSource';
+import { resolveOrbitalSecondaryStar } from '../../../core/rendering/webgpu/planetGen';
 import type { RealisticPlanetBody, RealisticPlanetaryZone } from '../../../core/data/starSystemData';
 import type { RealisticStarNode } from '../../../types/astrophysics';
 import { type System3DMoonSpec, sampleOrbitPoint3D } from '../generation/system3DLayoutGen';
@@ -459,11 +460,21 @@ export const MoonNode3D: React.FC<{
 
       const starWorld = originStore.getBodyWorldPos(hostZoneKey);
       if (starWorld && computeUnitLightDirF64(moonWorld, starWorld, activeMat.uniforms.lightDir.value)) {
+        const lDir = activeMat.uniforms.lightDir.value;
         if (activeCloudMat) {
-          activeCloudMat.uniforms.lightDir.value.copy(activeMat.uniforms.lightDir.value);
+          activeCloudMat.uniforms.lightDir.value.copy(lDir);
         }
         if (moonAtmoHandle) {
-          moonAtmoHandle.uniforms.lightDir.value.copy(activeMat.uniforms.lightDir.value);
+          moonAtmoHandle.uniforms.lightDir.value.copy(lDir);
+        }
+        if (atlasHandle) {
+          if (stars.length > 1) {
+            const sec = resolveOrbitalSecondaryStar(stars, [lDir.x, lDir.y, lDir.z], 'auto');
+            atlasHandle.uniforms.lightDir2.value.set(sec.dir[0], sec.dir[1], sec.dir[2]);
+            atlasHandle.uniforms.starColor2.value.set(sec.colorRgb[0], sec.colorRgb[1], sec.colorRgb[2]);
+          } else {
+            atlasHandle.uniforms.starColor2.value.set(0, 0, 0);
+          }
         }
       }
 

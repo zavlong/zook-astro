@@ -15,6 +15,7 @@ export type TextureResolutionTierName = 'low' | 'medium' | 'high' | 'ultra';
 export type TerrainDetailTierName = 'low' | 'medium' | 'high' | 'ultra';
 export type CloudsQualityName = 'off' | 'low' | 'high';
 export type WaterQualityName = 'low' | 'high';
+export type VolumetricSplatsMode = 'off' | 'hybrid' | 'full';
 
 export interface GraphicsSettings {
   preset: GraphicsPresetOrCustom;
@@ -32,6 +33,18 @@ export interface GraphicsSettings {
   cloudsQuality: CloudsQualityName;
   /** Controls multi-octave animated wave normals on water surface. */
   waterQuality: WaterQualityName;
+  /** Procedural Gaussian splats mode for ground & nebula (`'off'` = classic, `'hybrid'` = clouds+foliage+grass, `'full'` = all surfaces). */
+  volumetricSplats: VolumetricSplatsMode;
+  /** Independent Gaussian splats mode for orbital globes (defaults to `'hybrid'` for crisp per-pixel mountains + volumetric cloud splats). */
+  globeVolumetricSplats: VolumetricSplatsMode;
+  /** Target ground surface + foliage Gaussian splat budget (`100_000`..`20_000_000`). */
+  splatCountTarget: number;
+  /** Global Gaussian splat radius multiplier (`0.5`..`1.8`). */
+  splatSizeScale: number;
+  /** Ambient wind & gust strength multiplier for animated foliage/grass/mist (`0.0`..`1.8`). */
+  windStrength: number;
+  /** Subtle analytic depth-of-field blur in EWA 3DGS projection. */
+  splatDof: boolean;
   /** Toggles the live rolling FPS overlay pill. */
   showFpsCounter: boolean;
   /** First-person WASD walking speed multiplier (`0.5`..`2.0`). */
@@ -95,6 +108,12 @@ export const GRAPHICS_PRESETS: Readonly<Record<GraphicsPresetId, GraphicsQuality
 export const DEFAULT_GRAPHICS_SETTINGS: GraphicsSettings = {
   preset: 'high',
   ...GRAPHICS_PRESETS.high,
+  volumetricSplats: 'off',
+  globeVolumetricSplats: 'hybrid',
+  splatCountTarget: 500_000,
+  splatSizeScale: 1.0,
+  windStrength: 1.0,
+  splatDof: false,
   showFpsCounter: false,
   walkSpeedScale: 1.0,
   mouseSensitivity: 1.0,
@@ -104,6 +123,7 @@ const TEXTURE_TIERS: readonly TextureResolutionTierName[] = ['low', 'medium', 'h
 const TERRAIN_TIERS: readonly TerrainDetailTierName[] = ['low', 'medium', 'high', 'ultra'];
 const CLOUD_TIERS: readonly CloudsQualityName[] = ['off', 'low', 'high'];
 const WATER_TIERS: readonly WaterQualityName[] = ['low', 'high'];
+const SPLAT_MODES: readonly VolumetricSplatsMode[] = ['off', 'hybrid', 'full'];
 const PRESET_IDS: readonly GraphicsPresetId[] = ['low', 'medium', 'high', 'ultra'];
 
 function clampNum(v: unknown, lo: number, hi: number, fallback: number): number {
@@ -149,6 +169,12 @@ function sanitizeSettings(raw: Partial<GraphicsSettings> | null | undefined): Gr
   return {
     preset: detectMatchingPreset(quality),
     ...quality,
+    volumetricSplats: pickEnum(r.volumetricSplats, SPLAT_MODES, base.volumetricSplats),
+    globeVolumetricSplats: pickEnum(r.globeVolumetricSplats, SPLAT_MODES, base.globeVolumetricSplats),
+    splatCountTarget: Math.round(clampNum(r.splatCountTarget, 100_000, 20_000_000, base.splatCountTarget)),
+    splatSizeScale: Math.round(clampNum(r.splatSizeScale, 0.5, 1.8, base.splatSizeScale) * 100) / 100,
+    windStrength: Math.round(clampNum(r.windStrength, 0.0, 1.8, base.windStrength) * 100) / 100,
+    splatDof: typeof r.splatDof === 'boolean' ? r.splatDof : base.splatDof,
     showFpsCounter: typeof r.showFpsCounter === 'boolean' ? r.showFpsCounter : base.showFpsCounter,
     walkSpeedScale: Math.round(clampNum(r.walkSpeedScale, 0.5, 2.0, base.walkSpeedScale) * 100) / 100,
     mouseSensitivity: Math.round(clampNum(r.mouseSensitivity, 0.4, 2.0, base.mouseSensitivity) * 100) / 100,
@@ -256,17 +282,27 @@ export function cloudsQualityToInt(q: CloudsQualityName): 0 | 1 | 2 {
 }
 
 /**
- * Packs terrain/water/texture quality tiers into a single `i32` uniform slot
- * (`u.anchorCell.w`):
+ * Packs terrain/water/texture quality tiers and volumetric splat flags into a single
+ * `i32` uniform slot (`u.anchorCell.w`):
  *   bits 0..1: `textureResolution` tier (`0..3`)
  *   bits 4..5: `terrainDetail` tier (`0..3`)
  *   bit  8   : `waterQuality === 'high'` (`0 | 1`)
+ *   bit  12  : `volumetricSplats !== 'off'` (`0 | 1`, i.e. `4096`)
+ *   bit  13  : `volumetricSplats === 'full'` (`0 | 1`, i.e. `8192`)
  */
 export function packTerrainGraphicsFlags(settings: GraphicsSettings): number {
   const texTier = textureResolutionToTier(settings.textureResolution);
   const terrainTier = terrainDetailToTier(settings.terrainDetail);
   const waterHigh = settings.waterQuality === 'high' ? 1 : 0;
-  return (texTier & 3) | ((terrainTier & 3) << 4) | (waterHigh << 8);
+  const splatsOn = settings.volumetricSplats !== 'off' ? 1 : 0;
+  const splatsFull = settings.volumetricSplats === 'full' ? 1 : 0;
+  return (
+    (texTier & 3) |
+    ((terrainTier & 3) << 4) |
+    (waterHigh << 8) |
+    (splatsOn << 12) |
+    (splatsFull << 13)
+  );
 }
 
 /**

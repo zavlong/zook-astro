@@ -295,6 +295,7 @@ func GeneratePlanetarySurfaceModel(
 	}
 	rawAtmoPalette, cloudOpacity := DeriveAtmosphereAndCloudPalette(
 		ab.pressureBar, ab.gases, isGasGiant, isIceGiant, isSupercritical, isMoltenWorld, sudarskyClass, Tbase,
+		starTeff, ab.gravityG, hasLiquid,
 	)
 	atmospherePalette := perturbAtmospherePalette(rawAtmoPalette, isNoSurface, colorPrng)
 	ggBandFreqScale, ggBandPhase, ggStorms := generateGasGiantStorms(colorPrng, isNoSurface)
@@ -389,7 +390,10 @@ func GeneratePlanetarySurfaceModel(
 	b.runPostSmoothAndLandRgb()
 
 	effectiveHasLiquid := hasLiquid || b.meltwaterPatchCount > 0
-	skyZenith, skyHorizon, _ := DeriveAtmosphericSkyColors(ab.pressureBar, ab.gases, isGasGiant, isSupercritical, isMoltenWorld, starTeff)
+	skyZenith, skyHorizon, _ := DeriveAtmosphericSkyColors(
+		ab.pressureBar, ab.gases, isGasGiant, isSupercritical, isMoltenWorld, starTeff,
+		ab.gravityG, Tbase, effectiveHasLiquid, isIceGiant, sudarskyClass,
+	)
 	moonsInSky := buildMoonsInSky(planet, moon)
 
 	ringSys := planet.RingSystem

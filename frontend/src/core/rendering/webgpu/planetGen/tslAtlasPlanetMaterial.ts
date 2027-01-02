@@ -13,46 +13,17 @@
 import * as THREE from 'three';
 import { MeshBasicNodeMaterial, StorageBufferAttribute } from 'three/webgpu';
 import {
-  Fn,
-  If,
-  Loop,
-  Break,
-  attribute,
-  materialReference,
-  storage,
-  texture,
-  uv,
-  int,
-  uint,
-  float,
-  vec2,
-  vec3,
-  vec4,
-  mix,
-  clamp,
-  smoothstep,
-  step,
-  mod,
-  pow,
-  dot,
-  cross,
-  atan2,
-  asin,
-  floor,
-  min,
-  max,
-  length,
-  normalize,
-  dFdx,
-  dFdy,
-  positionLocal,
-  positionWorld,
-  normalView,
-  positionViewDirection,
-  cameraViewMatrix,
-  modelNormalMatrix,
+  Fn, If, Loop, Break, attribute, storage, texture, uv, int, uint, float,
+  vec2, vec3, vec4, mix, clamp, smoothstep, step, mod, pow, dot, cross, atan,
+  asin, floor, min, max, length, normalize, dFdx, dFdy, positionLocal,
+  positionWorld, normalView, positionViewDirection, cameraViewMatrix,
+  modelNormalMatrix, modelWorldMatrixInverse,
 } from 'three/tsl';
+import type Node from 'three/src/nodes/core/Node.js';
+import { matRef } from '../tslCompat';
 import { TILE_ALLOC_SIZE, TILE_INTERIOR_SIZE } from './tileAtlasAllocator';
+import { evalOrbitalRingShadow } from '../splats/gslGlobeRingShadow';
+import { evalOrbitalCastCloudShadow } from './tslGlobeCloudField';
 import type { PlanetParams } from './planetParams';
 import type { PlanetVisualPalette } from './planetParamsBuilder';
 import {
@@ -82,19 +53,17 @@ import {
 
 const CITY_POOL_SLOTS = 64;
 const CITY_VEC4S_PER_SLOT = MAX_COLONY_CITIES * 4;
-const CITY_POOL_TOTAL_VEC4S = CITY_POOL_SLOTS * CITY_VEC4S_PER_SLOT;
 const cityPoolData = new Float32Array(CITY_POOL_SLOTS * MAX_COLONY_CITIES * CITY_POINT_FLOATS);
 const cityPoolAttr = new StorageBufferAttribute(cityPoolData, 4);
 const cityPoolFreeSlots: number[] = Array.from({ length: CITY_POOL_SLOTS }, (_, i) => CITY_POOL_SLOTS - 1 - i);
-const cityPoolStorageNode = storage(cityPoolAttr, 'vec4', CITY_POOL_TOTAL_VEC4S).toReadOnly();
+const cityPoolStorageNode = storage(cityPoolAttr, 'vec4').toReadOnly();
 
 const ROAD_POOL_SLOTS = 17;
 const ROAD_VEC4S_PER_SLOT = MAX_ROAD_SEGMENTS * 2;
-const ROAD_POOL_TOTAL_VEC4S = ROAD_POOL_SLOTS * ROAD_VEC4S_PER_SLOT;
 const roadPoolData = new Float32Array(ROAD_POOL_SLOTS * MAX_ROAD_SEGMENTS * ROAD_SEGMENT_FLOATS);
 const roadPoolAttr = new StorageBufferAttribute(roadPoolData, 4);
 const roadPoolFreeSlots: number[] = Array.from({ length: ROAD_POOL_SLOTS - 1 }, (_, i) => ROAD_POOL_SLOTS - 1 - i);
-const roadPoolStorageNode = storage(roadPoolAttr, 'vec4', ROAD_POOL_TOTAL_VEC4S).toReadOnly();
+const roadPoolStorageNode = storage(roadPoolAttr, 'vec4').toReadOnly();
 
 function queueBufferRange(attr: StorageBufferAttribute, start: number, count: number): void {
   if (count <= 0) return;
@@ -175,11 +144,17 @@ export interface TSLAtlasPlanetHandle {
     opacity: ValueRef<number>;
     simplified: ValueRef<number>;
     lightDir: ValueRef<THREE.Vector3>;
+    lightDir2: ValueRef<THREE.Vector3>;
+    starColor2: ValueRef<THREE.Vector3>;
+    ringShadowParams: ValueRef<THREE.Vector4>;
+    ringAxis: ValueRef<THREE.Vector3>;
     starColor: ValueRef<THREE.Color>;
     colonyIntensity: ValueRef<number>;
     cityColor: ValueRef<THREE.Color>;
     bumpScale: ValueRef<number>;
     time: ValueRef<number>;
+    cloudDriftY: ValueRef<number>;
+    cloudShadowEnabled: ValueRef<number>;
   };
   applyAtlasLayers: (
     layers: readonly [number, number, number, number, number, number],
@@ -205,16 +180,16 @@ function makePropRef<T>(ud: Record<string, unknown>, key: string): ValueRef<T> {
   };
 }
 
-const colorNodeCache = new WeakMap<THREE.DataArrayTexture, ReturnType<ReturnType<typeof Fn>>>();
+const colorNodeCache = new WeakMap<THREE.DataArrayTexture, Node<'vec4'>>();
 const albedoColorNodeCache = new WeakMap<
   THREE.DataArrayTexture,
-  WeakMap<THREE.Texture, ReturnType<ReturnType<typeof Fn>>>
+  WeakMap<THREE.Texture, Node<'vec4'>>
 >();
 
 function getSharedAtlasColorNode(
   atlasTexture: THREE.DataArrayTexture,
   customAlbedoTexture?: THREE.Texture | null
-) {
+): Node<'vec4'> {
   if (customAlbedoTexture) {
     let perAtlas = albedoColorNodeCache.get(atlasTexture);
     if (perAtlas?.has(customAlbedoTexture)) return perAtlas.get(customAlbedoTexture)!;
@@ -236,46 +211,55 @@ function getSharedAtlasColorNode(
 function buildAtlasColorNode(
   atlasTexture: THREE.DataArrayTexture,
   customAlbedoTexture: THREE.Texture | null
-) {
+): Node<'vec4'> {
   const node = Fn(() => {
-    const uLayers0 = materialReference('userData.layers0', 'vec4');
-    const uLayers1 = materialReference('userData.layers1', 'vec4');
-    const uDisplayLayer = materialReference('userData.displayLayer', 'uint');
-    const uCloudCoverage = materialReference('userData.cloudCoverage', 'float');
-    const uOverlayFlags = materialReference('userData.overlayFlags', 'uint');
-    const uHasAtlas = materialReference('userData.hasAtlas', 'float');
-    const uOpacity = materialReference('userData.opacity', 'float');
-    const uSimplified = materialReference('userData.simplified', 'float');
-    const uLightDir = materialReference('userData.lightDir', 'vec3');
-    const uStarColor = materialReference('userData.starColor', 'color');
-    const uBaseColor = materialReference('userData.baseColor', 'color');
-    const uOceanDeep = materialReference('userData.oceanDeep', 'color');
-    const uOceanShallow = materialReference('userData.oceanShallow', 'color');
-    const uLandLow = materialReference('userData.landLow', 'color');
-    const uLandHigh = materialReference('userData.landHigh', 'color');
-    const uFlora = materialReference('userData.flora', 'color');
-    const uIce = materialReference('userData.ice', 'color');
-    const uCloud = materialReference('userData.cloud', 'color');
-    const uAtmo = materialReference('userData.atmo', 'color');
-    const uAtmoOpacity = materialReference('userData.atmoOpacity', 'float');
-    const uSeaLevel = materialReference('userData.seaLevel', 'float');
-    const uFreezingK = materialReference('userData.freezingK', 'float');
-    const uHasBiosphere = materialReference('userData.hasBiosphere', 'float');
-    const uHasLiquid = materialReference('userData.hasLiquid', 'float');
-    const uIsMolten = materialReference('userData.isMolten', 'float');
-    const uIsNoSurface = materialReference('userData.isNoSurface', 'float');
-    const uColonyIntensity = materialReference('userData.colonyIntensity', 'float');
-    const uCityColor = materialReference('userData.cityColor', 'color');
-    const uCityCount = materialReference('userData.cityCount', 'uint');
-    const uCityOffset = materialReference('userData.cityOffset', 'uint');
-    const uRoadPoolOffset = materialReference('userData.roadPoolOffset', 'uint');
-    const uCityFloatingMode = materialReference('userData.cityFloatingMode', 'float');
-    const uPlanetSeedF = materialReference('userData.planetSeedF', 'float');
-    const uPopFactor = materialReference('userData.popFactor', 'float');
-    const uMineDensity = materialReference('userData.mineDensity', 'float');
-    const uBumpScale = materialReference('userData.bumpScale', 'float');
-    const uIsWorldLight = materialReference('userData.isWorldLight', 'float');
-    const uSurfaceCloudMix = materialReference('userData.surfaceCloudMix', 'float');
+    const uLayers0 = matRef('userData.layers0', 'vec4');
+    const uLayers1 = matRef('userData.layers1', 'vec4');
+    const uDisplayLayer = matRef('userData.displayLayer', 'uint');
+    const uCloudCoverage = matRef('userData.cloudCoverage', 'float');
+    const uOverlayFlags = matRef('userData.overlayFlags', 'uint');
+    const uHasAtlas = matRef('userData.hasAtlas', 'float');
+    const uOpacity = matRef('userData.opacity', 'float');
+    const uSimplified = matRef('userData.simplified', 'float');
+    const uLightDir = matRef('userData.lightDir', 'vec3');
+    const uLightDir2 = matRef('userData.lightDir2', 'vec3');
+    const uStarColor2 = matRef('userData.starColor2', 'vec3');
+    const uRingShadowParams = matRef('userData.ringShadowParams', 'vec4');
+    const uRingAxis = matRef('userData.ringAxis', 'vec3');
+    const uStarColor = matRef('userData.starColor', 'color');
+    const uBaseColor = matRef('userData.baseColor', 'color');
+    const uOceanDeep = matRef('userData.oceanDeep', 'color');
+    const uOceanShallow = matRef('userData.oceanShallow', 'color');
+    const uLandLow = matRef('userData.landLow', 'color');
+    const uLandHigh = matRef('userData.landHigh', 'color');
+    const uFlora = matRef('userData.flora', 'color');
+    const uIce = matRef('userData.ice', 'color');
+    const uCloud = matRef('userData.cloud', 'color');
+    const uAtmo = matRef('userData.atmo', 'color');
+    const uAtmoOpacity = matRef('userData.atmoOpacity', 'float');
+    const uSeaLevel = matRef('userData.seaLevel', 'float');
+    const uFreezingK = matRef('userData.freezingK', 'float');
+    const uHasBiosphere = matRef('userData.hasBiosphere', 'float');
+    const uHasLiquid = matRef('userData.hasLiquid', 'float');
+    const uIsMolten = matRef('userData.isMolten', 'float');
+    const uIsNoSurface = matRef('userData.isNoSurface', 'float');
+    const uColonyIntensity = matRef('userData.colonyIntensity', 'float');
+    const uCityColor = matRef('userData.cityColor', 'color');
+    const uCityCount = matRef('userData.cityCount', 'uint');
+    const uCityOffset = matRef('userData.cityOffset', 'uint');
+    const uRoadPoolOffset = matRef('userData.roadPoolOffset', 'uint');
+    const uCityFloatingMode = matRef('userData.cityFloatingMode', 'float');
+    const uPlanetSeedF = matRef('userData.planetSeedF', 'float');
+    const uPopFactor = matRef('userData.popFactor', 'float');
+    const uMineDensity = matRef('userData.mineDensity', 'float');
+    const uBumpScale = matRef('userData.bumpScale', 'float');
+    const uIsWorldLight = matRef('userData.isWorldLight', 'float');
+    const uSurfaceCloudMix = matRef('userData.surfaceCloudMix', 'float');
+    const uTime = matRef('userData.time', 'float');
+    const uCloudDriftY = matRef('userData.cloudDriftY', 'float');
+    const uCloudBandFactor = matRef('userData.cloudBandFactor', 'float');
+    const uCloudShadowEnabled = matRef('userData.cloudShadowEnabled', 'float');
+    const uCloudIsLocked = matRef('userData.cloudIsLocked', 'float');
 
     // Select cube-sphere atlas layer (0..5)
     const faceId = attribute('aFace', 'float');
@@ -368,7 +352,7 @@ function buildAtlasColorNode(
           })
         );
         if (customAlbedoTexture) {
-          const eqLon = atan2(p.x, p.z);
+          const eqLon = atan(p.x, p.z);
           const eqLat = asin(clamp(p.y, -1.0, 1.0));
           const eqU = eqLon.div(6.283185307).add(0.5);
           const eqV = clamp(eqLat.div(3.141592653).add(0.5), 0.001, 0.999);
@@ -399,8 +383,8 @@ function buildAtlasColorNode(
             .and(uIsMolten.lessThan(0.5)),
           () => {
             const roadHdr = roadPoolStorageNode.element(uRoadPoolOffset);
-            const interCnt = min(uint(max(float(0.0), roadHdr.x).add(0.5)), uint(MAX_INTER_CITY_ROADS));
-            const totalCnt = min(uint(max(float(0.0), roadHdr.y).add(0.5)), uint(MAX_ROAD_SEGMENTS - 1));
+            const interCnt = uint(min(max(float(0.0), roadHdr.x).add(0.5), float(MAX_INTER_CITY_ROADS)));
+            const totalCnt = uint(min(max(float(0.0), roadHdr.y).add(0.5), float(MAX_ROAD_SEGMENTS - 1)));
             const hwMinW = clamp(pxFoot.mul(1.15), 0.00025, 0.0055).toVar();
             const stMinW = clamp(pxFoot.mul(0.72), 0.00016, 0.0032).toVar();
             const hwSurf = vec4(isFlatF, isIceF, isOceanF, 0.0).toVar();
@@ -481,7 +465,7 @@ function buildAtlasColorNode(
                   .and(length(p.sub(dirAndCore.xyz)).lessThan(radiiAndMeta.x.mul(1.45))),
                 () => {
                   const rOffU = uint(rOffF.add(0.5));
-                  const rCntU = min(uint(rCntF.add(0.5)), uint(128));
+                  const rCntU = uint(min(rCntF.add(0.5), float(128)));
                   Loop({ start: uint(0), end: uint(128), type: 'uint', condition: '<' }, ({ i: li }) => {
                     const localIdx = uint(li);
                     const segRel = rOffU.add(localIdx);
@@ -571,13 +555,24 @@ function buildAtlasColorNode(
         const cloudShadeCol = vec3(uCloud).mul(mix(stormTopTone, shroudTone, shroudW));
         const shadowedBiome = biomeCol.mul(float(1.0).sub(cloudAlpha.mul(float(1.0).sub(shroudW)).mul(0.18)));
         const surfCol = mix(shadowedBiome, cloudShadeCol, cloudAlpha);
+        const worldP = normalize(modelNormalMatrix.mul(p));
+        const worldL = normalize(mix(uLightDir, uLightDir.sub(positionWorld), uIsWorldLight));
+        const localL = normalize(modelWorldMatrixInverse.mul(vec4(worldL, 0.0)).xyz);
+        const ringTrans = evalOrbitalRingShadow(worldP, worldL, uRingAxis, uRingShadowParams);
+        const cloudShad = evalOrbitalCastCloudShadow({
+          atlasTexture, localDir: p, localL, rawNdl: geomNdl, uLayers0, uLayers1, hasAtlas: uHasAtlas,
+          cloudCoverage: uCloudCoverage, bandFactor: uCloudBandFactor, seedShift: uPlanetSeedF.mul(0.013),
+          timeSec: uTime, cloudDriftY: uCloudDriftY, isLocked: uCloudIsLocked, isNoSurface: uIsNoSurface,
+          shadowEnabled: uCloudShadowEnabled, seaLevel: uSeaLevel, hasLiquid: uHasLiquid,
+        });
+        const effTrans = ringTrans.mul(cloudShad);
         ndl.assign(max(float(0.0), dot(N, L)));
         const dayGate = smoothstep(-0.04, 0.14, geomNdl);
         const H = normalize(L.add(V));
         const solarMask = max(float(0.0), ruralEnc.sub(4.0)).mul(step(4.05, ruralEnc));
         const spec = oceanMask.mul(float(1.0).sub(cloudAlpha)).mul(float(1.0).sub(seaIceMask))
-          .mul(float(1.0).sub(uIsMolten)).mul(pow(max(float(0.0), dot(N, H)), 36.0)).mul(0.65).mul(ndl).mul(dayGate)
-          .add(solarMask.mul(float(1.0).sub(cloudAlpha)).mul(pow(max(float(0.0), dot(N, H)), 56.0)).mul(0.85).mul(ndl).mul(dayGate));
+          .mul(float(1.0).sub(uIsMolten)).mul(pow(max(float(0.0), dot(N, H)), 36.0)).mul(0.65).mul(ndl).mul(dayGate).mul(effTrans)
+          .add(solarMask.mul(float(1.0).sub(cloudAlpha)).mul(pow(max(float(0.0), dot(N, H)), 56.0)).mul(0.85).mul(ndl).mul(dayGate).mul(effTrans));
 
         const em = vec3(0.0).toVar();
         If(uIsMolten.greaterThan(0.5), () => {
@@ -596,7 +591,17 @@ function buildAtlasColorNode(
             cfg4: vec4(uColonyIntensity, smoothstep(0.12, -0.22, geomNdl), uPlanetSeedF, ruralEnc),
           })
         );
-        outRgb.assign(surfCol.mul(float(0.03).add(ndl.mul(1.26))).mul(starTint).add(vec3(spec)).add(em));
+        const geomNdl2 = dot(geomN, normalize(cameraViewMatrix.mul(vec4(uLightDir2, 0.0)).xyz));
+        const L2 = normalize(cameraViewMatrix.mul(vec4(uLightDir2, 0.0)).xyz);
+        const ndl2 = max(float(0.0), dot(N, L2));
+        const H2 = normalize(L2.add(V));
+        const spec2 = oceanMask.mul(float(1.0).sub(cloudAlpha)).mul(float(1.0).sub(seaIceMask))
+          .mul(float(1.0).sub(uIsMolten)).mul(pow(max(float(0.0), dot(N, H2)), 36.0)).mul(0.55).mul(ndl2);
+        const rim2 = pow(float(1.0).sub(max(float(0.0), dot(geomN, V))), 3.4)
+          .mul(uAtmoOpacity).mul(0.42).mul(smoothstep(-0.22, 0.45, geomNdl2));
+        const compLit = surfCol.mul(ndl2.mul(1.12)).mul(uStarColor2)
+          .add(uStarColor2.mul(spec2)).add(vec3(uAtmo).mul(uStarColor2).mul(rim2));
+        outRgb.assign(surfCol.mul(float(0.03).add(ndl.mul(1.26).mul(effTrans))).mul(starTint).add(vec3(spec)).add(em).add(compLit));
       }).ElseIf(uDisplayLayer.equal(uint(1)), () => {
         outRgb.assign(biomeCol.mul(float(0.62).add(max(float(0.0), geomNdl).mul(0.42))));
       }).Else(() => {
@@ -604,7 +609,10 @@ function buildAtlasColorNode(
         outRgb.assign(diagCol.mul(float(0.62).add(max(float(0.0), geomNdl).mul(0.42))));
       });
     }).Else(() => {
-      outRgb.assign(vec3(uBaseColor).mul(float(0.03).add(ndl.mul(1.26))).mul(starTint));
+      const L2s = normalize(cameraViewMatrix.mul(vec4(uLightDir2, 0.0)).xyz);
+      const ndl2s = max(float(0.0), dot(geomN, L2s));
+      outRgb.assign(vec3(uBaseColor).mul(float(0.03).add(ndl.mul(1.26))).mul(starTint)
+        .add(vec3(uBaseColor).mul(ndl2s.mul(1.12)).mul(uStarColor2)));
     });
 
     const finalRgb = wgslApplyOverlays({ rgb: outRgb, baseUv, p, flagsF: float(uOverlayFlags) });
@@ -636,6 +644,10 @@ export function createTSLAtlasPlanetMaterial(
   ud.simplified =
     typeof options.simplified === 'boolean' ? (options.simplified ? 1.0 : 0.0) : (options.simplified ?? 0.0);
   ud.lightDir = options.lightDir?.clone() ?? new THREE.Vector3(1, 0.2, 0).normalize();
+  ud.lightDir2 = new THREE.Vector3(0, 1, 0);
+  ud.starColor2 = new THREE.Vector3(0, 0, 0);
+  ud.ringShadowParams = new THREE.Vector4(0, 0, 0, 0);
+  ud.ringAxis = new THREE.Vector3(0, 1, 0);
   ud.starColor = new THREE.Color(options.starColorHex || pal?.starColorHex || '#fff4e6');
   ud.baseColor = new THREE.Color(options.baseColorHex || pal?.landLowHex || '#64748b');
   ud.oceanDeep = new THREE.Color(pal?.oceanDeepHex || '#072452');
@@ -649,7 +661,7 @@ export function createTSLAtlasPlanetMaterial(
   ud.atmoOpacity = pal?.atmosphereOpacity ?? 0.3;
   ud.seaLevel = params?.seaLevel ?? 0.48;
   ud.freezingK = pal?.freezingPointK ?? 273.15;
-  ud.hasBiosphere = pal?.hasBiosphere ? 1.0 : 0.0;
+  ud.hasBiosphere = pal?.hasTerrestrialFlora ? 1.0 : 0.0;
   ud.hasLiquid = pal?.hasLiquid ? 1.0 : 0.0;
   ud.isMolten = pal?.isMolten ? 1.0 : 0.0;
   ud.isNoSurface = pal?.isNoSurface ? 1.0 : 0.0;
@@ -668,6 +680,10 @@ export function createTSLAtlasPlanetMaterial(
   ud.isWorldLight = options.isWorldLight ? 1.0 : 0.0;
   ud.surfaceCloudMix = options.renderSurfaceClouds ? 1.0 : 0.0;
   ud.time = 0.0;
+  ud.cloudDriftY = 0.0;
+  ud.cloudBandFactor = clampNum(((params?.rotationBands ?? 3.0) - 1) / 8, 0, 1);
+  ud.cloudShadowEnabled = 0.0;
+  ud.cloudIsLocked = (params?.rotationBands ?? 3.0) <= 0.25 ? 1.0 : 0.0;
 
   material.colorNode = getSharedAtlasColorNode(options.atlasTexture, options.customAlbedoTexture);
 
@@ -686,11 +702,13 @@ export function createTSLAtlasPlanetMaterial(
     ud.atmoOpacity = nextPal.atmosphereOpacity;
     ud.seaLevel = nextParams.seaLevel;
     ud.freezingK = nextPal.freezingPointK;
-    ud.hasBiosphere = nextPal.hasBiosphere ? 1.0 : 0.0;
+    ud.hasBiosphere = nextPal.hasTerrestrialFlora ? 1.0 : 0.0;
     ud.hasLiquid = nextPal.hasLiquid ? 1.0 : 0.0;
     ud.isMolten = nextPal.isMolten ? 1.0 : 0.0;
     ud.isNoSurface = nextPal.isNoSurface ? 1.0 : 0.0;
     ud.planetSeedF = (nextParams.planetSeed & 0xfff) * 1.0;
+    ud.cloudBandFactor = clampNum((nextParams.rotationBands - 1) / 8, 0, 1);
+    ud.cloudIsLocked = nextParams.rotationBands <= 0.25 ? 1.0 : 0.0;
     ud.hasAtlas = 1.0;
   };
 
@@ -735,11 +753,17 @@ export function createTSLAtlasPlanetMaterial(
       opacity: makePropRef<number>(ud, 'opacity'),
       simplified: makePropRef<number>(ud, 'simplified'),
       lightDir: makePropRef<THREE.Vector3>(ud, 'lightDir'),
+      lightDir2: makePropRef<THREE.Vector3>(ud, 'lightDir2'),
+      starColor2: makePropRef<THREE.Vector3>(ud, 'starColor2'),
+      ringShadowParams: makePropRef<THREE.Vector4>(ud, 'ringShadowParams'),
+      ringAxis: makePropRef<THREE.Vector3>(ud, 'ringAxis'),
       starColor: makePropRef<THREE.Color>(ud, 'starColor'),
       colonyIntensity: makePropRef<number>(ud, 'colonyIntensity'),
       cityColor: makePropRef<THREE.Color>(ud, 'cityColor'),
       bumpScale: makePropRef<number>(ud, 'bumpScale'),
       time: makePropRef<number>(ud, 'time'),
+      cloudDriftY: makePropRef<number>(ud, 'cloudDriftY'),
+      cloudShadowEnabled: makePropRef<number>(ud, 'cloudShadowEnabled'),
     },
     applyAtlasLayers,
     applyCitySites,

@@ -28,7 +28,6 @@ import {
   floor,
   int,
   length,
-  materialReference,
   max,
   mix,
   normalView,
@@ -43,8 +42,9 @@ import {
   uv,
   vec3,
   vec4,
-  wgslFn,
 } from 'three/tsl';
+import type Node from 'three/src/nodes/core/Node.js';
+import { matRef, typedWgslFn } from '../tslCompat';
 import { TILE_ALLOC_SIZE, TILE_INTERIOR_SIZE } from './tileAtlasAllocator';
 import { wgslEvalTileRural } from './tslVoronoiRuralWgsl';
 
@@ -100,12 +100,11 @@ const VEC4S_PER_SITE = 2; // [dir.xyz, isOcean], [rgb, state + ruralKind * 4]
 const FLOATS_PER_SITE = VEC4S_PER_SITE * 4;
 const SLOT_VEC4S = MAX_VORONOI_SITES * VEC4S_PER_SITE;
 const SLOT_FLOATS = MAX_VORONOI_SITES * FLOATS_PER_SITE;
-const TOTAL_VEC4S = POOL_SLOTS * SLOT_VEC4S;
 
 const voronoiPoolData = new Float32Array(POOL_SLOTS * SLOT_FLOATS);
 const voronoiPoolAttr = new StorageBufferAttribute(voronoiPoolData, 4);
 const voronoiPoolFreeSlots: number[] = Array.from({ length: POOL_SLOTS }, (_, i) => POOL_SLOTS - 1 - i);
-const voronoiPoolStorageNode = storage(voronoiPoolAttr, 'vec4', TOTAL_VEC4S).toReadOnly();
+const voronoiPoolStorageNode = storage(voronoiPoolAttr, 'vec4').toReadOnly();
 
 function queuePoolRange(): void {
   voronoiPoolAttr.clearUpdateRanges();
@@ -136,18 +135,18 @@ function hexToRgb01(hex: string): [number, number, number] {
   return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
 }
 
-const borderNodeCache = new WeakMap<THREE.DataArrayTexture, ReturnType<ReturnType<typeof Fn>>>();
-let noAtlasBorderNode: ReturnType<ReturnType<typeof Fn>> | null = null;
+const borderNodeCache = new WeakMap<THREE.DataArrayTexture, Node<'vec4'>>();
+let noAtlasBorderNode: Node<'vec4'> | null = null;
 
-const ruralNodeCache = new WeakMap<THREE.DataArrayTexture, ReturnType<ReturnType<typeof Fn>>>();
-let noAtlasRuralNode: ReturnType<ReturnType<typeof Fn>> | null = null;
+const ruralNodeCache = new WeakMap<THREE.DataArrayTexture, Node<'vec4'>>();
+let noAtlasRuralNode: Node<'vec4'> | null = null;
 
 /**
  * Native WGSL water-barrier landmass classifier matching `getEarthLandmassIdAtLatLon`
  * in `src/game/sim/earthLandMask.ts` verbatim (13 landmasses, Red Sea / Med / Channel /
  * Korea Strait / South China Sea / Singapore Strait / Caribbean barriers).
  */
-const wgslEvalEarthLandmass = wgslFn(`
+const wgslEvalEarthLandmass = typedWgslFn<'float'>(`
   fn evalEarthLandmass(p: vec3<f32>, pixelIsOcean: f32, useEarthRegions: f32) -> f32 {
     if (useEarthRegions < 0.5) {
       return pixelIsOcean;
@@ -191,16 +190,16 @@ function buildPixelRegionNode(p: any, pixelIsOcean: any, uUseEarthRegions: any) 
   });
 }
 
-function buildVoronoiBorderColorNode(atlasTexture: THREE.DataArrayTexture | null) {
+function buildVoronoiBorderColorNode(atlasTexture: THREE.DataArrayTexture | null): Node<'vec4'> {
   return Fn(() => {
-    const uLayers0 = materialReference('userData.layers0', 'vec4');
-    const uLayers1 = materialReference('userData.layers1', 'vec4');
-    const uSeaLevel = materialReference('userData.seaLevel', 'float');
-    const uHasOcean = materialReference('userData.hasOcean', 'float');
-    const uHasAtlas = materialReference('userData.hasAtlas', 'float');
-    const uUseEarthRegions = materialReference('userData.useEarthRegions', 'float');
-    const uSiteCount = materialReference('userData.siteCount', 'uint');
-    const uPoolOffset = materialReference('userData.poolOffset', 'uint');
+    const uLayers0 = matRef('userData.layers0', 'vec4');
+    const uLayers1 = matRef('userData.layers1', 'vec4');
+    const uSeaLevel = matRef('userData.seaLevel', 'float');
+    const uHasOcean = matRef('userData.hasOcean', 'float');
+    const uHasAtlas = matRef('userData.hasAtlas', 'float');
+    const uUseEarthRegions = matRef('userData.useEarthRegions', 'float');
+    const uSiteCount = matRef('userData.siteCount', 'uint');
+    const uPoolOffset = matRef('userData.poolOffset', 'uint');
 
     const p = normalize(positionLocal).toVar();
     // Compute screen-space derivatives in top-level uniform control flow (WGSL rule).
@@ -319,19 +318,19 @@ function buildVoronoiBorderColorNode(atlasTexture: THREE.DataArrayTexture | null
   })();
 }
 
-function buildVoronoiRuralColorNode(atlasTexture: THREE.DataArrayTexture | null) {
+function buildVoronoiRuralColorNode(atlasTexture: THREE.DataArrayTexture | null): Node<'vec4'> {
   return Fn(() => {
-    const uLayers0 = materialReference('userData.layers0', 'vec4');
-    const uLayers1 = materialReference('userData.layers1', 'vec4');
-    const uSeaLevel = materialReference('userData.seaLevel', 'float');
-    const uHasOcean = materialReference('userData.hasOcean', 'float');
-    const uHasAtlas = materialReference('userData.hasAtlas', 'float');
-    const uUseEarthRegions = materialReference('userData.useEarthRegions', 'float');
-    const uSiteCount = materialReference('userData.siteCount', 'uint');
-    const uPoolOffset = materialReference('userData.poolOffset', 'uint');
-    const uLightDir = materialReference('userData.lightDir', 'vec3');
-    const uDisplayLayer = materialReference('userData.displayLayer', 'float');
-    const uPlanetSeedF = materialReference('userData.planetSeedF', 'float');
+    const uLayers0 = matRef('userData.layers0', 'vec4');
+    const uLayers1 = matRef('userData.layers1', 'vec4');
+    const uSeaLevel = matRef('userData.seaLevel', 'float');
+    const uHasOcean = matRef('userData.hasOcean', 'float');
+    const uHasAtlas = matRef('userData.hasAtlas', 'float');
+    const uUseEarthRegions = matRef('userData.useEarthRegions', 'float');
+    const uSiteCount = matRef('userData.siteCount', 'uint');
+    const uPoolOffset = matRef('userData.poolOffset', 'uint');
+    const uLightDir = matRef('userData.lightDir', 'vec3');
+    const uDisplayLayer = matRef('userData.displayLayer', 'float');
+    const uPlanetSeedF = matRef('userData.planetSeedF', 'float');
 
     const p = normalize(positionLocal).toVar();
     const pxFoot = max(max(length(dFdx(p)), length(dFdy(p))), float(0.00012)).toVar();
