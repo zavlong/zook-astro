@@ -531,7 +531,7 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
         let dtBase = select(vec3<f32>(0.24, 0.26, 0.31), vec3<f32>(0.54, 0.50, 0.40), isCloudCityMode);
         cityUrbCol = mix(dtBase * (0.86 + 0.28 * lotNoise), u.colonyColor.rgb, 0.12);
         cityGroundMask = max(coreT, 0.82) * 0.92;
-        cityNightGlow = u.colonyColor.rgb * u.colonyMeta.x * (0.75 + 0.65 * bestCore) * nightW * 0.72;
+        cityNightGlow = u.colonyColor.rgb * u.colonyMeta.x * (0.04 + 0.05 * bestCore) * nightW;
         if (bestDome > 0.08) {
           cityUrbCol = mix(cityUrbCol, vec3<f32>(0.52, 0.90, 1.0), clamp(bestDome * 0.14 + bestDomeRing * 0.72, 0.0, 0.80));
           cityNightGlow = cityNightGlow + vec3<f32>(0.35, 0.88, 1.0) * bestDomeRing * 0.42 * nightW;
@@ -541,7 +541,7 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
         cityUrbCol = mix(subBase * (0.88 + 0.24 * lotNoise), u.colonyColor.rgb, 0.06);
         cityGroundMask = subT * select(0.50, 0.82, isCloudCityMode);
         let speckle = citySuburbSpeckle(dCity, seed);
-        cityNightGlow = u.colonyColor.rgb * u.colonyMeta.x * 0.32 * subT * speckle * nightW;
+        cityNightGlow = u.colonyColor.rgb * u.colonyMeta.x * 0.04 * subT * speckle * nightW;
       }
       landCol = mix(landCol, cityUrbCol, cityGroundMask);
     } else if (bestSpaceport > 0.35) {
@@ -923,9 +923,12 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
     biomeCol = mix(biomeCol, roadAlb, rBlend);
     matRough = mix(matRough, rRough, rBlend);
     matSpec = mix(matSpec, rSpec, rBlend);
-    // Strict nightW gating: crisp dark asphalt in daylight, subtle guides only at dusk/night!
+    // Strict nightW gating: crisp dark charcoal asphalt with discrete warm curb streetlamp pools at night!
     if (nightW > 0.01) {
-      cityNightGlow = max(cityNightGlow, rGlowCol * (roadMask * 0.18 + paintMask * 0.48) * u.colonyMeta.x * nightW);
+      let lampPool = pow(0.5 + 0.5 * cos(roadAlongM * 0.24), 12.0) * smoothstep(carriageHalfM * 0.70, curbOuterM, roadDistM) * select(0.0, 1.0, isSurfaceRoad);
+      let lampCol = mix(vec3<f32>(1.0, 0.72, 0.34), vec3<f32>(0.84, 0.92, 1.0), clamp(u.colonyStyle.y, 0.0, 1.0) * 0.55);
+      let hdrRoadGlow = rGlowCol * (roadMask * 0.02 + paintMask * 0.26) + lampCol * (lampPool * 0.72);
+      cityNightGlow = max(cityNightGlow, hdrRoadGlow * u.colonyMeta.x * nightW);
     }
     cityGroundMask = max(cityGroundMask, rBlend);
   }
@@ -1149,7 +1152,7 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
   let specFres = pow(1.0 - max(0.0, dot(N_eff, V)), 4.0) * matSpec * (1.0 - submergedMask) * isSatLayer;
   let iblSpec = envSampleSpecularIbl(reflect(-V, N_eff), matRough) * specFres * 0.42;
   let secL = envEvalSecondaryLights(N_eff, V, matRough, matSpec, 0.0, 1.0);
-  var lit = biomeCol * pbrAO * (iblDiff + aurTop + secL.diff + starTint * ndlEff * 1.24 * sunVis * envSunTransmittance() * csmShad) + (starTint * (specTerm + matSpark * sunVis + grazingSheen) * csmShad + secL.spec) + iblSpec + aurRim + cityNightGlow;
+  var lit = biomeCol * pbrAO * (iblDiff + aurTop + secL.diff + starTint * ndlEff * 1.24 * sunVis * envSunTransmittance() * csmShad) + (starTint * (specTerm + matSpark * sunVis + grazingSheen) * csmShad + secL.spec) + iblSpec + aurRim;
 
   // Subtle underwater sunlight caustics across shallow ocean floors
   let isUnderwater = hasOceanNow > 0.5 && u.cameraMeta.x < 0.0;
@@ -1170,7 +1173,8 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
     lit = max(lit, magmaCol * lavaGlow);
   }
 
-  lit = lit / (vec3<f32>(0.88) + lit * 0.32);
+  // Keep subtle HDR city night glow/streetlamps UN-CRUSHED (capped safely so streets stay moody dark asphalt!)
+  lit = lit / (vec3<f32>(0.88) + lit * 0.32) + min(cityNightGlow, vec3<f32>(2.4));
 
   if (isUnderwater) {
     let subDepth = clamp(-u.cameraMeta.x / 180.0, 0.0, 1.0);

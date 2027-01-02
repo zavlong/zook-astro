@@ -2383,6 +2383,7 @@ export const TerrainViewportCanvas = React.forwardRef<
           sunInFront && underwaterDepthM <= 0.1
             ? clamp((sunLookDot - 0.15) / 0.75, 0, 1) * sunDay * clamp(localSkyOpacity * 0.85 + 0.15, 0, 1)
             : 0;
+        const nightBloomBoost = 1 - sunDay;
         encodeHdrPostPasses(
           g.ctx.device,
           enc,
@@ -2393,6 +2394,9 @@ export const TerrainViewportCanvas = React.forwardRef<
             sunScreenNdc: [sunNdcX, sunNdcY],
             sunShaftStrength,
             starTintRgb: hexToRgb01(p.palette.starColorHex),
+            threshold: 0.96 - nightBloomBoost * 0.08,
+            knee: 0.48,
+            bloomStrength: 0.32 + nightBloomBoost * 0.16,
             exposure: exposureGain,
           }
         );

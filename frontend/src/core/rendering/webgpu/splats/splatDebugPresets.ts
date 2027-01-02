@@ -121,7 +121,10 @@ export function makeWorld(opts: MakeWorldOptions): SplatPresetWorld {
     iceFrac,
     gasFrac,
     rockFrac,
-    moons: [],
+    moons:
+      id === 'earth' || id === 'ocean' || id === 'storm' || id === 'aurora'
+        ? [{ id: 'luna', name: 'Luna', radiusKm: 1737, a_Rp: 52, massEarth: 0.0123 }]
+        : [],
     rings: false,
     axialTiltDeg,
     rotationHours,

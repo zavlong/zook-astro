@@ -95,21 +95,31 @@ fn cs_bake_sky_ibl(@builtin(global_invocation_id) gid: vec3<u32>) {
     let blend = clamp(atmo * (0.28 + 0.72 * max(dayF, twiF * 0.75)), 0.0, 0.985);
     sky = mix(sky, atmoCol, blend);
 
-    // Subtle soft cloud-deck ambient lift for overcast worlds
+    // High-contrast sunlit cloud streaks & horizon glow band for crisp mirror reflections on glass skyscrapers
     let cov = clamp(iblU.skyHorizon.w, 0.0, 1.0);
-    if (cov > 0.05 && elev > 0.0) {
-      let cCol = mix(vec3<f32>(0.08, 0.10, 0.14), mix(starSoft * 0.88, duskHor * 0.75, twiF * 0.5), dayF) * sunTrans;
-      sky = mix(sky, cCol, cov * 0.28 * smoothstep(0.0, 0.25, elev));
+    if (elev > 0.015) {
+      let cProj = ray.xz / max(0.12, elev + 0.16);
+      let cWave = sin(cProj.x * 1.45 + cProj.y * 0.72 + iblU.sunDir.w * 0.012) * 0.5
+        + cos(cProj.y * 2.15 - cProj.x * 0.85) * 0.32
+        + sin((cProj.x + cProj.y) * 3.4) * 0.18;
+      let cBand = smoothstep(-0.08, 0.56, cWave) * smoothstep(0.02, 0.16, elev) * (1.0 - smoothstep(0.50, 0.86, elev));
+      let cWeight = clamp(0.16 + cov * 0.52, 0.12, 0.68) * cBand;
+      let cSunLit = 0.72 + 0.95 * pow(max(0.0, dot(ray, l)), 3.0);
+      let cCol = mix(vec3<f32>(0.06, 0.08, 0.12), mix(starSoft * cSunLit * 1.18, duskHor * 1.05, twiF * 0.55), dayF) * sunTrans;
+      sky = mix(sky, cCol, cWeight);
+      // Crisp bright horizon reflection rim band (makes glass curtain walls read unmistakably as sky vs ground)
+      let horBand = exp(-pow(elev * 7.8, 2.0)) * (0.28 + 0.62 * dayF) * sunTrans;
+      sky = sky + mix(vec3<f32>(0.10, 0.14, 0.22), dayHor * 1.25, dayF) * horBand * 0.45;
     }
 
     let mu = max(0.0, dot(ray, l));
-    let mie = (pow(mu, mix(11.0, 3.4, atmoDens)) * (0.38 + twiF * 0.85) + pow(mu, 2.2) * 0.18) * atmo * (0.35 + 0.65 * dayF);
-    let mieTint = mix(starSoft, vec3<f32>(1.45, 0.78, 0.36) * starSoft, twiF * 0.72);
+    let mie = (pow(mu, mix(11.0, 3.4, atmoDens)) * (0.42 + twiF * 0.90) + pow(mu, 2.2) * 0.22) * atmo * (0.35 + 0.65 * dayF);
+    let mieTint = mix(starSoft, vec3<f32>(1.48, 0.80, 0.38) * starSoft, twiF * 0.72);
     sky = sky + mieTint * (mie * sunTrans);
   }
 
   let mu0 = max(0.0, dot(ray, l));
-  sky = sky + starSoft * (pow(mu0, mix(135.0, 24.0, atmoDens)) * 1.15 * sunTrans * smoothstep(-0.06, 0.04, elev));
+  sky = sky + starSoft * ((pow(mu0, mix(140.0, 26.0, atmoDens)) * 4.2 + pow(mu0, 18.0) * 0.85) * sunTrans * smoothstep(-0.06, 0.04, elev));
 
   // Companion stars (binary / trinary)
   sky = sky + evalOneStarSky(ray, iblU.star2Dir.xyz, iblU.star2Col.rgb, iblU.star2Col.w, atmo, atmoDens);
@@ -119,24 +129,24 @@ fn cs_bake_sky_ibl(@builtin(global_invocation_id) gid: vec3<u32>) {
   if (iblU.auroraLight.w > 0.01 && elev > 0.0) {
     let aDir = normalize(iblU.auroraDir.xyz + vec3<f32>(0.0, 1e-5, 0.0));
     let aAlign = 0.28 + 0.72 * pow(max(0.0, dot(ray, aDir)), 2.2);
-    sky = sky + iblU.auroraLight.rgb * (aAlign * 0.35 * smoothstep(0.0, 0.22, elev));
+    sky = sky + iblU.auroraLight.rgb * (aAlign * 0.42 * smoothstep(0.0, 0.22, elev));
   }
 
-  // Moon or host-planet disc glow
+  // Moon or host-planet HDR disc glow (visibly reflected in nighttime skyscraper glass!)
   let celAng = iblU.ringBounds.z;
   if (iblU.celestialCol.w > 0.005 && celAng > 0.004 && elev > -0.05) {
     let cDir = normalize(iblU.celestialDir.xyz + vec3<f32>(0.0, 1e-5, 0.0));
     let cd = dot(ray, cDir);
     let inDisc = smoothstep(cos(celAng) - 0.04, cos(celAng) + 0.02, cd);
-    let halo = pow(max(0.0, cd), 12.0) * 0.25;
-    sky = sky + iblU.celestialCol.rgb * ((inDisc * 0.95 + halo) * iblU.celestialCol.w * (0.45 + 0.55 * iblU.ringBounds.w));
+    let halo = pow(max(0.0, cd), 12.0) * 0.65;
+    sky = sky + iblU.celestialCol.rgb * ((inDisc * 2.4 + halo) * iblU.celestialCol.w * (0.45 + 0.55 * iblU.ringBounds.w));
   }
 
   // Arching planetary ring band contribution
   if (iblU.ringCol.w > 0.02 && elev > 0.02) {
     let rAxis = normalize(iblU.ringAxis.xyz + vec3<f32>(0.0, 1e-5, 0.0));
     let planeBand = exp(-pow(abs(dot(ray, rAxis)) * 7.5, 2.0));
-    sky = sky + iblU.ringCol.rgb * (planeBand * min(0.55, iblU.ringCol.w * 0.45) * smoothstep(0.02, 0.18, elev));
+    sky = sky + iblU.ringCol.rgb * (planeBand * min(0.75, iblU.ringCol.w * 0.60) * smoothstep(0.02, 0.18, elev));
   }
 
   // Sunlit lower-hemisphere ground bounce for realistic downward L2 SH irradiance
@@ -146,7 +156,7 @@ fn cs_bake_sky_ibl(@builtin(global_invocation_id) gid: vec3<u32>) {
     sky = mix(sky, gBounce, bT * 0.92);
   }
 
-  textureStore(iblOutTex, vec2<i32>(i32(gid.x), i32(gid.y)), i32(gid.z), vec4<f32>(clamp(sky, vec3<f32>(0.0), vec3<f32>(8.0)), 1.0));
+  textureStore(iblOutTex, vec2<i32>(i32(gid.x), i32(gid.y)), i32(gid.z), vec4<f32>(clamp(sky, vec3<f32>(0.0), vec3<f32>(14.0)), 1.0));
 }
 
 @compute @workgroup_size(8, 8, 1)
@@ -199,7 +209,7 @@ fn cs_integrate_sh_l2(@builtin(local_invocation_id) lid: vec3<u32>) {
     let d = iblFaceUvToDir(face, u, v);
     let tmp = 1.0 + su * su + tv * tv;
     let dOmega = (4.0 / (256.0 * tmp * sqrt(tmp)));
-    let col = clamp(textureSampleLevel(shSrcCube, shSampler, d, 2.0).rgb, vec3<f32>(0.0), vec3<f32>(8.0)) * dOmega;
+    let col = clamp(textureSampleLevel(shSrcCube, shSampler, d, 2.0).rgb, vec3<f32>(0.0), vec3<f32>(4.5)) * dOmega;
 
     // Cosine-lobe convolved L2 irradiance SH factors (A_0 = pi, A_1 = 2*pi/3, A_2 = pi/4)
     acc[0] = acc[0] + col * (0.8862269);

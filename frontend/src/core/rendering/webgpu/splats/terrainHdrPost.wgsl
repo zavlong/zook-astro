@@ -3,12 +3,13 @@
 // Fullscreen-triangle post pipeline:
 //   1. `fs_bloom_extract`: 4-tap anti-firefly downsample + soft-knee HDR bright extraction.
 //   2. `fs_bloom_blur_h` / `fs_bloom_blur_v`: 9-tap separable Gaussian blur at half resolution.
-//   3. `fs_hdr_composite`: HDR + bloom addition, radial screen-space sun-shaft glow,
+//   3. `fs_bloom_downsample_q` / `fs_bloom_blur_q_h` / `fs_bloom_blur_q_v`: wide quarter-res halo.
+//   4. `fs_hdr_composite`: HDR + dual-tier bloom addition, radial screen-space sun-shaft glow,
 //      Stephen Hill ACES Filmic tone mapping, atmospheric vignette, and linear->sRGB gamma.
 
 struct HdrPostUniforms {
   texelInfo: vec4<f32>, // .xy = (1/fullW, 1/fullH), .zw = (1/halfW, 1/halfH)
-  bloomCfg: vec4<f32>,  // .x = threshold (1.05), .y = knee (0.55), .z = bloomStrength (0.24), .w = exposure (1.05)
+  bloomCfg: vec4<f32>,  // .x = threshold (0.96), .y = knee (0.48), .z = bloomStrength (0.34), .w = exposure (1.05)
   sunInfo: vec4<f32>,   // .xy = sunScreenNdc, .z = sunShaftStrength, .w = applySrgb (1.0 for unorm, 0.0 for srgb)
   sunTint: vec4<f32>,   // .rgb = host star tint, .w = viewport aspect (w / h)
 };
@@ -17,6 +18,7 @@ struct HdrPostUniforms {
 @group(0) @binding(1) var srcTex: texture_2d<f32>;
 @group(0) @binding(2) var bloomTex: texture_2d<f32>;
 @group(0) @binding(3) var linSampler: sampler;
+@group(0) @binding(4) var bloomWideTex: texture_2d<f32>;
 
 struct FullscreenVSOut {
   @builtin(position) pos: vec4<f32>,
@@ -106,6 +108,28 @@ fn fs_bloom_blur_v(in: FullscreenVSOut) -> @location(0) vec4<f32> {
   return vec4<f32>(evalGaussianBlur9(in.uv, stepUv), 1.0);
 }
 
+@fragment
+fn fs_bloom_downsample_q(in: FullscreenVSOut) -> @location(0) vec4<f32> {
+  let d = postU.texelInfo.zw * 0.5;
+  let c0 = max(textureSample(srcTex, linSampler, in.uv + vec2<f32>(-d.x, -d.y)).rgb, vec3<f32>(0.0));
+  let c1 = max(textureSample(srcTex, linSampler, in.uv + vec2<f32>( d.x, -d.y)).rgb, vec3<f32>(0.0));
+  let c2 = max(textureSample(srcTex, linSampler, in.uv + vec2<f32>(-d.x,  d.y)).rgb, vec3<f32>(0.0));
+  let c3 = max(textureSample(srcTex, linSampler, in.uv + vec2<f32>( d.x,  d.y)).rgb, vec3<f32>(0.0));
+  return vec4<f32>((c0 + c1 + c2 + c3) * 0.25, 1.0);
+}
+
+@fragment
+fn fs_bloom_blur_q_h(in: FullscreenVSOut) -> @location(0) vec4<f32> {
+  let stepUv = vec2<f32>(postU.texelInfo.z * 2.0 * 1.65, 0.0);
+  return vec4<f32>(evalGaussianBlur9(in.uv, stepUv), 1.0);
+}
+
+@fragment
+fn fs_bloom_blur_q_v(in: FullscreenVSOut) -> @location(0) vec4<f32> {
+  let stepUv = vec2<f32>(0.0, postU.texelInfo.w * 2.0 * 1.65);
+  return vec4<f32>(evalGaussianBlur9(in.uv, stepUv), 1.0);
+}
+
 fn rrtAndOdtFit(v: vec3<f32>) -> vec3<f32> {
   let a = v * (v + vec3<f32>(0.0245786)) - vec3<f32>(0.000090537);
   let b = v * (0.983729 * v + vec3<f32>(0.4329510)) + vec3<f32>(0.238081);
@@ -138,9 +162,10 @@ fn linearToSrgb(cIn: vec3<f32>) -> vec3<f32> {
 @fragment
 fn fs_hdr_composite(in: FullscreenVSOut) -> @location(0) vec4<f32> {
   let hdrCol = max(textureSample(srcTex, linSampler, in.uv).rgb, vec3<f32>(0.0));
-  let bloomCol = max(textureSample(bloomTex, linSampler, in.uv).rgb, vec3<f32>(0.0));
+  let bloomHalf = max(textureSample(bloomTex, linSampler, in.uv).rgb, vec3<f32>(0.0));
+  let bloomWide = max(textureSample(bloomWideTex, linSampler, in.uv).rgb, vec3<f32>(0.0));
 
-  var combined = hdrCol + bloomCol * postU.bloomCfg.z;
+  var combined = hdrCol + (bloomHalf * 0.56 + bloomWide * 0.54) * postU.bloomCfg.z;
 
   // Subtle screen-space radial sun-shaft glow near sunScreenNdc (driven by HDR bloom mask)
   let shaftStrength = postU.sunInfo.z;
