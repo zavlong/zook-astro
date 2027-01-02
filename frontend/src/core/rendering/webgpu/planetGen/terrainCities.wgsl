@@ -397,14 +397,149 @@ fn sampleCoarseRingSlope(posE: f32, posN: f32, fallbackSlope: f32) -> f32 {
   return fallbackSlope;
 }
 
+// Exact shared constants matching `terrainDomeContainment.ts`
+const DOME_BASE_Y_OFFSET_NORM: f32 = -0.04;
+const DOME_LOD_CHORD_FACTOR: f32 = 0.945;
+const DOME_HEIGHT_SAFETY_SCALE: f32 = 0.93;
+const DOME_CLEARANCE_M: f32 = 10.0;
+const DOME_MIN_BUILDING_H_M: f32 = 7.5;
+const BLDG_MAX_Y_NORM: f32 = 1.05;
+const BLDG_CORNER_RADIUS_FACTOR: f32 = 0.68;
+const DOME_MAIN_H_RATIO: f32 = 0.50;
+const DOME_MAIN_H_MIN_M: f32 = 155.0;
+const DOME_SUB_H_RATIO: f32 = 0.48;
+
+// Returns vec2(baseY, validFlag) identical between `cs_place_domes` and `clampBuildingHeightToDomes`
+fn evalDomeCenterBaseY(domeE: f32, domeN: f32, cFlags: u32, R: f32) -> vec2<f32> {
+  let curDrop = (domeE * domeE + domeN * domeN) * (0.5 / R);
+  if (u.colonyColor.w >= 1.5 && u.flags.w > 0.5) {
+    return vec2<f32>(240.0 - curDrop, 1.0);
+  }
+  if ((cFlags & CITY_FLAG_FLOATING) != 0u) {
+    return vec2<f32>(3.0 - curDrop, 1.0);
+  }
+  let ringRes = findClipmapRing(domeE, domeN);
+  if (ringRes.x < 0.0) {
+    return vec2<f32>(0.0, 0.0);
+  }
+  let rb = u32(ringRes.x) * 4489u;
+  let ix = clamp(u32(floor(ringRes.y)), 0u, 65u);
+  let iz = clamp(u32(floor(ringRes.z)), 0u, 65u);
+  return vec2<f32>(bakedSamples[rb + iz * 67u + ix].w, 1.0);
+}
+
+// Computes safe max world-Y ceiling under one hemi-ellipsoidal dome shell (1e9 if outside)
+fn evalSingleDomeCeilingY(
+  posE: f32,
+  posN: f32,
+  footM: f32,
+  domeE: f32,
+  domeN: f32,
+  domeBaseY: f32,
+  domeR: f32,
+  domeH: f32
+) -> f32 {
+  let cornerR = footM * BLDG_CORNER_RADIUS_FACTOR;
+  let dVal = length(vec2<f32>(posE - domeE, posN - domeN));
+  if (dVal >= domeR + cornerR) {
+    return 1e9;
+  }
+  let rEff = (dVal + cornerR) / DOME_LOD_CHORD_FACTOR;
+  if (rEff >= domeR) {
+    return domeBaseY - 1000.0;
+  }
+  let uR = rEff / domeR;
+  let domeCurve = sqrt(max(0.0, 1.0 - uR * uR));
+  let safeH = domeH * DOME_HEIGHT_SAFETY_SCALE;
+  return domeBaseY + (DOME_BASE_Y_OFFSET_NORM + domeCurve) * safeH - DOME_CLEARANCE_M;
+}
+
+// Clamps desired building height against EVERY overlapping domed city main & satellite shell.
+// Returns 0.0 when a building cannot fit safely inside the rim skirt.
+fn clampBuildingHeightToDomes(
+  posE: f32,
+  posN: f32,
+  bldgBaseY: f32,
+  footM: f32,
+  desiredH: f32
+) -> f32 {
+  let cityCount = min(u32(max(0.0, u.colonyMeta.w) + 0.5), MAX_COLONY_CITIES);
+  if (cityCount == 0u) {
+    return desiredH;
+  }
+  let R = max(u.anchorDir.w, 1000.0);
+  let camE = ringMeta[0].originCellSkirt.x;
+  let camN = ringMeta[0].originCellSkirt.y;
+  var minCeilY: f32 = 1e9;
+  var overlapped: bool = false;
+
+  for (var ci: u32 = 0u; ci < cityCount; ci = ci + 1u) {
+    let cp = settlement.cities[ci];
+    let cFlags = cityPointFlags(cp);
+    if ((cFlags & CITY_FLAG_DOMED) == 0u) { continue; }
+    let diffDir = cp.dirAndCore.xyz - u.anchorDir.xyz;
+    let cE = dot(diffDir, u.east.xyz) * R;
+    let cN = dot(diffDir, u.north.xyz) * R;
+    if (length(vec2<f32>(cE - camE, cN - camN)) > 1650.0) { continue; }
+
+    let baseRes = evalDomeCenterBaseY(cE, cN, cFlags, R);
+    if (baseRes.y < 0.5) { continue; }
+    let baseY = baseRes.x;
+    let coreRM = cp.dirAndCore.w * R;
+    let domeR = clamp(coreRM * 1.10, 220.0, 580.0);
+    let domeH = max(DOME_MAIN_H_MIN_M, domeR * DOME_MAIN_H_RATIO);
+
+    let mainCeil = evalSingleDomeCeilingY(posE, posN, footM, cE, cN, baseY - 2.5, domeR, domeH);
+    if (mainCeil < 1e8) {
+      overlapped = true;
+      minCeilY = min(minCeilY, mainCeil);
+    }
+
+    let subR = clamp(domeR * 0.36, 95.0, 190.0);
+    let subH = domeH * DOME_SUB_H_RATIO;
+    let spPos = cp.spaceport.xyz;
+    let spR = cp.spaceport.w;
+    for (var k: u32 = 0u; k < 2u; k = k + 1u) {
+      let ang = cp.radiiAndMeta.y * 6.2831853 + f32(k) * 2.399963 + 0.7;
+      let sE = cE + cos(ang) * domeR * 1.48;
+      let sN = cN + sin(ang) * domeR * 1.48;
+      let sDir = normalize(u.anchorDir.xyz + (u.east.xyz * sE + u.north.xyz * sN) / R);
+      if (spR > 0.0001 && length(sDir - spPos) < spR * 1.65) { continue; }
+      let sBaseRes = evalDomeCenterBaseY(sE, sN, cFlags, R);
+      if (sBaseRes.y < 0.5) { continue; }
+      let sCeil = evalSingleDomeCeilingY(posE, posN, footM, sE, sN, sBaseRes.x - 2.0, subR, subH);
+      if (sCeil < 1e8) {
+        overlapped = true;
+        minCeilY = min(minCeilY, sCeil);
+      }
+    }
+  }
+
+  if (!overlapped) {
+    return desiredH;
+  }
+  let maxAllowedH = (minCeilY - bldgBaseY) / BLDG_MAX_Y_NORM;
+  if (maxAllowedH < DOME_MIN_BUILDING_H_M) {
+    return 0.0;
+  }
+  return min(desiredH, maxAllowedH);
+}
+
 fn emitCityInst(variantId: u32, posE: f32, baseY: f32, posN: f32, bldgH: f32, footM: f32, yaw: f32, seedJ: f32) {
+  var safeH = bldgH;
+  if (variantId != 23u && variantId != 19u) {
+    safeH = clampBuildingHeightToDomes(posE, posN, baseY, footM, bldgH);
+    if (safeH <= 0.0) {
+      return;
+    }
+  }
   let slot = atomicAdd(&cityIndirectArgs[variantId * 5u + 1u], 1u);
   if (slot >= CITY_MAX_PER_VAR) {
     return;
   }
   atomicAdd(&cityIndirectArgs[(CITY_VARIANT_COUNT + variantId) * 5u + 1u], 1u);
   var inst: CityInstance;
-  inst.posAndHeight = vec4<f32>(posE, baseY, posN, bldgH);
+  inst.posAndHeight = vec4<f32>(posE, baseY, posN, safeH);
   inst.scaleYawSeedVar = vec4<f32>(footM, yaw, seedJ, f32(variantId) + 1.0);
   cityPlaceOut[variantId * CITY_MAX_PER_VAR + slot] = inst;
   // Record building/rural-prop occupancy for exact tree/shrub/rock clearance (skip giant skirts)
@@ -863,29 +998,19 @@ fn cs_place_domes(@builtin(global_invocation_id) gid: vec3<u32>) {
   let posN = dot(diffDir, u.north.xyz) * R;
   if (length(vec2<f32>(posE - camE, posN - camN)) > 1650.0) { return; }
 
-  let ringRes = findClipmapRing(posE, posN);
-  var baseY: f32 = 0.0;
-  let curDrop = (posE * posE + posN * posN) * (0.5 / R);
-  if (u.colonyColor.w >= 1.5 && u.flags.w > 0.5) {
-    baseY = 240.0 - curDrop;
-  } else if ((cityPointFlags(cp) & CITY_FLAG_FLOATING) != 0u) {
-    baseY = 3.0 - curDrop;
-  } else if (ringRes.x >= 0.0) {
-    let rb = u32(ringRes.x) * 4489u;
-    let ix = clamp(u32(floor(ringRes.y)), 0u, 65u);
-    let iz = clamp(u32(floor(ringRes.z)), 0u, 65u);
-    baseY = bakedSamples[rb + iz * 67u + ix].w;
-  } else {
-    return;
-  }
+  let cFlags = cityPointFlags(cp);
+  let baseRes = evalDomeCenterBaseY(posE, posN, cFlags, R);
+  if (baseRes.y < 0.5) { return; }
+  let baseY = baseRes.x;
 
   let coreRM = cp.dirAndCore.w * R;
   let domeR = clamp(coreRM * 1.10, 220.0, 580.0);
-  let domeH = max(135.0, domeR * 0.42);
+  let domeH = max(DOME_MAIN_H_MIN_M, domeR * DOME_MAIN_H_RATIO);
   emitDome(posE, baseY - 2.5, posN, domeH, domeR, 1.0, cp.radiiAndMeta.y);
 
   // Two smaller suburban cluster domes, strictly avoiding any Spaceport launch pad!
   let subR = clamp(domeR * 0.36, 95.0, 190.0);
+  let subH = domeH * DOME_SUB_H_RATIO;
   let spPos = cp.spaceport.xyz;
   let spR = cp.spaceport.w;
   for (var k: u32 = 0u; k < 2u; k = k + 1u) {
@@ -894,14 +1019,9 @@ fn cs_place_domes(@builtin(global_invocation_id) gid: vec3<u32>) {
     let sN = posN + sin(ang) * domeR * 1.48;
     let sDir = normalize(u.anchorDir.xyz + (u.east.xyz * sE + u.north.xyz * sN) / R);
     if (spR > 0.0001 && length(sDir - spPos) < spR * 1.65) { continue; }
-    let sr = findClipmapRing(sE, sN);
-    if (sr.x < 0.0) { continue; }
-    var sY = baseY;
-    if ((cityPointFlags(cp) & CITY_FLAG_FLOATING) == 0u && u.colonyColor.w < 1.5) {
-      let srb = u32(sr.x) * 4489u;
-      sY = bakedSamples[srb + clamp(u32(floor(sr.z)), 0u, 65u) * 67u + clamp(u32(floor(sr.y)), 0u, 65u)].w;
-    }
-    emitDome(sE, sY - 2.0, sN, domeH * 0.46, subR, 0.0, fract(cp.radiiAndMeta.y + f32(k) * 0.37));
+    let sBaseRes = evalDomeCenterBaseY(sE, sN, cFlags, R);
+    if (sBaseRes.y < 0.5) { continue; }
+    emitDome(sE, sBaseRes.x - 2.0, sN, subH, subR, 0.0, fract(cp.radiiAndMeta.y + f32(k) * 0.37));
   }
 }
 
