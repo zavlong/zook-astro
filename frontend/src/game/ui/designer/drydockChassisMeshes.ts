@@ -6,7 +6,7 @@
  */
 
 import * as THREE from 'three';
-import type { ShipClassId, StationChassis } from '../../sim/types';
+import type { CraftHullConfig, ShipClassId, StationChassis } from '../../sim/types';
 import type { DrydockMaterials } from './drydockMaterials';
 
 export interface HardpointSpec {
@@ -168,7 +168,166 @@ function getBaseShipHardpoints(hullId: ShipClassId): HardpointSpec[] {
   }
 }
 
-export function buildShipChassisGroup(hullId: ShipClassId, mats: DrydockMaterials): THREE.Group {
+function buildParametricShipHull(
+  hullId: ShipClassId,
+  mats: DrydockMaterials,
+  cfg: CraftHullConfig
+): THREE.Group {
+  const g = new THREE.Group();
+  const baseLens: Record<ShipClassId, number> = {
+    probe: 0.7,
+    lander: 0.9,
+    shuttle: 1.65,
+    corvette: 1.65,
+    freighter: 2.35,
+    frigate: 2.25,
+    colony_ark: 2.85,
+    ftl_vessel: 2.65,
+  };
+  const baseRadii: Record<ShipClassId, number> = {
+    probe: 0.28,
+    lander: 0.44,
+    shuttle: 0.34,
+    corvette: 0.34,
+    freighter: 0.36,
+    frigate: 0.44,
+    colony_ark: 0.42,
+    ftl_vessel: 0.28,
+  };
+
+  const len = (baseLens[hullId] ?? 1.65) * cfg.lengthScale;
+  const r = (baseRadii[hullId] ?? 0.34) * cfg.radiusScale;
+  const segs =
+    cfg.crossSection === 'hexagonal'
+      ? 6
+      : cfg.crossSection === 'octagonal'
+        ? 8
+        : 18;
+
+  // 1. Main Fuselage Body / Structural Profile
+  if (cfg.crossSection === 'box_truss') {
+    addTrussSpine(g, len, r * 1.12, mats, 0);
+    addMesh(g, new THREE.BoxGeometry(r * 1.28, r * 1.1, len * 0.32), mats.hullMat, [0, 0, len * 0.28]);
+    addMesh(g, new THREE.BoxGeometry(r * 1.18, r * 0.95, len * 0.24), mats.hullDarkMat, [0, 0, -len * 0.22]);
+  } else {
+    addMesh(g, new THREE.CylinderGeometry(r * 0.88, r, len, segs), mats.hullMat, [0, 0, 0], [Math.PI / 2, 0, 0]);
+    // Recessed docking/structural collar bands for rich silhouette
+    addMesh(g, new THREE.TorusGeometry(r * 0.96, 0.036, 8, Math.max(8, segs * 2)), mats.hullDarkMat, [0, 0, len * 0.22]);
+    addMesh(g, new THREE.TorusGeometry(r * 1.02, 0.036, 8, Math.max(8, segs * 2)), mats.accentMat, [0, 0, -len * 0.2]);
+  }
+
+  // Aft docking collar ring
+  addMesh(g, new THREE.TorusGeometry(r * 0.92, 0.044, 10, 24), mats.hullDarkMat, [0, 0, -len / 2]);
+
+  // 2. Sculpted Nose Style
+  const noseZ = len / 2;
+  switch (cfg.noseStyle) {
+    case 'blunt_capsule': {
+      addMesh(g, new THREE.CylinderGeometry(r * 0.62, r * 0.92, r * 0.72, Math.max(8, segs)), mats.hullMat, [0, 0, noseZ + r * 0.34], [Math.PI / 2, 0, 0]);
+      addMesh(g, new THREE.SphereGeometry(r * 0.62, 16, 12), mats.hullDarkMat, [0, 0, noseZ + r * 0.66], undefined, [1, 1, 0.55]);
+      addMesh(g, new THREE.BoxGeometry(r * 0.72, r * 0.26, r * 0.18), mats.biodomeMat, [0, r * 0.38, noseZ + r * 0.36]);
+      addMesh(g, new THREE.TorusGeometry(r * 0.93, 0.03, 8, 22), mats.goldFoilMat, [0, 0, noseZ + 0.02]);
+      break;
+    }
+    case 'needle_spear': {
+      addMesh(g, new THREE.ConeGeometry(r * 0.88, r * 2.1, Math.max(8, segs)), mats.hullDarkMat, [0, 0, noseZ + r * 1.05], [Math.PI / 2, 0, 0]);
+      addMesh(g, new THREE.CylinderGeometry(0.025, 0.055, r * 1.15, 8), mats.trussMat, [0, 0, noseZ + r * 2.45], [Math.PI / 2, 0, 0]);
+      addMesh(g, new THREE.TorusGeometry(r * 0.45, 0.022, 8, 18), mats.cyanGlowMat, [0, 0, noseZ + r * 1.05]);
+      break;
+    }
+    case 'heavy_prow': {
+      addMesh(g, new THREE.BoxGeometry(r * 1.65, r * 1.18, r * 1.45), mats.hullMat, [0, 0, noseZ + r * 0.58]);
+      addMesh(g, new THREE.BoxGeometry(r * 1.25, r * 0.86, r * 0.72), mats.hullDarkMat, [0, -r * 0.08, noseZ + r * 1.45]);
+      addMesh(g, new THREE.BoxGeometry(r * 1.18, r * 0.22, r * 0.14), mats.amberGlowMat, [0, r * 0.42, noseZ + r * 1.3]);
+      addMesh(g, new THREE.BoxGeometry(r * 0.32, r * 0.42, r * 1.75), mats.accentMat, [0, r * 0.52, noseZ + r * 0.32]);
+      break;
+    }
+    case 'conical':
+    default: {
+      addMesh(g, new THREE.ConeGeometry(r * 0.88, r * 1.5, Math.max(10, segs)), mats.hullDarkMat, [0, 0, noseZ + r * 0.75], [Math.PI / 2, 0, 0]);
+      addMesh(g, new THREE.SphereGeometry(r * 0.44, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.55), mats.biodomeMat, [0, r * 0.42, noseZ - r * 0.1], undefined, [0.95, 0.72, 1.3]);
+      break;
+    }
+  }
+
+  // 3. Aero / Structural Fin Style
+  const finZ = -len * 0.22;
+  switch (cfg.finStyle) {
+    case 'delta_wings': {
+      addMesh(g, new THREE.BoxGeometry(r * 4.4, 0.05, len * 0.46), mats.hullDarkMat, [0, -r * 0.35, finZ]);
+      addMesh(g, new THREE.BoxGeometry(r * 4.2, 0.032, len * 0.36), mats.hullMat, [0, -r * 0.32, finZ - 0.04]);
+      addMesh(g, new THREE.BoxGeometry(0.055, r * 1.5, len * 0.28), mats.accentMat, [0, r * 0.9, finZ - len * 0.14]);
+      break;
+    }
+    case 'stabilizer_fins': {
+      for (let i = 0; i < 4; i++) {
+        const a = (i * Math.PI) / 2 + Math.PI / 4;
+        addMesh(g, new THREE.BoxGeometry(r * 1.55, 0.055, len * 0.3), mats.hullDarkMat, [Math.cos(a) * r * 1.32, Math.sin(a) * r * 1.32, finZ - len * 0.12], [0, 0, a]);
+        addMesh(g, new THREE.BoxGeometry(r * 0.42, 0.068, len * 0.28), mats.accentMat, [Math.cos(a) * r * 1.98, Math.sin(a) * r * 1.98, finZ - len * 0.12], [0, 0, a]);
+      }
+      break;
+    }
+    case 'armor_strakes': {
+      for (const sx of [-1, 1] as const) {
+        addMesh(g, new THREE.BoxGeometry(r * 0.46, r * 0.72, len * 0.68), mats.hullDarkMat, [sx * r * 1.05, 0, finZ + len * 0.12]);
+        addMesh(g, new THREE.BoxGeometry(r * 0.18, r * 0.46, len * 0.62), mats.accentMat, [sx * r * 1.28, 0, finZ + len * 0.12]);
+      }
+      break;
+    }
+    case 'none':
+    default:
+      break;
+  }
+
+  // 4. Progressive Armor Cladding Plates (0–100%)
+  const armor = Math.max(0, Math.min(100, cfg.armorCladding ?? 0));
+  if (armor >= 15) {
+    const bandCount = armor >= 80 ? 3 : armor >= 45 ? 2 : 1;
+    for (let i = 0; i < bandCount; i++) {
+      const z = -len * 0.3 + (bandCount === 1 ? 0.3 : (i / (bandCount - 1)) * len * 0.6);
+      addMesh(g, new THREE.TorusGeometry(r * 1.08, 0.055, 8, Math.max(8, segs)), mats.hullDarkMat, [0, 0, z]);
+    }
+  }
+  if (armor >= 40) {
+    for (const sy of [-1, 1] as const) {
+      addMesh(g, new THREE.BoxGeometry(r * 1.38, 0.075, len * 0.56), mats.hullDarkMat, [0, sy * r * 1.06, 0]);
+    }
+  }
+  if (armor >= 75) {
+    for (const sx of [-1, 1] as const) {
+      addMesh(g, new THREE.BoxGeometry(0.085, r * 1.22, len * 0.62), mats.goldFoilMat, [sx * r * 1.14, 0, 0]);
+    }
+  }
+
+  // Preserve iconic class-specific fixtures
+  if (hullId === 'lander') {
+    for (let i = 0; i < 4; i++) {
+      const a = (i * Math.PI) / 2 + Math.PI / 4;
+      addMesh(g, new THREE.CylinderGeometry(0.032, 0.038, 0.72 * cfg.radiusScale, 6), mats.trussMat, [Math.cos(a) * r * 1.28, -0.34, Math.sin(a) * r * 1.28], [Math.sin(a) * 0.42, 0, -Math.cos(a) * 0.42]);
+      addMesh(g, new THREE.CylinderGeometry(0.11, 0.13, 0.045, 10), mats.hullMat, [Math.cos(a) * r * 1.62, -0.66, Math.sin(a) * r * 1.62]);
+    }
+  } else if (hullId === 'ftl_vessel') {
+    for (const z of [len * 0.16, -len * 0.24]) {
+      const ring = new THREE.Group();
+      ring.position.set(0, 0, z);
+      ring.name = z > 0 ? 'spinRingA' : 'spinRingB';
+      addMesh(ring, new THREE.TorusGeometry(r * 3.1, 0.12, 14, 48), mats.hullDarkMat);
+      addMesh(ring, new THREE.TorusGeometry(r * 2.75, 0.045, 10, 48), mats.cyanGlowMat);
+      g.add(ring);
+    }
+  }
+
+  return g;
+}
+
+export function buildShipChassisGroup(
+  hullId: ShipClassId,
+  mats: DrydockMaterials,
+  hullConfig?: CraftHullConfig
+): THREE.Group {
+  if (hullConfig) {
+    return buildParametricShipHull(hullId, mats, hullConfig);
+  }
   const g = new THREE.Group();
 
   switch (hullId) {

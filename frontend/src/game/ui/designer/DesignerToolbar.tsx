@@ -7,24 +7,32 @@
  */
 
 import { useState } from 'react';
-import { Flame, Paintbrush, Redo2, Trash2, Undo2 } from 'lucide-react';
+import { Flame, Paintbrush, Redo2, SlidersHorizontal, Trash2, Undo2 } from 'lucide-react';
 import {
+  MATERIAL_FINISH_OPTIONS,
   PAINT_LIVERY_PRESETS,
   PROPELLANT_COLORS,
   PROPELLANT_SHORT_LABELS,
   PROPELLANT_TANK_KEYS,
   SYMMETRY_OPTIONS,
+  getDefaultHullConfig,
   getShipModuleById,
   isRadialSocketId,
 } from '../../sim/craftAssembly';
 import type {
   CraftAssemblyNode,
+  CraftHullConfig,
   CraftPaintLivery,
   CraftSymmetryCount,
   GameResourceKey,
+  ShipClassId,
 } from '../../sim/types';
+import { HullEditorPopover } from './HullEditorPopover';
 
 export interface DesignerToolbarProps {
+  hullId: ShipClassId;
+  hullConfig?: CraftHullConfig;
+  onChangeHullConfig: (patch: Partial<CraftHullConfig>) => void;
   activeSymmetry: CraftSymmetryCount;
   onChangeSymmetry: (sym: CraftSymmetryCount) => void;
   canUndo: boolean;
@@ -43,6 +51,9 @@ export interface DesignerToolbarProps {
 }
 
 export function DesignerToolbar({
+  hullId,
+  hullConfig,
+  onChangeHullConfig,
   activeSymmetry,
   onChangeSymmetry,
   canUndo,
@@ -58,6 +69,8 @@ export function DesignerToolbar({
   onRemoveSelectedNode,
 }: DesignerToolbarProps) {
   const [paintOpen, setPaintOpen] = useState(false);
+  const [hullOpen, setHullOpen] = useState(false);
+  const resolvedHull = hullConfig ?? getDefaultHullConfig(hullId);
 
   const selMod = selectedNode ? getShipModuleById(selectedNode.partId) : null;
   const selIsRadial = selectedNode ? isRadialSocketId(selectedNode.socketId) : false;
@@ -115,17 +128,48 @@ export function DesignerToolbar({
           </button>
         </div>
 
-        {/* Paint & Livery Popover Trigger */}
+        {/* Editable Hull Sculpting Popover */}
         <div className="relative pr-1.5 border-r border-white/10">
           <button
             type="button"
-            onClick={() => setPaintOpen((o) => !o)}
+            onClick={() => {
+              setHullOpen((o) => !o);
+              setPaintOpen(false);
+            }}
+            className={`flex items-center gap-1 px-2 py-0.5 rounded-lg text-[10px] font-mono border transition cursor-pointer ${
+              hullOpen
+                ? 'bg-sky-500/20 border-sky-300/50 text-sky-100'
+                : 'border-white/10 text-slate-300 hover:bg-white/5'
+            }`}
+            title="Edit Hull Dimensions, Nose, Profile, Fins & Armor"
+          >
+            <SlidersHorizontal className="w-3 h-3" />
+            Hull
+          </button>
+
+          {hullOpen && (
+            <HullEditorPopover
+              hullId={hullId}
+              hullConfig={resolvedHull}
+              onChange={onChangeHullConfig}
+            />
+          )}
+        </div>
+
+        {/* Paint, Material Finish & Livery Popover Trigger */}
+        <div className="relative pr-1.5 border-r border-white/10">
+          <button
+            type="button"
+            onClick={() => {
+              setPaintOpen((o) => !o);
+              setHullOpen(false);
+            }}
             className={`flex items-center gap-1.5 px-2 py-0.5 rounded-lg text-[10px] font-mono border transition cursor-pointer ${
               paintOpen
                 ? 'bg-sky-500/20 border-sky-300/50 text-sky-100'
                 : 'border-white/10 text-slate-300 hover:bg-white/5'
             }`}
-            title="Hull Paint & Livery"
+            title="Hull Material Finish, Paint & Livery"
           >
             <Paintbrush className="w-3 h-3" />
             <span
@@ -140,43 +184,93 @@ export function DesignerToolbar({
           </button>
 
           {paintOpen && (
-            <div className="absolute top-8 left-0 w-56 p-2.5 rounded-xl bg-slate-950/95 border border-sky-400/30 shadow-2xl z-40">
-              <div className="text-[9px] font-mono uppercase tracking-wider text-slate-400 mb-1.5">
-                Hull Livery Presets
+            <div className="absolute top-8 left-0 w-64 p-2.5 rounded-xl bg-slate-950/95 border border-sky-400/30 shadow-2xl z-40 space-y-2">
+              <div>
+                <div className="text-[9px] font-mono uppercase tracking-wider text-sky-300 mb-1">
+                  Surface Material Finish
+                </div>
+                <div className="grid grid-cols-3 gap-1">
+                  {MATERIAL_FINISH_OPTIONS.map((f) => {
+                    const active = (paintLivery.finish ?? 'brushed_titanium') === f.id;
+                    return (
+                      <button
+                        key={f.id}
+                        type="button"
+                        onClick={() => onChangePaint({ finish: f.id })}
+                        title={f.note}
+                        className={`px-1 py-1 rounded border text-[8.5px] font-mono cursor-pointer transition truncate ${
+                          active
+                            ? 'border-sky-300/70 bg-sky-500/25 text-sky-100'
+                            : 'border-white/10 bg-white/[0.03] text-slate-400 hover:text-slate-200'
+                        }`}
+                      >
+                        {f.shortLabel}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
-              <div className="grid grid-cols-2 gap-1.5 mb-2">
-                {PAINT_LIVERY_PRESETS.map((preset) => {
-                  const isMatch =
-                    paintLivery.primaryHex.toLowerCase() === preset.primaryHex.toLowerCase() &&
-                    paintLivery.accentHex.toLowerCase() === preset.accentHex.toLowerCase();
-                  return (
-                    <button
-                      key={preset.id}
-                      type="button"
-                      onClick={() =>
-                        onChangePaint({
-                          primaryHex: preset.primaryHex,
-                          accentHex: preset.accentHex,
-                        })
-                      }
-                      className={`flex items-center gap-1.5 px-1.5 py-1 rounded border text-[9px] text-left cursor-pointer transition ${
-                        isMatch
-                          ? 'border-sky-400/70 bg-sky-500/15 text-sky-100'
-                          : 'border-white/10 bg-white/[0.03] text-slate-300 hover:border-white/25'
-                      }`}
-                    >
-                      <span
-                        className="w-3 h-3 rounded-sm shrink-0 border border-white/25"
-                        style={{
-                          background: `linear-gradient(135deg, ${preset.primaryHex} 50%, ${preset.accentHex} 50%)`,
-                        }}
-                      />
-                      <span className="truncate">{preset.label.split(' ')[0]}</span>
-                    </button>
-                  );
-                })}
+
+              <div>
+                <div className="text-[9px] font-mono uppercase tracking-wider text-slate-400 mb-1">
+                  Hull Livery Presets
+                </div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {PAINT_LIVERY_PRESETS.map((preset) => {
+                    const isMatch =
+                      paintLivery.primaryHex.toLowerCase() === preset.primaryHex.toLowerCase() &&
+                      paintLivery.accentHex.toLowerCase() === preset.accentHex.toLowerCase();
+                    return (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        onClick={() =>
+                          onChangePaint({
+                            primaryHex: preset.primaryHex,
+                            accentHex: preset.accentHex,
+                          })
+                        }
+                        className={`flex items-center gap-1.5 px-1.5 py-1 rounded border text-[9px] text-left cursor-pointer transition ${
+                          isMatch
+                            ? 'border-sky-400/70 bg-sky-500/15 text-sky-100'
+                            : 'border-white/10 bg-white/[0.03] text-slate-300 hover:border-white/25'
+                        }`}
+                      >
+                        <span
+                          className="w-3 h-3 rounded-sm shrink-0 border border-white/25"
+                          style={{
+                            background: `linear-gradient(135deg, ${preset.primaryHex} 50%, ${preset.accentHex} 50%)`,
+                          }}
+                        />
+                        <span className="truncate">{preset.label.split(' ')[0]}</span>
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
-              <label className="flex items-center gap-2 text-[10px] text-slate-300 cursor-pointer pt-1.5 border-t border-white/10">
+
+              <div className="flex items-center gap-2 pt-1.5 border-t border-white/10">
+                <label className="flex items-center gap-1 text-[9px] font-mono text-slate-300 flex-1">
+                  <input
+                    type="color"
+                    value={paintLivery.primaryHex}
+                    onChange={(e) => onChangePaint({ primaryHex: e.target.value })}
+                    className="w-5 h-5 rounded border border-white/20 bg-transparent cursor-pointer"
+                  />
+                  Primary
+                </label>
+                <label className="flex items-center gap-1 text-[9px] font-mono text-slate-300 flex-1">
+                  <input
+                    type="color"
+                    value={paintLivery.accentHex}
+                    onChange={(e) => onChangePaint({ accentHex: e.target.value })}
+                    className="w-5 h-5 rounded border border-white/20 bg-transparent cursor-pointer"
+                  />
+                  Accent
+                </label>
+              </div>
+
+              <label className="flex items-center gap-2 text-[10px] text-slate-300 cursor-pointer pt-1 border-t border-white/10">
                 <input
                   type="checkbox"
                   checked={paintLivery.showEmblem}

@@ -61,7 +61,7 @@ export function buildLiveShipAssemblyGroup(
   mats: DrydockMaterials
 ): { root: THREE.Group; plumeGroup: THREE.Group; spinRingA: THREE.Object3D | null; spinRingB: THREE.Object3D | null } {
   const inner = new THREE.Group();
-  const chassis = buildShipChassisGroup(tree.rootHullId, mats);
+  const chassis = buildShipChassisGroup(tree.rootHullId, mats, tree.hullConfig);
   inner.add(chassis);
 
   const plumeGroup = new THREE.Group();

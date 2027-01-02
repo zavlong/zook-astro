@@ -33,10 +33,11 @@ export const LiveShipAssembly3D: React.FC<LiveShipAssembly3DProps> = React.memo(
   ({ assembly, empireColor, plumeGroupRef, ringARef, ringBRef, scale = 1, burnActive }) => {
     const accent = assembly.paint?.accentHex || empireColor || '#4fa8ff';
     const primary = assembly.paint?.primaryHex || '#d4dde8';
+    const finish = assembly.paint?.finish ?? 'brushed_titanium';
 
     const mats = useMemo(
-      () => createDrydockMaterials(accent, primary, { liveSpace: true }),
-      [accent, primary]
+      () => createDrydockMaterials(accent, primary, { liveSpace: true, finish }),
+      [accent, primary, finish]
     );
     const built = useMemo(
       () => buildLiveShipAssemblyGroup(assembly, mats),
@@ -80,10 +81,11 @@ export const LiveStationAssembly3D: React.FC<LiveStationAssembly3DProps> = React
   ({ spec, empireColor, isPlaying = true, scale = 1 }) => {
     const accent = spec.paint?.accentHex || empireColor || '#38bdf8';
     const primary = spec.paint?.primaryHex || '#d4dde8';
+    const finish = spec.paint?.finish ?? 'brushed_titanium';
 
     const mats = useMemo(
-      () => createDrydockMaterials(accent, primary, { liveSpace: true }),
-      [accent, primary]
+      () => createDrydockMaterials(accent, primary, { liveSpace: true, finish }),
+      [accent, primary, finish]
     );
     const built = useMemo(
       () => buildLiveStationAssemblyGroup(spec, mats),

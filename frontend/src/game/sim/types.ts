@@ -669,11 +669,32 @@ export type ShipSlotCategory = 'propulsion' | 'ftl' | 'power' | 'cargo' | 'senso
 
 export type CraftSymmetryCount = 1 | 2 | 4 | 6;
 
+export type CraftMaterialFinish =
+  | 'brushed_titanium'
+  | 'thermal_ceramic'
+  | 'carbon_stealth'
+  | 'gold_mli'
+  | 'orbital_white';
+
+export type HullNoseStyle = 'conical' | 'blunt_capsule' | 'needle_spear' | 'heavy_prow';
+export type HullCrossSection = 'cylindrical' | 'hexagonal' | 'octagonal' | 'box_truss';
+export type HullFinStyle = 'none' | 'delta_wings' | 'stabilizer_fins' | 'armor_strakes';
+
+export interface CraftHullConfig {
+  lengthScale: number;
+  radiusScale: number;
+  noseStyle: HullNoseStyle;
+  crossSection: HullCrossSection;
+  finStyle: HullFinStyle;
+  armorCladding: number;
+}
+
 export interface CraftPaintLivery {
   primaryHex: string;
   accentHex: string;
   showEmblem: boolean;
   emblemId?: EmpireEmblemId;
+  finish?: CraftMaterialFinish;
 }
 
 export interface CraftAssemblyNode {
@@ -693,6 +714,7 @@ export interface CraftAssemblyTree {
   rootHullId: ShipClassId;
   nodes: CraftAssemblyNode[];
   paint: CraftPaintLivery;
+  hullConfig?: CraftHullConfig;
 }
 
 export type ShipRoleTemplateId =

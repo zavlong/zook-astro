@@ -369,11 +369,12 @@ function DrydockScene({
   const rootRef = useRef<THREE.Group | null>(null);
   const ringRefs = useRef<Record<string, THREE.Mesh | null>>({});
   const lastSnapKeyRef = useRef<string>('');
-  const effectiveAccent = mode === 'ship' && paintLivery?.accentHex ? paintLivery.accentHex : empireColor;
-  const effectivePrimary = mode === 'ship' && paintLivery?.primaryHex ? paintLivery.primaryHex : '#d4dde8';
+  const effectiveAccent = paintLivery?.accentHex ? paintLivery.accentHex : empireColor;
+  const effectivePrimary = paintLivery?.primaryHex ? paintLivery.primaryHex : '#d4dde8';
+  const effectiveFinish = paintLivery?.finish ?? 'brushed_titanium';
   const mats = useMemo(
-    () => createDrydockMaterials(effectiveAccent, effectivePrimary),
-    [effectiveAccent, effectivePrimary]
+    () => createDrydockMaterials(effectiveAccent, effectivePrimary, { finish: effectiveFinish }),
+    [effectiveAccent, effectivePrimary, effectiveFinish]
   );
   useEffect(() => () => mats.disposeAll(), [mats]);
 
@@ -405,9 +406,9 @@ function DrydockScene({
 
   const chassisGroup = useMemo(() => {
     return mode === 'ship'
-      ? buildShipChassisGroup(hullId, mats)
+      ? buildShipChassisGroup(hullId, mats, assemblyTree?.hullConfig)
       : buildStationChassisGroup(stationChassis, mats, { spinRadiusM: stationSpinRadiusM });
-  }, [mode, hullId, stationChassis, stationSpinRadiusM, mats]);
+  }, [mode, hullId, stationChassis, stationSpinRadiusM, mats, assemblyTree?.hullConfig]);
   useEffect(() => () => disposeGroupGeometries(chassisGroup), [chassisGroup]);
 
   const camDist =

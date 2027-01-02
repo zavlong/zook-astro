@@ -30,6 +30,7 @@ import {
   getShipModuleById,
   isRadialSocketId,
   removeAssemblyNode,
+  setAssemblyHullConfig,
   setAssemblyPaint,
   updateAssemblyNode,
 } from '../../sim/craftAssembly';
@@ -53,6 +54,7 @@ import { HULL_MAX_THRUSTERS } from '../../sim/propulsionFuel';
 import type {
   CraftAssemblyNode,
   CraftAssemblyTree,
+  CraftMaterialFinish,
   CraftSymmetryCount,
   GameOrder,
   GameResourceKey,
@@ -220,6 +222,7 @@ export function DesignerDrydockModal({
   const [stationName, setStationName] = useState('Orbital Hub Mk II');
   const [stationSpinRadiusM, setStationSpinRadiusM] = useState<number>(120);
   const [stationSpinRpm, setStationSpinRpm] = useState<number>(0);
+  const [stationFinish, setStationFinish] = useState<CraftMaterialFinish>('brushed_titanium');
   const [stationBays, setStationBays] = useState<Array<StationBayId | null>>([
     'sensor_relay',
     'solar_radiator',
@@ -339,9 +342,10 @@ export function DesignerDrydockModal({
         spinRpm: stationSpinRpm,
         homeworldGravityG: player.homeworldGravityG ?? 1.0,
         hostBodyGravityG: selectedBody?.gravityG,
+        paint: { primaryHex: '#d4dde8', accentHex: player.colorHex || '#38bdf8', showEmblem: true, finish: stationFinish },
       }
     );
-  }, [stationChassis, stationBays, stationName, stationSpinRadiusM, stationSpinRpm, player.homeworldGravityG, selectedBody?.gravityG]);
+  }, [stationChassis, stationBays, stationName, stationSpinRadiusM, stationSpinRpm, stationFinish, player.homeworldGravityG, player.colorHex, selectedBody?.gravityG]);
 
   const expandingSlot = useMemo(() => {
     if (!expandingStation) return null;
@@ -673,7 +677,11 @@ export function DesignerDrydockModal({
           shipModules={shipModules}
           shipThrusters={shipThrusters}
           assemblyTree={mode === 'ship' ? assemblyTree : undefined}
-          paintLivery={mode === 'ship' ? assemblyTree.paint : undefined}
+          paintLivery={
+            mode === 'ship'
+              ? assemblyTree.paint
+              : { primaryHex: '#d4dde8', accentHex: player.colorHex || '#38bdf8', showEmblem: true, finish: stationFinish }
+          }
           activeSymmetry={activeSymmetry}
           activeEngineMode={activeEngineMode}
           selectedNodeId={selectedNodeId}
@@ -699,6 +707,9 @@ export function DesignerDrydockModal({
       {mode === 'ship' && (
         <div className="pointer-events-none fixed top-[52px] left-0 right-0 z-30">
           <DesignerToolbar
+            hullId={hullId}
+            hullConfig={assemblyTree.hullConfig}
+            onChangeHullConfig={(patch) => commitTree(setAssemblyHullConfig(assemblyTree, patch))}
             activeSymmetry={activeSymmetry}
             onChangeSymmetry={setActiveSymmetry}
             canUndo={undoStack.length > 0}
@@ -1019,6 +1030,8 @@ export function DesignerDrydockModal({
           stationSpinRpm={stationSpinRpm}
           onChangeStationSpinRadiusM={setStationSpinRadiusM}
           onChangeStationSpinRpm={setStationSpinRpm}
+          stationMaterialFinish={stationFinish}
+          onChangeStationMaterialFinish={setStationFinish}
           homeworldGravityG={player.homeworldGravityG ?? 1.0}
           expandingLabel={expandingStation ? `${expandingStation.bodyName} #${expandingStation.slotIndex + 1}` : null}
           expansionDelta={expansionDelta}

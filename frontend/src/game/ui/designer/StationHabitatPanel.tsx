@@ -4,6 +4,7 @@
  */
 
 import { ArrowUpRight, Cloud, Gauge, Orbit, RefreshCw, Sparkles, Users } from 'lucide-react';
+import { MATERIAL_FINISH_OPTIONS } from '../../sim/craftAssembly';
 import {
   STATION_CORE_DEFS,
   STATION_CORE_LIST,
@@ -12,7 +13,12 @@ import {
   evaluateCoriolisComfort,
   type StationExpansionDeltaResult,
 } from '../../sim/stationHabitat';
-import type { ResourceMap, StationChassis, StationDesign } from '../../sim/types';
+import type {
+  CraftMaterialFinish,
+  ResourceMap,
+  StationChassis,
+  StationDesign,
+} from '../../sim/types';
 import { ResourceCostStrip } from '../ResourceIcons';
 
 export interface StationHabitatPanelProps {
@@ -22,6 +28,8 @@ export interface StationHabitatPanelProps {
   spinRpm: number;
   onChangeSpinRadiusM: (r: number) => void;
   onChangeSpinRpm: (rpm: number) => void;
+  materialFinish?: CraftMaterialFinish;
+  onChangeMaterialFinish?: (finish: CraftMaterialFinish) => void;
   homeworldGravityG: number;
   stationDesign: StationDesign;
   resources: ResourceMap;
@@ -38,6 +46,8 @@ export function StationHabitatPanel({
   spinRpm,
   onChangeSpinRadiusM,
   onChangeSpinRpm,
+  materialFinish = 'brushed_titanium',
+  onChangeMaterialFinish,
   homeworldGravityG,
   stationDesign,
   resources,
@@ -181,6 +191,35 @@ export function StationHabitatPanel({
                 <Sparkles className="w-2.5 h-2.5" /> Colony
               </span>
             )}
+          </div>
+        </div>
+      )}
+
+      {/* Surface Material Finish Selector */}
+      {onChangeMaterialFinish && (
+        <div className="pt-1.5 border-t border-white/10">
+          <div className="text-[8.5px] font-mono uppercase tracking-wider text-slate-400 mb-1">
+            Surface Finish
+          </div>
+          <div className="grid grid-cols-5 gap-1">
+            {MATERIAL_FINISH_OPTIONS.map((f) => {
+              const active = materialFinish === f.id;
+              return (
+                <button
+                  key={f.id}
+                  type="button"
+                  title={f.note}
+                  onClick={() => onChangeMaterialFinish(f.id)}
+                  className={`px-0.5 py-0.5 rounded border text-[7.5px] font-mono truncate cursor-pointer transition ${
+                    active
+                      ? 'border-sky-300/70 bg-sky-500/25 text-sky-100'
+                      : 'border-white/10 text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  {f.shortLabel.split(' ')[0]}
+                </button>
+              );
+            })}
           </div>
         </div>
       )}

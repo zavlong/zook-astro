@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
-import { addOrReplaceAssemblyNode, createInitialShipAssembly } from '../../sim/craftAssembly';
+import {
+  addOrReplaceAssemblyNode,
+  createInitialShipAssembly,
+  setAssemblyHullConfig,
+  setAssemblyPaint,
+} from '../../sim/craftAssembly';
 import { createDrydockMaterials } from './drydockMaterials';
 import { disposeGroupGeometries } from './drydockPartMeshes';
 import {
@@ -87,6 +92,39 @@ describe('liveCraftBuilder (Phase 3 Shared Live 3D Rendering)', () => {
       disposeGroupGeometries(torus.root);
       disposeGroupGeometries(oneill.root);
       disposeGroupGeometries(aero.root);
+    } finally {
+      mats.disposeAll();
+    }
+  });
+
+  it('sculpts distinct parametric hulls across nose, profile, fins & armor cladding', () => {
+    const mats = createDrydockMaterials('#ef4444', '#64748b', {
+      liveSpace: true,
+      finish: 'carbon_stealth',
+    });
+    try {
+      const bare = setAssemblyHullConfig(createInitialShipAssembly('corvette'), {
+        noseStyle: 'conical',
+        crossSection: 'cylindrical',
+        finStyle: 'none',
+        armorCladding: 0,
+      });
+      const armored = setAssemblyPaint(
+        setAssemblyHullConfig(bare, {
+          lengthScale: 1.35,
+          radiusScale: 1.2,
+          noseStyle: 'heavy_prow',
+          crossSection: 'hexagonal',
+          finStyle: 'armor_strakes',
+          armorCladding: 90,
+        }),
+        { finish: 'carbon_stealth' }
+      );
+      const b1 = buildLiveShipAssemblyGroup(bare, mats);
+      const b2 = buildLiveShipAssemblyGroup(armored, mats);
+      expect(countMeshes(b2.root)).toBeGreaterThan(countMeshes(b1.root));
+      disposeGroupGeometries(b1.root);
+      disposeGroupGeometries(b2.root);
     } finally {
       mats.disposeAll();
     }

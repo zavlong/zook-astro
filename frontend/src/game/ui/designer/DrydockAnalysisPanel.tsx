@@ -17,6 +17,7 @@ import {
   type StationExpansionDeltaResult,
 } from '../../sim/stationHabitat';
 import type {
+  CraftMaterialFinish,
   GameResourceKey,
   ResourceMap,
   ShipDesign,
@@ -119,6 +120,8 @@ export interface DrydockAnalysisPanelProps {
   stationSpinRpm?: number;
   onChangeStationSpinRadiusM?: (r: number) => void;
   onChangeStationSpinRpm?: (rpm: number) => void;
+  stationMaterialFinish?: CraftMaterialFinish;
+  onChangeStationMaterialFinish?: (finish: CraftMaterialFinish) => void;
   homeworldGravityG?: number;
   expandingLabel?: string | null;
   expansionDelta?: StationExpansionDeltaResult | null;
@@ -162,6 +165,8 @@ export function DrydockAnalysisPanel({
   stationSpinRpm = 0,
   onChangeStationSpinRadiusM,
   onChangeStationSpinRpm,
+  stationMaterialFinish = 'brushed_titanium',
+  onChangeStationMaterialFinish,
   homeworldGravityG = 1.0,
   expandingLabel,
   expansionDelta,
@@ -491,6 +496,8 @@ export function DrydockAnalysisPanel({
             spinRpm={stationSpinRpm}
             onChangeSpinRadiusM={onChangeStationSpinRadiusM}
             onChangeSpinRpm={onChangeStationSpinRpm}
+            materialFinish={stationMaterialFinish}
+            onChangeMaterialFinish={onChangeStationMaterialFinish}
             homeworldGravityG={homeworldGravityG}
             stationDesign={stationDesign}
             resources={resources}

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_PAINT_LIVERY,
+  MATERIAL_FINISH_OPTIONS,
   addOrReplaceAssemblyNode,
   buildLegacyShipAssembly,
   compileShipAssemblyToDesign,
@@ -9,8 +10,10 @@ import {
   computeSystemReachTargets,
   createInitialShipAssembly,
   getAllAssemblySockets,
+  getChassisSockets,
   reconcilePropellantTanks,
   removeAssemblyNode,
+  setAssemblyHullConfig,
   setAssemblyPaint,
   updateAssemblyNode,
 } from './craftAssembly';
@@ -178,5 +181,30 @@ describe('craftAssembly (Phase 1 Snap-Tree Engine)', () => {
       });
       expect(dLate.kinematics!.deltaVKms).toBeGreaterThanOrEqual(dEarly.kinematics!.deltaVKms);
     }
+  });
+
+  it('scales hardpoint sockets & hull HP/mass with parametric hull config and persists finish', () => {
+    expect(MATERIAL_FINISH_OPTIONS.length).toBe(5);
+    const base = createInitialShipAssembly('shuttle');
+    const baseSocks = getChassisSockets('shuttle');
+    const stretched = setAssemblyHullConfig(base, {
+      lengthScale: 1.4,
+      radiusScale: 1.25,
+      noseStyle: 'heavy_prow',
+      crossSection: 'hexagonal',
+      finStyle: 'armor_strakes',
+      armorCladding: 85,
+    });
+    const painted = setAssemblyPaint(stretched, { finish: 'thermal_ceramic' });
+    const stretchedSocks = getChassisSockets('shuttle', painted.hullConfig);
+
+    const baseRad = baseSocks.find((s) => s.socketId === 'radial_port')!;
+    const stretchRad = stretchedSocks.find((s) => s.socketId === 'radial_port')!;
+    expect(stretchRad.offsetLocal[0]).toBeGreaterThan(baseRad.offsetLocal[0]);
+
+    const dBase = compileShipAssemblyToDesign({ tree: base, name: 'Base Shuttle' });
+    const dMod = compileShipAssemblyToDesign({ tree: painted, name: 'Armored Shuttle' });
+    expect(dMod.maxHull).toBeGreaterThan(dBase.maxHull);
+    expect(dMod.paint?.finish).toBe('thermal_ceramic');
   });
 });

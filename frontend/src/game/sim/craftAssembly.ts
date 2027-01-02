@@ -24,6 +24,8 @@ import { HULL_MAX_THRUSTERS } from './propulsionFuel';
 import type {
   CraftAssemblyNode,
   CraftAssemblyTree,
+  CraftHullConfig,
+  CraftMaterialFinish,
   CraftPaintLivery,
   CraftSymmetryCount,
   GameResourceKey,
@@ -35,6 +37,59 @@ import type {
   ShipSlotCategory,
   WorldBody,
 } from './types';
+
+export const MATERIAL_FINISH_OPTIONS: ReadonlyArray<{
+  id: CraftMaterialFinish;
+  label: string;
+  shortLabel: string;
+  note: string;
+}> = [
+  { id: 'brushed_titanium', label: 'Brushed Titanium', shortLabel: 'Titanium', note: 'Riveted aerospace alloy panels' },
+  { id: 'thermal_ceramic', label: 'Thermal Ceramic', shortLabel: 'Ceramic', note: 'Dark-grouted TPS heatshield tiles' },
+  { id: 'carbon_stealth', label: 'Carbon Stealth', shortLabel: 'Carbon', note: '2×2 twill carbon composite weave' },
+  { id: 'gold_mli', label: 'Gold MLI Foil', shortLabel: 'Gold MLI', note: 'Crinkled Kapton multi-layer foil' },
+  { id: 'orbital_white', label: 'Orbital White', shortLabel: 'White', note: 'Quilted thermal Whipple blankets' },
+];
+
+export function getDefaultHullConfig(hullId: ShipClassId): CraftHullConfig {
+  switch (hullId) {
+    case 'corvette':
+      return { lengthScale: 1, radiusScale: 1, noseStyle: 'heavy_prow', crossSection: 'hexagonal', finStyle: 'armor_strakes', armorCladding: 25 };
+    case 'frigate':
+      return { lengthScale: 1, radiusScale: 1, noseStyle: 'heavy_prow', crossSection: 'octagonal', finStyle: 'armor_strakes', armorCladding: 35 };
+    case 'lander':
+      return { lengthScale: 1, radiusScale: 1, noseStyle: 'blunt_capsule', crossSection: 'hexagonal', finStyle: 'none', armorCladding: 0 };
+    case 'freighter':
+    case 'colony_ark':
+      return { lengthScale: 1, radiusScale: 1, noseStyle: 'blunt_capsule', crossSection: 'box_truss', finStyle: 'none', armorCladding: 0 };
+    case 'probe':
+      return { lengthScale: 1, radiusScale: 1, noseStyle: 'needle_spear', crossSection: 'octagonal', finStyle: 'none', armorCladding: 0 };
+    case 'ftl_vessel':
+      return { lengthScale: 1, radiusScale: 1, noseStyle: 'needle_spear', crossSection: 'cylindrical', finStyle: 'stabilizer_fins', armorCladding: 20 };
+    case 'shuttle':
+    default:
+      return { lengthScale: 1, radiusScale: 1, noseStyle: 'conical', crossSection: 'cylindrical', finStyle: 'delta_wings', armorCladding: 0 };
+  }
+}
+
+export function setAssemblyHullConfig(
+  tree: CraftAssemblyTree,
+  patch: Partial<CraftHullConfig>
+): CraftAssemblyTree {
+  const base = tree.hullConfig ?? getDefaultHullConfig(tree.rootHullId);
+  const clampN = (v: number | undefined, fallback: number, min: number, max: number) =>
+    v !== undefined && Number.isFinite(v) ? Math.max(min, Math.min(max, Math.round(v * 100) / 100)) : fallback;
+  return {
+    ...tree,
+    hullConfig: {
+      ...base,
+      ...patch,
+      lengthScale: clampN(patch.lengthScale, base.lengthScale, 0.7, 1.6),
+      radiusScale: clampN(patch.radiusScale, base.radiusScale, 0.75, 1.45),
+      armorCladding: clampN(patch.armorCladding, base.armorCladding, 0, 100),
+    },
+  };
+}
 
 export const SYMMETRY_OPTIONS: readonly CraftSymmetryCount[] = [1, 2, 4, 6];
 export const MAX_ASSEMBLY_DEPTH = 3;
@@ -149,9 +204,16 @@ export function getShipModuleById(partId: string): ShipModuleDef | undefined {
  * Base snap sockets for a chassis: the 6 classic hardpoint slots plus 2 radial
  * pod mounts (`radial_port`, `radial_aft`) that support `1×/2×/4×/6×` symmetry.
  */
-export function getChassisSockets(hullId: ShipClassId): AssemblySocketDef[] {
-  const r = CHASSIS_RADIAL_RADIUS[hullId] ?? 0.72;
-  const [zMid, zAft] = CHASSIS_RADIAL_Z[hullId] ?? [0.2, -0.8];
+export function getChassisSockets(
+  hullId: ShipClassId,
+  hullConfig?: CraftHullConfig
+): AssemblySocketDef[] {
+  const lScl = hullConfig?.lengthScale ?? 1.0;
+  const rScl = hullConfig?.radiusScale ?? 1.0;
+  const r = (CHASSIS_RADIAL_RADIUS[hullId] ?? 0.72) * rScl;
+  const [rawZMid, rawZAft] = CHASSIS_RADIAL_Z[hullId] ?? [0.2, -0.8];
+  const zMid = rawZMid * lScl;
+  const zAft = rawZAft * lScl;
   return [
     {
       socketId: 'propulsion',
@@ -160,9 +222,9 @@ export function getChassisSockets(hullId: ShipClassId): AssemblySocketDef[] {
       radial: false,
       depth: 0,
       acceptedCategories: ['propulsion'],
-      offsetLocal: [0, 0, zAft - 0.35],
+      offsetLocal: [0, 0, zAft - 0.35 * lScl],
       attachDir: [0, 0, -1],
-      ringRadius: 0.42,
+      ringRadius: 0.42 * rScl,
     },
     {
       socketId: 'ftl',
@@ -171,9 +233,9 @@ export function getChassisSockets(hullId: ShipClassId): AssemblySocketDef[] {
       radial: false,
       depth: 0,
       acceptedCategories: ['ftl'],
-      offsetLocal: [0, 0.28, zAft * 0.55],
+      offsetLocal: [0, 0.28 * rScl, zAft * 0.55],
       attachDir: [0, 1, 0],
-      ringRadius: 0.34,
+      ringRadius: 0.34 * rScl,
     },
     {
       socketId: 'power',
@@ -182,7 +244,7 @@ export function getChassisSockets(hullId: ShipClassId): AssemblySocketDef[] {
       radial: false,
       depth: 0,
       acceptedCategories: ['power', 'structure'],
-      offsetLocal: [0, 0.1, zMid * 0.2],
+      offsetLocal: [0, 0.1 * rScl, zMid * 0.2],
       attachDir: [1, 0, 0],
       ringRadius: 0.34,
     },
@@ -193,7 +255,7 @@ export function getChassisSockets(hullId: ShipClassId): AssemblySocketDef[] {
       radial: false,
       depth: 0,
       acceptedCategories: ['cargo', 'structure'],
-      offsetLocal: [0, -0.35, zMid * 0.5],
+      offsetLocal: [0, -0.35 * rScl, zMid * 0.5],
       attachDir: [0, -1, 0],
       ringRadius: 0.38,
     },
@@ -204,7 +266,7 @@ export function getChassisSockets(hullId: ShipClassId): AssemblySocketDef[] {
       radial: false,
       depth: 0,
       acceptedCategories: ['sensors'],
-      offsetLocal: [0, 0.38, Math.abs(zMid) + 0.55],
+      offsetLocal: [0, 0.38 * rScl, (Math.abs(rawZMid) + 0.55) * lScl],
       attachDir: [0, 1, 0],
       ringRadius: 0.3,
     },
@@ -215,7 +277,7 @@ export function getChassisSockets(hullId: ShipClassId): AssemblySocketDef[] {
       radial: false,
       depth: 0,
       acceptedCategories: ['weapons'],
-      offsetLocal: [0, 0.05, Math.abs(zMid) + 0.85],
+      offsetLocal: [0, 0.05 * rScl, (Math.abs(rawZMid) + 0.85) * lScl],
       attachDir: [0, 0, 1],
       ringRadius: 0.3,
     },
@@ -291,7 +353,7 @@ function getNodeDepth(node: CraftAssemblyNode, byId: Map<string, CraftAssemblyNo
 }
 
 export function getAllAssemblySockets(tree: CraftAssemblyTree): AssemblySocketDef[] {
-  const sockets: AssemblySocketDef[] = [...getChassisSockets(tree.rootHullId)];
+  const sockets: AssemblySocketDef[] = [...getChassisSockets(tree.rootHullId, tree.hullConfig)];
   const byId = new Map(tree.nodes.map((n) => [n.id, n]));
   for (const node of tree.nodes) {
     const depth = getNodeDepth(node, byId);
@@ -747,6 +809,26 @@ export function compileShipAssemblyToDesign(params: CompileAssemblyParams): Ship
   }
 
   const hullProp = HULL_PROPULSION_DEFAULTS[hullId];
+  // Parametric hull sculpting volume & armor cladding rollup (no delta when omitted / default 1.0 & 0)
+  if (tree.hullConfig) {
+    const defCfg = getDefaultHullConfig(hullId);
+    const lScl = tree.hullConfig.lengthScale ?? 1.0;
+    const rScl = tree.hullConfig.radiusScale ?? 1.0;
+    const volDelta = lScl * rScl * rScl - 1.0;
+    const armorDelta = Math.max(0, (tree.hullConfig.armorCladding ?? 0) - defCfg.armorCladding);
+    if (Math.abs(volDelta) > 0.01) {
+      extraDryMassT += Math.round(hullProp.baseDryMassT * volDelta * 0.45);
+      extraFuelFromTanksT += Math.round(hullProp.defaultFuelMassT * volDelta * 0.35);
+      extraHullBonus += Math.round(volDelta * 18);
+      if (volDelta > 0) addCost(extraCost, { alloys: Math.round(volDelta * 8) }, 1);
+    }
+    if (armorDelta > 0) {
+      const aFrac = armorDelta / 100;
+      extraDryMassT += Math.round(hullProp.baseDryMassT * aFrac * 0.35);
+      extraHullBonus += Math.round(aFrac * 65);
+      addCost(extraCost, { alloys: Math.round(aFrac * 18), polymers: Math.round(aFrac * 6) }, 1);
+    }
+  }
   const baseDefaultFuel = Math.max(
     1,
     hullProp.defaultFuelMassT + extraFuelFromTanksT
