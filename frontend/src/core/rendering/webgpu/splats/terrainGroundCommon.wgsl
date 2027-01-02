@@ -144,7 +144,7 @@ fn tgApplyHdrFog(litIn: vec3<f32>, camDist: f32, dayFactor: f32, atmo: f32) -> v
   let pressureBar = max(0.0, u.cameraMeta.z);
   let fogDensity = smoothstep(0.005, 0.12, pressureBar) * clamp(atmo * 0.92 + clamp(log2(1.0 + pressureBar) * 0.22, 0.0, 0.55), 0.0, 0.98);
   let expFogT = clamp((1.0 - exp(-camDist * (2.5 / max(u.extra.x, 1200.0)))) * fogDensity, 0.0, 0.96);
-  let atmoFogColor = mix(vec3<f32>(0.016, 0.026, 0.058), u.skyHorizon.rgb * 1.12, dayFactor) * (0.30 + 0.70 * dayFactor) + u.auroraLight.rgb * (0.14 * (1.0 - dayFactor));
+  let atmoFogColor = mix(vec3<f32>(0.016, 0.026, 0.058), u.skyHorizon.rgb * 0.86, dayFactor) * (0.30 + 0.70 * dayFactor) + u.auroraLight.rgb * (0.14 * (1.0 - dayFactor));
   return clamp(mix(max(litIn, vec3<f32>(0.0)), atmoFogColor, expFogT), vec3<f32>(0.0), vec3<f32>(16.0));
 }
 fn tgCloudShadowFactor(eastM: f32, northM: f32, timeSec: f32, windDir: vec2<f32>, cov: f32, camDist: f32) -> f32 {
@@ -181,9 +181,11 @@ fn tgSampleGroundPbr(
   let sRock = mix(sRockBase, sIceCliff, clamp(snowW * cliffW * 0.85, 0.0, 1.0));
   let sSnow = textureSampleLevel(pbrAlbedoTex, pbrSampler, uvA * 0.65, PBR_SNOW_CRUST, mipLvl);
   let bank = clamp(0.45 + (smField(posEN * smCellsPer(3.1)).b - 0.5) * 1.3, 0.0, 1.0);
-  var out = mix(sHumus, sLitter, clamp(forestW * 0.72 + bank * 0.42, 0.0, 1.0));
+  let vegSoil = mix(sHumus, sLitter, clamp(forestW * 0.72 + bank * 0.30, 0.0, 1.0));
+  let vegWeight = clamp(grassW + forestW, 0.0, 1.0);
+  var out = mix(sRock, vegSoil, vegWeight);
   out = mix(out, sSand, clamp(max(aridW, beachW * 0.88), 0.0, 1.0));
-  out = mix(out, sRock, clamp(cliffW * 0.90 + (1.0 - max(grassW, max(forestW, aridW))) * 0.28, 0.0, 1.0));
+  out = mix(out, sRock, clamp(cliffW * 0.90, 0.0, 1.0));
   out = mix(out, sSnow, clamp(snowW, 0.0, 1.0));
   return out;
 }

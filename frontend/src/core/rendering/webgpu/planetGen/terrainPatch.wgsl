@@ -339,10 +339,10 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
     (1.0 - isMolten) *
     (1.0 - seaIceMask);
 
-  let desertCol = u.landLow.rgb * vec3<f32>(1.16, 1.06, 0.86);
-  let sandTint = mix(u.landLow.rgb * 1.18, vec3<f32>(0.78, 0.73, 0.59), 0.45);
-  let midlandCol = mix(u.landLow.rgb, u.landHigh.rgb, 0.45) * vec3<f32>(1.03, 1.01, 0.97);
-  let alpineRockCol = mix(u.landHigh.rgb, u.ice.rgb * 0.72 + vec3<f32>(0.22, 0.23, 0.25), 0.34);
+  let desertCol = u.landLow.rgb * vec3<f32>(1.04, 0.94, 0.74);
+  let sandTint = mix(u.landLow.rgb * 1.02, vec3<f32>(0.64, 0.58, 0.44), 0.38);
+  let midlandCol = mix(u.landLow.rgb, u.landHigh.rgb, 0.45) * vec3<f32>(0.94, 0.92, 0.89);
+  let alpineRockCol = mix(u.landHigh.rgb * 0.86, u.landHigh.rgb * vec3<f32>(0.78, 0.80, 0.84), 0.42);
   var landCol = mix(u.landLow.rgb, desertCol, aridMask * (1.0 - landSnowMask));
   landCol = mix(landCol, midlandCol, smootherstep(0.06, 0.42, altNorm));
   landCol = mix(landCol, u.landHigh.rgb, smootherstep(0.32, 0.74, altNorm));
@@ -361,7 +361,7 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
   landCol = mix(landCol, u.landHigh.rgb * 0.90, mtnRidge * 0.45 * (1.0 - landSnowMask * 0.5));
   let rimDust = max(0.0, ejecta);
   let bowlDark = min(0.0, ejecta);
-  landCol = mix(landCol, mix(landCol * 1.32, u.ice.rgb, 0.22), rimDust * mix(0.55, 0.78, airlessK));
+  landCol = mix(landCol, landCol * 1.14, rimDust * mix(0.55, 0.78, airlessK));
   landCol = landCol * (1.0 + bowlDark * mix(0.28, 0.42, airlessK));
   if (fissure > 0.005) {
     let cryoFissureW = (1.0 - smootherstep(freezingK - 12.0, freezingK + 4.0, tempK)) * hasFreeze;
@@ -1124,10 +1124,16 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
     let nHum = textureSampleLevel(pbrNormalTex, pbrSampler, uvA, 2, pbrMip);
     let nRck = textureSampleLevel(pbrNormalTex, pbrSampler, uvA * 0.72, rockL, pbrMip);
     let nSnd = textureSampleLevel(pbrNormalTex, pbrSampler, uvA * 0.85, 6, pbrMip);
-    let pbrM = mix(mix(mix(aSnd, mix(aHum, aLit, 0.45), clamp(wGrass + 0.35, 0.0, 1.0)), aRck, clamp(wRock, 0.0, 1.0)), aSnw, clamp(wSnow, 0.0, 1.0));
-    let nMix = mix(mix(nSnd.xyz, nHum.xyz, clamp(wGrass, 0.0, 1.0)), nRck.xyz, clamp(wRock, 0.0, 1.0)) * 2.0 - 1.0;
-    let pbrLuma = max(0.05, dot(pbrM.rgb, vec3<f32>(0.299, 0.587, 0.114)));
-    biomeCol = biomeCol * mix(vec3<f32>(1.0), clamp(pbrM.rgb / pbrLuma, vec3<f32>(0.70), vec3<f32>(1.36)) * mix(0.70, 1.34, pbrLuma), pbrFade * 0.78);
+    let vegSoil = mix(aHum, aLit, clamp(wForest * 0.72 + 0.22, 0.0, 1.0));
+    let vegWeight = clamp(wGrass + wForest + wTundra * 0.5, 0.0, 1.0);
+    let dryBase = mix(aRck, vegSoil, vegWeight);
+    let pbrM = mix(mix(dryBase, aSnd, clamp(wSand, 0.0, 1.0)), aSnw, clamp(wSnow, 0.0, 1.0));
+    let nMix = mix(mix(nRck.xyz, nHum.xyz, vegWeight), nSnd.xyz, clamp(wSand, 0.0, 1.0)) * 2.0 - 1.0;
+    let pbrLin = pow(max(pbrM.rgb, vec3<f32>(0.002)), vec3<f32>(2.2));
+    let pbrLuma = max(0.02, dot(pbrLin, vec3<f32>(0.2126, 0.7152, 0.0722)));
+    let pbrChroma = clamp(pbrLin / pbrLuma, vec3<f32>(0.72), vec3<f32>(1.32));
+    let pbrContrast = mix(0.46, 1.04, clamp((pbrLuma - 0.08) / 0.44, 0.0, 1.0));
+    biomeCol = biomeCol * mix(vec3<f32>(1.0), pbrChroma * pbrContrast, pbrFade * 0.84);
     pbrAO = mix(1.0, pbrM.a, pbrFade * 0.72);
     let upRefP = select(vec3<f32>(0.0, 1.0, 0.0), vec3<f32>(1.0, 0.0, 0.0), abs(N.y) > 0.90);
     let tP = normalize(cross(upRefP, N));
@@ -1138,10 +1144,12 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
     matRough = mix(matRough, 0.76, cityGroundMask);
     matSpec = mix(matSpec, 0.16, cityGroundMask);
   }
+  let groundAlb = select(biomeCol, pow(max(biomeCol, vec3<f32>(0.001)), vec3<f32>(1.32)), isSatLayer > 0.5 && cityGroundMask < 0.5);
   let ndlEff = max(0.0, dot(N_eff, L));
   let specPow = mix(112.0, 12.0, matRough);
   let specTerm = pow(max(0.0, dot(N_eff, H)), specPow) * matSpec * sunVis * isSatLayer;
-  let grazingSheen = pow(1.0 - max(0.0, dot(N_eff, V)), 4.0) * (wGrass * 0.16 + wSnow * 0.14) * (1.0 - submergedMask) * sunVis * isSatLayer;
+  let grazingSheen = pow(1.0 - max(0.0, dot(N_eff, V)), 4.0) * (wGrass * 0.06 + wSnow * 0.08) * (1.0 - submergedMask) * sunVis * isSatLayer;
+  let sheenTint = mix(groundAlb, vec3<f32>(1.0), wSnow);
 
   let csmShad = envEvalCsmShadow(in.relPos, dist, N_eff, L);
   let aurDir = u.auroraDir.xyz;
@@ -1150,9 +1158,9 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
   let aurRim = aurRimCol * pow(1.0 - max(0.0, dot(N_eff, V)), 3.2) * smoothstep(-0.12, 0.68, dot(N_eff, aurDir)) * (0.18 + wSnow * 0.58 + wGrass * 0.24) * 0.30 * (1.0 - submergedMask);
   let iblDiff = mix(skyAmbient * (0.28 + 0.32 * max(0.0, N_eff.y)), envEvalSHDiffuse(N_eff) * 0.72, clamp(envU.iblMeta.x, 0.0, 1.0));
   let specFres = pow(1.0 - max(0.0, dot(N_eff, V)), 4.0) * matSpec * (1.0 - submergedMask) * isSatLayer;
-  let iblSpec = envSampleSpecularIbl(reflect(-V, N_eff), matRough) * specFres * 0.42;
+  let iblSpec = envSampleSpecularIbl(reflect(-V, N_eff), matRough) * specFres * 0.24;
   let secL = envEvalSecondaryLights(N_eff, V, matRough, matSpec, 0.0, 1.0);
-  var lit = biomeCol * pbrAO * (iblDiff + aurTop + secL.diff + starTint * ndlEff * 1.02 * sunVis * envSunTransmittance() * csmShad) + (starTint * (specTerm + matSpark * sunVis + grazingSheen) * csmShad + secL.spec) + iblSpec + aurRim;
+  var lit = groundAlb * pbrAO * (iblDiff + aurTop + secL.diff + starTint * ndlEff * 1.02 * sunVis * envSunTransmittance() * csmShad) + (starTint * (specTerm + matSpark * sunVis + grazingSheen * sheenTint) * csmShad + secL.spec) + iblSpec + aurRim;
 
   // Subtle underwater sunlight caustics across shallow ocean floors
   let isUnderwater = hasOceanNow > 0.5 && u.cameraMeta.x < 0.0;
@@ -1196,7 +1204,7 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
     let fogSigma = (2.6 / max(u.extra.x, 1200.0)) * clamp(baroRatio, 0.18, 3.2);
     let expFogT = (1.0 - exp(-dist * fogSigma)) * fogDensity;
     let edgeFade = smoothstep(max(78000.0, u.extra.x * 1.05), max(128000.0, u.extra.x * 1.48), dist);
-    let atmoFogColor = mix(vec3<f32>(0.02, 0.032, 0.064), u.skyHorizon.rgb, dayFactor) * (0.35 + 0.65 * dayFactor) + u.auroraLight.rgb * (0.14 * (1.0 - dayFactor));
+    let atmoFogColor = mix(vec3<f32>(0.02, 0.032, 0.064), u.skyHorizon.rgb * 0.84, dayFactor) * (0.35 + 0.65 * dayFactor) + u.auroraLight.rgb * (0.14 * (1.0 - dayFactor));
     let horizonFallback = mix(vec3<f32>(0.012, 0.018, 0.036), atmoFogColor, clamp(atmo, 0.0, 1.0));
     lit = mix(lit, atmoFogColor, clamp(expFogT, 0.0, 0.96));
     lit = mix(lit, horizonFallback, edgeFade);

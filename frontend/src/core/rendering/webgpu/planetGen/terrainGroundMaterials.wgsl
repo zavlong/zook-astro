@@ -106,7 +106,7 @@ fn evalGroundMaterials(
     accMul = accMul + gMul * wGrass;
     accGrad = accGrad + gGrad * wGrass;
     accRough = accRough + 0.84 * wGrass;
-    accSpec = accSpec + 0.08 * wGrass;
+    accSpec = accSpec + 0.04 * wGrass;
     wSum = wSum + wGrass;
   }
 
@@ -137,7 +137,7 @@ fn evalGroundMaterials(
       let vCan = evalPlanetCellVoronoi3D(c16, seed + 22511u);
       let crownDome = 1.0 - smoothstep(0.08, 0.56, vCan.x);
       let shadowGap = mix(0.46, 1.16, smoothstep(0.0, 0.24, vCan.w) * (0.45 + 0.55 * crownDome));
-      let crownHue = mix(vec3<f32>(0.76, 1.08, 0.62), vec3<f32>(1.38, 1.08, 0.46), smoothstep(0.46, 0.92, vCan.y) * 0.72);
+      let crownHue = mix(vec3<f32>(0.84, 0.90, 0.94), vec3<f32>(1.10, 1.02, 0.88), smoothstep(0.46, 0.92, vCan.y) * 0.65);
       fMul = mix(fMul, crownHue * shadowGap, aerialW * 0.82);
       let vCanX = evalPlanetCellVoronoi3D(splitPlanetCell(aCell, aFrac, lp + eDir * 2.2, 4u), seed + 22511u).x;
       let vCanZ = evalPlanetCellVoronoi3D(splitPlanetCell(aCell, aFrac, lp + nDir * 2.2, 4u), seed + 22511u).x;
@@ -146,7 +146,7 @@ fn evalGroundMaterials(
     accMul = accMul + fMul * wForest;
     accGrad = accGrad + fGrad * wForest;
     accRough = accRough + 0.88 * wForest;
-    accSpec = accSpec + 0.06 * wForest;
+    accSpec = accSpec + 0.03 * wForest;
     wSum = wSum + wForest;
   }
 
@@ -171,7 +171,7 @@ fn evalGroundMaterials(
       sSpark = qGlint * fadeSub * 0.55;
     }
     let sRough = mix(0.74, 0.16, wWetShore);
-    let sSpec = mix(0.14, 0.85, wWetShore);
+    let sSpec = mix(0.06, 0.72, wWetShore);
     accMul = accMul + sMul * wSand;
     accGrad = accGrad + sGrad * wSand;
     accRough = accRough + sRough * wSand;
@@ -206,7 +206,7 @@ fn evalGroundMaterials(
     accMul = accMul + rMul * wRock;
     accGrad = accGrad + rGrad * wRock;
     accRough = accRough + 0.78 * wRock;
-    accSpec = accSpec + 0.18 * wRock;
+    accSpec = accSpec + 0.08 * wRock;
     wSum = wSum + wRock;
   }
 
@@ -265,7 +265,7 @@ fn evalGroundMaterials(
     accMul = accMul + tMul * wTundra;
     accGrad = accGrad + tGrad * wTundra;
     accRough = accRough + 0.86 * wTundra;
-    accSpec = accSpec + 0.08 * wTundra;
+    accSpec = accSpec + 0.04 * wTundra;
     wSum = wSum + wTundra;
   }
 
