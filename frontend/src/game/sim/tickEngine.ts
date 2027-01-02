@@ -33,6 +33,12 @@ import { advanceDailySimCityConstruction } from './simCityEngine';
 import { advanceTradeRoutesTick } from './tradeRoutes';
 import { computeShipPassengerCapacity } from './designerCatalog';
 import { autoPlaceSurfacePin, districtToSurfacePinKind } from './surfacePins';
+import { computeStationDesignStats, STATION_BAY_BY_ID } from './designerCatalog';
+import {
+  computeStationExpansionDelta,
+  computeStationSeedPopulation,
+  evaluateStationHabitat,
+} from './stationHabitat';
 import {
   AEROSTAT_MODULES,
   computeTileClaimCost,
@@ -124,12 +130,16 @@ function cloneState(state: GameState): GameState {
       })),
       aerostatSlots: b.aerostatSlots.map((s) => ({
         ...s,
+        bays: s.bays ? [...s.bays] : undefined,
+        expansion: s.expansion ? { ...s.expansion, targetBays: [...s.expansion.targetBays] } : null,
         construction: s.construction ? { ...s.construction } : null,
       })),
       orbitalZone: {
         ...b.orbitalZone,
         slots: b.orbitalZone.slots.map((s) => ({
           ...s,
+          bays: s.bays ? [...s.bays] : undefined,
+          expansion: s.expansion ? { ...s.expansion, targetBays: [...s.expansion.targetBays] } : null,
           construction: s.construction ? { ...s.construction } : null,
         })),
         controlShares: { ...b.orbitalZone.controlShares },
@@ -472,20 +482,44 @@ function resolveAerostatAndOrbitalOrders(
       continue;
     }
     const def = AEROSTAT_MODULES[order.module];
+    const customDesign =
+      order.bays && order.bays.length > 0
+        ? computeStationDesignStats(
+            order.chassis ?? 'aerostat',
+            order.bays,
+            order.designName ?? def.label,
+            order.designId ?? `stn-aero-${order.slotIndex}`,
+            {
+              spinRadiusM: order.spinRadiusM,
+              spinRpm: order.spinRpm,
+              homeworldGravityG: faction.homeworldGravityG ?? 1.0,
+              hostBodyGravityG: body.gravityG,
+            }
+          )
+        : null;
+    const buildCost = customDesign ? customDesign.cost : def.cost;
+    const buildMonths = customDesign?.buildMonths ?? def.buildMonths;
     if (!order.paidCost) {
       syncExternalFactionResourceDeltaToHomeworld(state, faction.id);
       const orbAvail = getAvailableResourcesForBodyOrbital(state, body, faction.id);
-      if (!canAfford(orbAvail, def.cost)) continue;
-      spendResourcesAtBodyOrbital(state, body, faction.id, def.cost);
+      if (!canAfford(orbAvail, buildCost)) continue;
+      spendResourcesAtBodyOrbital(state, body, faction.id, buildCost);
     }
     slot.ownerFactionId = faction.id;
     slot.roleIcon = order.roleIcon;
     slot.designName = order.designName;
+    slot.designId = order.designId;
+    slot.chassis = customDesign ? customDesign.chassis : 'aerostat';
+    slot.bays = customDesign ? [...customDesign.bays] : undefined;
+    slot.spinRadiusM = customDesign?.spinRadiusM;
+    slot.spinRpm = customDesign?.spinRpm;
+    slot.popCap = customDesign?.habitat?.popCap;
+    slot.habitability = customDesign?.habitat?.habitability;
     slot.construction = {
       item: order.module,
       factionId: faction.id,
-      monthsRemaining: def.buildMonths,
-      totalMonths: def.buildMonths,
+      monthsRemaining: buildMonths,
+      totalMonths: buildMonths,
     };
   }
 
@@ -499,6 +533,23 @@ function resolveAerostatAndOrbitalOrders(
       continue;
     }
     const def = ORBITAL_MODULES[order.module];
+    const customDesign =
+      order.bays && order.bays.length > 0
+        ? computeStationDesignStats(
+            order.chassis ?? 'orbital',
+            order.bays,
+            order.designName ?? def.label,
+            order.designId ?? `stn-orb-${order.slotIndex}`,
+            {
+              spinRadiusM: order.spinRadiusM,
+              spinRpm: order.spinRpm,
+              homeworldGravityG: faction.homeworldGravityG ?? 1.0,
+              hostBodyGravityG: body.gravityG,
+            }
+          )
+        : null;
+    const buildCost = customDesign ? customDesign.cost : def.cost;
+    const buildMonths = customDesign?.buildMonths ?? def.buildMonths;
     if (def.requiresTech && !faction.unlockedTechs.includes(def.requiresTech)) {
       if (order.paidCost) refundResources(faction.resources, order.paidCost);
       continue;
@@ -510,7 +561,7 @@ function resolveAerostatAndOrbitalOrders(
     if (!order.paidCost) {
       syncExternalFactionResourceDeltaToHomeworld(state, faction.id);
       const orbAvail = getAvailableResourcesForBodyOrbital(state, body, faction.id);
-      if (!canAfford(orbAvail, def.cost)) continue;
+      if (!canAfford(orbAvail, buildCost)) continue;
     }
 
     let slot = body.orbitalZone.slots[order.slotIndex];
@@ -526,16 +577,23 @@ function resolveAerostatAndOrbitalOrders(
       body.orbitalZone.slots.map((s) => s.ownerFactionId).filter(Boolean)
     );
     if (!order.paidCost) {
-      spendResourcesAtBodyOrbital(state, body, faction.id, def.cost);
+      spendResourcesAtBodyOrbital(state, body, faction.id, buildCost);
     }
     slot.ownerFactionId = faction.id;
     slot.roleIcon = order.roleIcon;
     slot.designName = order.designName;
+    slot.designId = order.designId;
+    slot.chassis = customDesign ? customDesign.chassis : 'orbital';
+    slot.bays = customDesign ? [...customDesign.bays] : undefined;
+    slot.spinRadiusM = customDesign?.spinRadiusM;
+    slot.spinRpm = customDesign?.spinRpm;
+    slot.popCap = customDesign?.habitat?.popCap;
+    slot.habitability = customDesign?.habitat?.habitability;
     slot.construction = {
       item: order.module,
       factionId: faction.id,
-      monthsRemaining: def.buildMonths,
-      totalMonths: def.buildMonths,
+      monthsRemaining: buildMonths,
+      totalMonths: buildMonths,
     };
 
     if (existingOwners.size > 0 && !existingOwners.has(faction.id)) {
@@ -548,6 +606,56 @@ function resolveAerostatAndOrbitalOrders(
         body.id
       );
     }
+  }
+
+  // Live Modular Station Expansions (incremental delta cost & timer)
+  for (const order of orders) {
+    if (order.kind !== 'expand_station') continue;
+    const body = getBody(state, order.bodyId);
+    const faction = getFactionById(state, order.factionId);
+    if (!body || !faction) {
+      if (faction && order.paidCost) refundResources(faction.resources, order.paidCost);
+      continue;
+    }
+    const slot =
+      order.slotKind === 'orbital'
+        ? body.orbitalZone.slots[order.slotIndex]
+        : body.aerostatSlots[order.slotIndex];
+    if (!slot || slot.ownerFactionId !== faction.id || slot.construction || slot.expansion) {
+      if (order.paidCost) refundResources(faction.resources, order.paidCost);
+      continue;
+    }
+    const delta = computeStationExpansionDelta(
+      slot,
+      {
+        chassis: order.targetChassis,
+        bays: order.targetBays,
+        spinRadiusM: order.targetSpinRadiusM,
+        spinRpm: order.targetSpinRpm,
+      },
+      (bayId) => STATION_BAY_BY_ID[bayId]?.cost
+    );
+    if (!delta.hasChanges) {
+      if (order.paidCost) refundResources(faction.resources, order.paidCost);
+      continue;
+    }
+    if (!order.paidCost) {
+      syncExternalFactionResourceDeltaToHomeworld(state, faction.id);
+      const orbAvail = getAvailableResourcesForBodyOrbital(state, body, faction.id);
+      if (!canAfford(orbAvail, delta.deltaCost)) continue;
+      spendResourcesAtBodyOrbital(state, body, faction.id, delta.deltaCost);
+    }
+    slot.expansion = {
+      targetDesignId: order.targetDesignId,
+      targetDesignName: order.targetDesignName,
+      targetChassis: order.targetChassis,
+      targetBays: [...order.targetBays],
+      targetSpinRadiusM: order.targetSpinRadiusM,
+      targetSpinRpm: order.targetSpinRpm,
+      monthsRemaining: delta.deltaMonths,
+      totalMonths: delta.deltaMonths,
+      paidCost: order.paidCost ?? delta.deltaCost,
+    };
   }
 }
 
@@ -940,44 +1048,118 @@ function advanceConstructions(
     }
 
     for (const slot of body.aerostatSlots) {
-      if (!slot.construction) continue;
-      slot.construction.monthsRemaining -= 1;
-      if (slot.construction.monthsRemaining <= 0) {
-        const done = slot.construction.item;
-        const faction = getFactionById(state, slot.construction.factionId);
-        slot.module = done;
-        slot.construction = null;
-        if (faction?.isPlayer) {
-          pushEvent(
-            state,
-            events,
-            'construction',
-            `Aerostat ${AEROSTAT_MODULES[done].shortLabel} Online`,
-            `Cloud-deck habitat #${slot.slotIndex + 1} deployed in ${body.name}'s ~1-bar layer.`,
-            body.id
-          );
+      if (slot.construction) {
+        slot.construction.monthsRemaining -= 1;
+        if (slot.construction.monthsRemaining <= 0) {
+          const done = slot.construction.item;
+          const faction = getFactionById(state, slot.construction.factionId);
+          slot.module = done;
+          slot.construction = null;
+          if ((slot.popCap ?? 0) >= 5_000 && !slot.population) {
+            slot.population = computeStationSeedPopulation(slot.chassis ?? 'aerostat', slot.popCap!);
+          }
+          if (faction?.isPlayer) {
+            pushEvent(
+              state,
+              events,
+              'construction',
+              `Aerostat ${slot.designName || AEROSTAT_MODULES[done].shortLabel} Online`,
+              `Cloud-deck habitat #${slot.slotIndex + 1} deployed in ${body.name}'s ~1-bar layer.`,
+              body.id
+            );
+          }
         }
+      } else if (slot.expansion) {
+        slot.expansion.monthsRemaining -= 1;
+        if (slot.expansion.monthsRemaining <= 0) {
+          const exp = slot.expansion;
+          const faction = slot.ownerFactionId ? getFactionById(state, slot.ownerFactionId) : undefined;
+          slot.chassis = exp.targetChassis;
+          slot.bays = [...exp.targetBays];
+          slot.designName = exp.targetDesignName;
+          slot.designId = exp.targetDesignId;
+          const hab = evaluateStationHabitat({
+            chassis: exp.targetChassis,
+            bays: exp.targetBays,
+            spinRadiusM: exp.targetSpinRadiusM,
+            spinRpm: exp.targetSpinRpm,
+            homeworldGravityG: faction?.homeworldGravityG ?? 1.0,
+            hostBodyGravityG: body.gravityG,
+          });
+          slot.popCap = hab.popCap;
+          slot.habitability = hab.habitability;
+          if (hab.isHabitatColony && !slot.population) {
+            slot.population = computeStationSeedPopulation(exp.targetChassis, hab.popCap);
+          }
+          slot.expansion = null;
+          if (faction?.isPlayer) {
+            pushEvent(state, events, 'construction', `Aerostat Expanded: ${slot.designName}`, `Modular expansion complete at ${body.name}.`, body.id);
+          }
+        }
+      } else if ((slot.popCap ?? 0) >= 5_000 && slot.population && slot.population < slot.popCap!) {
+        const hab = slot.habitability ?? 0.6;
+        const growth = Math.round(slot.population * 0.012 * hab * (1 - slot.population / slot.popCap!));
+        slot.population = Math.min(slot.popCap!, slot.population + Math.max(25, growth));
       }
     }
 
     for (const slot of body.orbitalZone.slots) {
-      if (!slot.construction) continue;
-      slot.construction.monthsRemaining -= 1;
-      if (slot.construction.monthsRemaining <= 0) {
-        const done = slot.construction.item;
-        const faction = getFactionById(state, slot.construction.factionId);
-        slot.module = done;
-        slot.construction = null;
-        if (faction?.isPlayer) {
-          pushEvent(
-            state,
-            events,
-            'construction',
-            `Orbital ${ORBITAL_MODULES[done].label} Online`,
-            `Zero-g station slot #${slot.slotIndex + 1} operational around ${body.name}.`,
-            body.id
-          );
+      if (slot.construction) {
+        slot.construction.monthsRemaining -= 1;
+        if (slot.construction.monthsRemaining <= 0) {
+          const done = slot.construction.item;
+          const faction = getFactionById(state, slot.construction.factionId);
+          slot.module = done;
+          slot.construction = null;
+          if ((slot.popCap ?? 0) >= 5_000 && !slot.population) {
+            slot.population = computeStationSeedPopulation(slot.chassis ?? 'orbital', slot.popCap!);
+          }
+          if (faction?.isPlayer) {
+            pushEvent(
+              state,
+              events,
+              'construction',
+              `Orbital ${slot.designName || ORBITAL_MODULES[done].label} Online`,
+              `Zero-g station slot #${slot.slotIndex + 1} operational around ${body.name}.`,
+              body.id
+            );
+          }
         }
+      } else if (slot.expansion) {
+        slot.expansion.monthsRemaining -= 1;
+        if (slot.expansion.monthsRemaining <= 0) {
+          const exp = slot.expansion;
+          const faction = slot.ownerFactionId ? getFactionById(state, slot.ownerFactionId) : undefined;
+          slot.chassis = exp.targetChassis;
+          slot.bays = [...exp.targetBays];
+          slot.designName = exp.targetDesignName;
+          slot.designId = exp.targetDesignId;
+          slot.spinRadiusM = exp.targetSpinRadiusM;
+          slot.spinRpm = exp.targetSpinRpm;
+          if (exp.targetBays.includes('orbital_shipyard')) {
+            slot.module = 'orbital_shipyard';
+          }
+          const hab = evaluateStationHabitat({
+            chassis: exp.targetChassis,
+            bays: exp.targetBays,
+            spinRadiusM: exp.targetSpinRadiusM,
+            spinRpm: exp.targetSpinRpm,
+            homeworldGravityG: faction?.homeworldGravityG ?? 1.0,
+          });
+          slot.popCap = hab.popCap;
+          slot.habitability = hab.habitability;
+          if (hab.isHabitatColony && !slot.population) {
+            slot.population = computeStationSeedPopulation(exp.targetChassis, hab.popCap);
+          }
+          slot.expansion = null;
+          if (faction?.isPlayer) {
+            pushEvent(state, events, 'construction', `Station Expanded: ${slot.designName}`, `Modular expansion complete in ${body.name} orbit.`, body.id);
+          }
+        }
+      } else if ((slot.popCap ?? 0) >= 5_000 && slot.population && slot.population < slot.popCap!) {
+        const hab = slot.habitability ?? 0.6;
+        const growth = Math.round(slot.population * 0.012 * hab * (1 - slot.population / slot.popCap!));
+        slot.population = Math.min(slot.popCap!, slot.population + Math.max(25, growth));
       }
     }
   }

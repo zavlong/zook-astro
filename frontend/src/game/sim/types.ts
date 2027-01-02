@@ -417,6 +417,15 @@ export interface AerostatSlot {
   module: AerostatModuleType | null;
   roleIcon?: StationBayId;
   designName?: string;
+  designId?: string;
+  chassis?: StationChassis;
+  bays?: StationBayId[];
+  spinRadiusM?: number;
+  spinRpm?: number;
+  population?: number;
+  popCap?: number;
+  habitability?: number;
+  expansion?: ActiveStationExpansion | null;
   construction: ActiveConstruction<AerostatModuleType> | null;
 }
 
@@ -426,6 +435,15 @@ export interface OrbitalSlot {
   module: OrbitalModuleType | null;
   roleIcon?: StationBayId;
   designName?: string;
+  designId?: string;
+  chassis?: StationChassis;
+  bays?: StationBayId[];
+  spinRadiusM?: number;
+  spinRpm?: number;
+  population?: number;
+  popCap?: number;
+  habitability?: number;
+  expansion?: ActiveStationExpansion | null;
   construction: ActiveConstruction<OrbitalModuleType> | null;
 }
 
@@ -777,7 +795,7 @@ export interface ShipDesign {
   extraThrusterSlots?: number;
 }
 
-export type StationChassis = 'orbital' | 'aerostat';
+export type StationChassis = 'orbital' | 'stanford_torus' | 'oneill_cylinder' | 'aerostat';
 
 export type StationBayId =
   | 'propellant_depot'
@@ -785,7 +803,37 @@ export type StationBayId =
   | 'orbital_shipyard'
   | 'sensor_relay'
   | 'gas_scoop'
-  | 'hydroponics';
+  | 'hydroponics'
+  | 'habitation_ring'
+  | 'research_biodome';
+
+export type CoriolisComfortRating = 'optimal' | 'mild' | 'severe' | 'natural';
+
+export interface StationSpinSpec {
+  radiusM: number;
+  rpm: number;
+  spinG: number;
+  effectiveG: number;
+  coriolisRating: CoriolisComfortRating;
+  comfortFactor: number;
+  gravityFactor: number;
+  habitability: number;
+  popCap: number;
+  isHabitatColony: boolean;
+  spinStressEnergyKw: number;
+}
+
+export interface ActiveStationExpansion {
+  targetDesignId?: string;
+  targetDesignName: string;
+  targetChassis: StationChassis;
+  targetBays: StationBayId[];
+  targetSpinRadiusM?: number;
+  targetSpinRpm?: number;
+  monthsRemaining: number;
+  totalMonths: number;
+  paidCost?: Partial<ResourceMap>;
+}
 
 export interface StationBayDef {
   id: StationBayId;
@@ -810,6 +858,14 @@ export interface StationDesign {
   outputs: Partial<ResourceMap>;
   research: Partial<ResearchMap>;
   mappedModule: OrbitalModuleType | AerostatModuleType;
+  /** Centrifuge ring radius in meters (for spin-capable station cores). */
+  spinRadiusM?: number;
+  /** Centrifuge rotation speed in RPM (for spin-capable station cores). */
+  spinRpm?: number;
+  /** Derived Spin-G, Coriolis comfort, habitability & population cap specification. */
+  habitat?: StationSpinSpec;
+  /** Construction duration in months (core + bays). */
+  buildMonths?: number;
   /** Optional hull livery for Phase 2+ modular stations. */
   paint?: CraftPaintLivery;
 }
@@ -885,6 +941,11 @@ export type GameOrder =
       module: AerostatModuleType;
       roleIcon?: StationBayId;
       designName?: string;
+      designId?: string;
+      chassis?: StationChassis;
+      bays?: StationBayId[];
+      spinRadiusM?: number;
+      spinRpm?: number;
       paidCost?: Partial<ResourceMap>;
     }
   | {
@@ -896,6 +957,26 @@ export type GameOrder =
       module: OrbitalModuleType;
       roleIcon?: StationBayId;
       designName?: string;
+      designId?: string;
+      chassis?: StationChassis;
+      bays?: StationBayId[];
+      spinRadiusM?: number;
+      spinRpm?: number;
+      paidCost?: Partial<ResourceMap>;
+    }
+  | {
+      id: string;
+      kind: 'expand_station';
+      factionId: string;
+      bodyId: string;
+      slotKind: 'orbital' | 'aerostat';
+      slotIndex: number;
+      targetDesignId?: string;
+      targetDesignName: string;
+      targetChassis: StationChassis;
+      targetBays: StationBayId[];
+      targetSpinRadiusM?: number;
+      targetSpinRpm?: number;
       paidCost?: Partial<ResourceMap>;
     }
   | {

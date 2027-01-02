@@ -71,6 +71,8 @@ export interface DrydockBay3DProps {
   onRemoveNode?: (nodeId: string) => void;
   stationChassis: StationChassis;
   stationBays: Array<StationBayId | null>;
+  stationSpinRadiusM?: number;
+  stationSpinRpm?: number;
   testActive: boolean;
   dragPayload: ActiveDragPayload | null;
   selectedHardpointId: string | null;
@@ -354,6 +356,8 @@ function DrydockScene({
   onRemoveNode,
   stationChassis,
   stationBays,
+  stationSpinRadiusM,
+  stationSpinRpm = 0,
   testActive,
   dragPayload,
   selectedHardpointId,
@@ -402,13 +406,17 @@ function DrydockScene({
   const chassisGroup = useMemo(() => {
     return mode === 'ship'
       ? buildShipChassisGroup(hullId, mats)
-      : buildStationChassisGroup(stationChassis, mats);
-  }, [mode, hullId, stationChassis, mats]);
+      : buildStationChassisGroup(stationChassis, mats, { spinRadiusM: stationSpinRadiusM });
+  }, [mode, hullId, stationChassis, stationSpinRadiusM, mats]);
   useEffect(() => () => disposeGroupGeometries(chassisGroup), [chassisGroup]);
 
   const camDist =
     mode === 'station'
-      ? 9.6
+      ? stationChassis === 'oneill_cylinder'
+        ? 12.6
+        : stationChassis === 'stanford_torus'
+          ? 11.4
+          : 9.6
       : hullId === 'ftl_vessel' || hullId === 'colony_ark'
         ? 11.4
         : hullId === 'frigate' || hullId === 'freighter'
@@ -459,6 +467,18 @@ function DrydockScene({
     const rB = chassisGroup.getObjectByName('spinRingB');
     if (rA) rA.rotation.z += dt * (testActive ? 1.8 : 0.35);
     if (rB) rB.rotation.z -= dt * (testActive ? 1.3 : 0.24);
+
+    // Live centrifuge spin / counter-rotation for Stanford Torus & O'Neill Cylinder habitats
+    const habA = chassisGroup.getObjectByName('spinHabitatA');
+    const habB = chassisGroup.getObjectByName('spinHabitatB');
+    const omegaVis = Math.max(0, stationSpinRpm) * 0.28 + (testActive && stationSpinRpm <= 0 ? 0.35 : 0);
+    if (habA && omegaVis > 0.001) {
+      if (stationChassis === 'oneill_cylinder') habA.rotation.z += dt * omegaVis;
+      else habA.rotation.y += dt * omegaVis;
+    }
+    if (habB && omegaVis > 0.001) {
+      habB.rotation.z -= dt * omegaVis;
+    }
 
     // Project snap targets into screen space when dragging
     if (!dragPayload) {

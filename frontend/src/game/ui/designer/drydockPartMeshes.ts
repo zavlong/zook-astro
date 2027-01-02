@@ -503,6 +503,28 @@ export function buildStationBayGroup(
       }
       break;
     }
+    case 'habitation_ring': {
+      // Pressurized cylindrical residential node + mini-centrifuge torus collar + warm cabin viewports
+      addMesh(g, new THREE.CylinderGeometry(0.28, 0.28, 0.82, 16), mats.hullMat, [0.58, 0, 0], [0, 0, Math.PI / 2]);
+      addMesh(g, new THREE.TorusGeometry(0.54, 0.12, 12, 32), mats.hullMat, [0.66, 0, 0], [0, Math.PI / 2, 0]);
+      addMesh(g, new THREE.TorusGeometry(0.54, 0.045, 8, 32), mats.amberGlowMat, [0.66, 0, 0], [0, Math.PI / 2, 0]);
+      addMesh(g, new THREE.BoxGeometry(0.14, 1.02, 0.06), mats.trussMat, [0.66, 0, 0]);
+      addMesh(g, new THREE.BoxGeometry(0.14, 0.06, 1.02), mats.trussMat, [0.66, 0, 0]);
+      addMesh(g, new THREE.SphereGeometry(0.26, 14, 10), mats.hullDarkMat, [1.02, 0, 0]);
+      addMesh(g, new THREE.TorusGeometry(0.29, 0.024, 8, 22), mats.accentMat, [0.28, 0, 0], [0, Math.PI / 2, 0]);
+      break;
+    }
+    case 'research_biodome': {
+      // Pressurized lab deck + geodesic translucent glass dome over lush emerald botanical interior
+      addMesh(g, new THREE.CylinderGeometry(0.46, 0.48, 0.26, 16), mats.hullMat, [0.76, -0.06, 0]);
+      addMesh(g, new THREE.BoxGeometry(0.48, 0.16, 0.26), mats.hullDarkMat, [0.34, -0.04, 0]);
+      addMesh(g, new THREE.SphereGeometry(0.36, 16, 12, 0, Math.PI * 2, 0, Math.PI / 2), mats.greenBioMat, [0.76, 0.06, 0]);
+      addMesh(g, new THREE.SphereGeometry(0.44, 18, 12, 0, Math.PI * 2, 0, Math.PI / 2), mats.biodomeMat, [0.76, 0.06, 0]);
+      addMesh(g, new THREE.TorusGeometry(0.45, 0.026, 8, 26), mats.accentMat, [0.76, 0.06, 0], [Math.PI / 2, 0, 0]);
+      addMesh(g, new THREE.CylinderGeometry(0.025, 0.04, 0.46, 8), mats.trussMat, [0.76, 0.56, 0]);
+      addMesh(g, new THREE.SphereGeometry(0.055, 8, 8), mats.cyanGlowMat, [0.76, 0.8, 0]);
+      break;
+    }
   }
 
   if (opts?.ghost) applyGhostOverlay(g, mats);

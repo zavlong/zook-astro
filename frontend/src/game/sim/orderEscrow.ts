@@ -19,6 +19,8 @@ import {
   ORBITAL_MODULES,
   SHIP_CLASSES,
 } from './catalog';
+import { computeStationDesignStats, STATION_BAY_BY_ID } from './designerCatalog';
+import { computeStationExpansionDelta } from './stationHabitat';
 import { canAfford, spendResources } from './economyTick';
 import {
   canAffordAtTile,
@@ -90,10 +92,56 @@ export function computeOrderUpfrontCost(
     }
     case 'build_district':
       return copyCost(DISTRICTS[order.district]?.cost) ?? null;
-    case 'build_aerostat':
+    case 'build_aerostat': {
+      if (order.bays && order.bays.length > 0) {
+        const body = state.bodies.find((b) => b.id === order.bodyId);
+        const design = computeStationDesignStats(
+          order.chassis ?? 'aerostat',
+          order.bays,
+          order.designName ?? 'Aerostat',
+          order.designId ?? 'stn-aero',
+          { hostBodyGravityG: body?.gravityG, homeworldGravityG: faction.homeworldGravityG ?? 1.0 }
+        );
+        return copyCost(design.cost) ?? null;
+      }
       return copyCost(AEROSTAT_MODULES[order.module]?.cost) ?? null;
-    case 'build_orbital':
+    }
+    case 'build_orbital': {
+      if (order.bays && order.bays.length > 0) {
+        const design = computeStationDesignStats(
+          order.chassis ?? 'orbital',
+          order.bays,
+          order.designName ?? 'Orbital Station',
+          order.designId ?? 'stn-orb',
+          {
+            spinRadiusM: order.spinRadiusM,
+            spinRpm: order.spinRpm,
+            homeworldGravityG: faction.homeworldGravityG ?? 1.0,
+          }
+        );
+        return copyCost(design.cost) ?? null;
+      }
       return copyCost(ORBITAL_MODULES[order.module]?.cost) ?? null;
+    }
+    case 'expand_station': {
+      const body = state.bodies.find((b) => b.id === order.bodyId);
+      const slot =
+        order.slotKind === 'orbital'
+          ? body?.orbitalZone.slots[order.slotIndex]
+          : body?.aerostatSlots[order.slotIndex];
+      if (!slot) return null;
+      const delta = computeStationExpansionDelta(
+        slot,
+        {
+          chassis: order.targetChassis,
+          bays: order.targetBays,
+          spinRadiusM: order.targetSpinRadiusM,
+          spinRpm: order.targetSpinRpm,
+        },
+        (id) => STATION_BAY_BY_ID[id]?.cost
+      );
+      return delta.hasChanges ? copyCost(delta.deltaCost) ?? null : null;
+    }
     case 'build_ship': {
       const design = order.designId
         ? state.shipDesigns.find((d) => d.id === order.designId)

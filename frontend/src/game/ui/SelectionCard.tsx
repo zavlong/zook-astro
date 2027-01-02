@@ -131,6 +131,7 @@ export interface SelectionCardProps {
   onOpenSurface: () => void;
   onOpenShipyard?: (bodyId?: string, tab?: 'active' | 'build' | 'upgrade') => void;
   onOpenShipDesigner?: () => void;
+  onExpandStation?: (bodyId: string, slotKind: 'orbital' | 'aerostat', slotIndex: number) => void;
 }
 
 export function SelectionCard({
@@ -160,6 +161,7 @@ export function SelectionCard({
   onOpenSurface,
   onOpenShipyard,
   onOpenShipDesigner,
+  onExpandStation,
 }: SelectionCardProps) {
   const [showLockedShips, setShowLockedShips] = useState(false);
   const [replacingCellId, setReplacingCellId] = useState<string | null>(null);
@@ -1496,16 +1498,22 @@ export function SelectionCard({
                     );
                   })}
 
-                  {/* Saved custom orbital station designs */}
-                  {state.stationDesigns.filter((d) => d.chassis === 'orbital').length > 0 && (
+                  {/* Saved custom orbital station designs (Truss, Stanford Torus, O'Neill Cylinder) */}
+                  {state.stationDesigns.filter((d) => d.chassis !== 'aerostat').length > 0 && (
                     <div className="pt-1.5 border-t border-line flex flex-col gap-1">
                       <span className="zk-label">Custom Templates</span>
                       {state.stationDesigns
-                        .filter((d) => d.chassis === 'orbital')
+                        .filter((d) => d.chassis !== 'aerostat')
                         .map((d) => {
                           const modKey = d.mappedModule as typeof ORBITAL_MODULE_LIST[number]['id'];
                           const orbAvail = getAvailableResourcesForBodyOrbital(state, body, player.id);
                           const afford = canAfford(orbAvail, d.cost);
+                          const coreBadge =
+                            d.chassis === 'oneill_cylinder'
+                              ? "O'NEILL"
+                              : d.chassis === 'stanford_torus'
+                                ? 'TORUS'
+                                : 'TRUSS';
                           return (
                             <div
                               key={d.id}
@@ -1515,7 +1523,15 @@ export function SelectionCard({
                                 <div className="flex items-center gap-1.5">
                                   <StationRoleIcon role={d.roleIcon} size={12} className="text-signal" />
                                   <span className="text-[11px] font-medium text-ink truncate">{d.name}</span>
+                                  <Badge tone={d.habitat?.isHabitatColony ? 'ok' : 'accent'} variant="soft">
+                                    {coreBadge}
+                                  </Badge>
                                 </div>
+                                {d.habitat?.isHabitatColony && (
+                                  <div className="font-mono text-[8.5px] text-ok">
+                                    Cap {Math.round(d.habitat.popCap / 1000)}k · {Math.round(d.habitat.habitability * 100)}% Hab · {d.habitat.spinG.toFixed(2)}g
+                                  </div>
+                                )}
                                 <ResourceCostStrip cost={d.cost} resources={orbAvail} iconSize={10} />
                               </div>
                               <Button
@@ -1530,10 +1546,15 @@ export function SelectionCard({
                                     module: modKey,
                                     roleIcon: d.roleIcon,
                                     designName: d.name,
+                                    designId: d.id,
+                                    chassis: d.chassis,
+                                    bays: [...d.bays],
+                                    spinRadiusM: d.spinRadiusM,
+                                    spinRpm: d.spinRpm,
                                   })
                                 }
                               >
-                                Build
+                                {d.buildMonths ? `${d.buildMonths}m` : 'Build'}
                               </Button>
                             </div>
                           );
@@ -1543,6 +1564,27 @@ export function SelectionCard({
                 </div>
               ) : (
                 <div className="flex flex-col gap-2">
+                  {(slot.popCap ?? 0) >= 5_000 && (
+                    <div className="rounded-sm border border-ok/40 bg-ok/10 px-2 py-1.5 font-mono text-[9px] flex items-center justify-between gap-2">
+                      <span className="text-ok">
+                        POP {(slot.population ?? 0).toLocaleString()} / {slot.popCap!.toLocaleString()}
+                      </span>
+                      <span className="text-ink-2">
+                        {Math.round((slot.habitability ?? 0.6) * 100)}% Hab
+                      </span>
+                    </div>
+                  )}
+                  {slot.bays && slot.bays.length > 0 && (
+                    <div className="font-mono text-[8.5px] text-ink-3 px-1">
+                      Bays ({slot.bays.length}): {slot.bays.map((b) => b.replace(/_/g, ' ')).join(' · ')}
+                    </div>
+                  )}
+                  {slot.expansion && (
+                    <div className="rounded-sm border border-accent/45 bg-accent/12 px-2 py-1 font-mono text-[9px] text-accent flex items-center justify-between">
+                      <span>Expanding → {slot.expansion.targetDesignName}</span>
+                      <span>{slot.expansion.monthsRemaining}m</span>
+                    </div>
+                  )}
                   {slot.module && (
                     <div className="flex items-center gap-2 p-2 rounded-sm border border-line bg-fill-1">
                       <StationRoleIcon role={slot.roleIcon ?? slot.module} size={16} className="text-accent" />
@@ -1552,6 +1594,15 @@ export function SelectionCard({
                         research={ORBITAL_MODULES[slot.module].research}
                       />
                     </div>
+                  )}
+                  {slot.ownerFactionId === player.id && !slot.construction && !slot.expansion && onExpandStation && (
+                    <Button
+                      size="xs"
+                      variant="accent"
+                      onClick={() => onExpandStation(body.id, 'orbital', slot.slotIndex)}
+                    >
+                      Expand / Redesign Station
+                    </Button>
                   )}
                   {hasShipyard && slot.module === 'orbital_shipyard' && slot.ownerFactionId === player.id && (
                     <div className="flex flex-col gap-1">
@@ -1744,10 +1795,13 @@ export function SelectionCard({
                                   module: modKey,
                                   roleIcon: d.roleIcon,
                                   designName: d.name,
+                                  designId: d.id,
+                                  chassis: 'aerostat',
+                                  bays: [...d.bays],
                                 })
                               }
                             >
-                              Build
+                              {d.buildMonths ? `${d.buildMonths}m` : 'Build'}
                             </Button>
                           </div>
                         );
@@ -1756,13 +1810,24 @@ export function SelectionCard({
                   )}
                 </>
               ) : slot.module ? (
-                <div className="flex items-center gap-2 p-2 rounded-sm border border-line bg-fill-1">
-                  <StationRoleIcon role={slot.roleIcon ?? slot.module} size={16} className="text-signal" />
-                  <ResourceFlowStrip
-                    inputs={AEROSTAT_MODULES[slot.module].inputs}
-                    outputs={AEROSTAT_MODULES[slot.module].outputs}
-                    research={AEROSTAT_MODULES[slot.module].research}
-                  />
+                <div className="flex flex-col gap-2">
+                  <div className="flex items-center gap-2 p-2 rounded-sm border border-line bg-fill-1">
+                    <StationRoleIcon role={slot.roleIcon ?? slot.module} size={16} className="text-signal" />
+                    <ResourceFlowStrip
+                      inputs={AEROSTAT_MODULES[slot.module].inputs}
+                      outputs={AEROSTAT_MODULES[slot.module].outputs}
+                      research={AEROSTAT_MODULES[slot.module].research}
+                    />
+                  </div>
+                  {slot.ownerFactionId === player.id && !slot.construction && !slot.expansion && onExpandStation && (
+                    <Button
+                      size="xs"
+                      variant="accent"
+                      onClick={() => onExpandStation(body.id, 'aerostat', slot.slotIndex)}
+                    >
+                      Expand / Redesign Aerostat
+                    </Button>
+                  )}
                 </div>
               ) : (
                 <div className="text-[11px] text-ink-3 font-mono py-2 text-center">

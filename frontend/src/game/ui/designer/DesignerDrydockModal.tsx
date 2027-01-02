@@ -41,13 +41,20 @@ import {
   SHIP_SLOT_CATEGORIES,
   STATION_BAYS,
 } from '../../sim/designerCatalog';
+import {
+  STATION_CORE_DEFS,
+  computeStationExpansionDelta,
+  isOrbitalChassis,
+} from '../../sim/stationHabitat';
 import { buildShipTemplateAssembly } from '../../sim/shipTemplates';
+import { canAfford } from '../../sim/economyTick';
 import { isFleetInTransit } from '../../sim/fleetTransit';
 import { HULL_MAX_THRUSTERS } from '../../sim/propulsionFuel';
 import type {
   CraftAssemblyNode,
   CraftAssemblyTree,
   CraftSymmetryCount,
+  GameOrder,
   GameResourceKey,
   GameState,
   ShipClassId,
@@ -85,6 +92,13 @@ const CATEGORY_LABEL: Record<ShipSlotCategory, string> = {
   structure: 'Structure, Tanks & Fins',
 };
 
+export interface ExpandingStationTarget {
+  bodyId: string;
+  bodyName: string;
+  slotKind: 'orbital' | 'aerostat';
+  slotIndex: number;
+}
+
 export interface DesignerDrydockModalProps {
   mode: 'ship' | 'station';
   state: GameState;
@@ -95,6 +109,10 @@ export interface DesignerDrydockModalProps {
   onDeleteShipDesign?: (designId: string) => void;
   onRefitFleetsToDesign?: (design: ShipDesign) => void;
   onSaveStationDesign: (design: StationDesign) => void;
+  expandingStation?: ExpandingStationTarget | null;
+  onQueueStationExpansion?: (
+    order: Omit<Extract<GameOrder, { kind: 'expand_station' }>, 'id' | 'factionId'>
+  ) => void;
 }
 
 export function DesignerDrydockModal({
@@ -107,6 +125,8 @@ export function DesignerDrydockModal({
   onDeleteShipDesign,
   onRefitFleetsToDesign,
   onSaveStationDesign,
+  expandingStation,
+  onQueueStationExpansion,
 }: DesignerDrydockModalProps) {
   const player = state.factions.find((f) => f.isPlayer)!;
   const selectedBody =
@@ -195,15 +215,43 @@ export function DesignerDrydockModal({
     return () => window.removeEventListener('keydown', onKey);
   }, [mode, handleUndo, handleRedo]);
 
-  // Station state (4 radial collars for Orbital, 3 suspended collars for Aerostat)
+  // Station state (Orbital Truss 4, Stanford Torus 6, O'Neill Cylinder 8, Cloud Aerostat 3)
   const [stationChassis, setStationChassis] = useState<StationChassis>('orbital');
   const [stationName, setStationName] = useState('Orbital Hub Mk II');
+  const [stationSpinRadiusM, setStationSpinRadiusM] = useState<number>(120);
+  const [stationSpinRpm, setStationSpinRpm] = useState<number>(0);
   const [stationBays, setStationBays] = useState<Array<StationBayId | null>>([
     'sensor_relay',
     'solar_radiator',
     null,
     null,
   ]);
+
+  // Pre-load live station slot when opened via "Expand / Redesign Station"
+  useEffect(() => {
+    if (mode !== 'station' || !expandingStation) return;
+    const targetBody = state.bodies.find((b) => b.id === expandingStation.bodyId);
+    if (!targetBody) return;
+    const slot =
+      expandingStation.slotKind === 'orbital'
+        ? targetBody.orbitalZone.slots[expandingStation.slotIndex]
+        : targetBody.aerostatSlots[expandingStation.slotIndex];
+    if (!slot) return;
+    const ch: StationChassis = slot.chassis ?? (expandingStation.slotKind === 'aerostat' ? 'aerostat' : 'orbital');
+    const core = STATION_CORE_DEFS[ch] ?? STATION_CORE_DEFS.orbital;
+    setStationChassis(ch);
+    setStationName(slot.designName || `${core.label} Mk II`);
+    setStationSpinRadiusM(slot.spinRadiusM ?? core.defaultRadiusM);
+    setStationSpinRpm(slot.spinRpm ?? core.defaultRpm);
+    const nextBays: Array<StationBayId | null> = Array.from(
+      { length: core.maxBays },
+      (_, i) => slot.bays?.[i] ?? null
+    );
+    if (!nextBays.some(Boolean) && slot.roleIcon) {
+      nextBays[0] = slot.roleIcon;
+    }
+    setStationBays(nextBays);
+  }, [mode, expandingStation, state.bodies]);
 
   const [collapsed, setCollapsed] = useState<Partial<Record<ShipSlotCategory, boolean>>>({});
   const [testActive, setTestActive] = useState(false);
@@ -285,9 +333,35 @@ export function DesignerDrydockModal({
       stationChassis,
       activeBays.length > 0 ? activeBays : ['sensor_relay'],
       stationName,
-      `stn-${stationChassis}`
+      `stn-${stationChassis}`,
+      {
+        spinRadiusM: stationSpinRadiusM,
+        spinRpm: stationSpinRpm,
+        homeworldGravityG: player.homeworldGravityG ?? 1.0,
+        hostBodyGravityG: selectedBody?.gravityG,
+      }
     );
-  }, [stationChassis, stationBays, stationName]);
+  }, [stationChassis, stationBays, stationName, stationSpinRadiusM, stationSpinRpm, player.homeworldGravityG, selectedBody?.gravityG]);
+
+  const expandingSlot = useMemo(() => {
+    if (!expandingStation) return null;
+    const tb = state.bodies.find((b) => b.id === expandingStation.bodyId);
+    if (!tb) return null;
+    return expandingStation.slotKind === 'orbital'
+      ? tb.orbitalZone.slots[expandingStation.slotIndex] ?? null
+      : tb.aerostatSlots[expandingStation.slotIndex] ?? null;
+  }, [expandingStation, state.bodies]);
+
+  const expansionDelta = useMemo(() => {
+    if (!expandingSlot) return null;
+    return computeStationExpansionDelta(
+      expandingSlot,
+      stationDesign,
+      (bayId) => availableStationBaysRef.current.find((b) => b.id === bayId)?.cost
+    );
+  }, [expandingSlot, stationDesign]);
+  const availableStationBaysRef = useRef(STATION_BAYS);
+  availableStationBaysRef.current = STATION_BAYS;
 
   const installShipPart = useCallback(
     (category: ShipSlotCategory, partId: string, label: string, targetSocketId?: string, parentId?: string | null) => {
@@ -340,7 +414,7 @@ export function DesignerDrydockModal({
 
   const installStationBay = useCallback(
     (bayId: StationBayId, label: string, targetHardpointId?: string | null) => {
-      const maxSlots = stationChassis === 'aerostat' ? 3 : 4;
+      const maxSlots = STATION_CORE_DEFS[stationChassis]?.maxBays ?? 4;
       setStationBays((prev) => {
         const next = [...prev.slice(0, maxSlots)];
         while (next.length < maxSlots) next.push(null);
@@ -536,11 +610,20 @@ export function DesignerDrydockModal({
   }, []);
 
   const handleSwitchChassis = (nextChassis: StationChassis) => {
+    const core = STATION_CORE_DEFS[nextChassis] ?? STATION_CORE_DEFS.orbital;
     setStationChassis(nextChassis);
     setSelectedHardpointId(null);
+    setStationSpinRadiusM(core.defaultRadiusM);
+    setStationSpinRpm(core.defaultRpm);
     if (nextChassis === 'aerostat') {
       setStationBays(['gas_scoop', 'solar_radiator', null]);
       setStationName('Cloud Aerostat Mk II');
+    } else if (nextChassis === 'stanford_torus') {
+      setStationBays(['habitation_ring', 'hydroponics', 'research_biodome', 'solar_radiator', null, null]);
+      setStationName('Stanford Torus Mk I');
+    } else if (nextChassis === 'oneill_cylinder') {
+      setStationBays(['habitation_ring', 'habitation_ring', 'hydroponics', 'research_biodome', 'solar_radiator', null, null, null]);
+      setStationName("O'Neill Arcology Mk I");
     } else {
       setStationBays(['sensor_relay', 'solar_radiator', null, null]);
       setStationName('Orbital Hub Mk II');
@@ -553,7 +636,8 @@ export function DesignerDrydockModal({
       setSelectedNodeId(null);
       flashToast('Hull stripped — drag modules onto collars');
     } else {
-      setStationBays(stationChassis === 'aerostat' ? [null, null, null] : [null, null, null, null]);
+      const maxSlots = STATION_CORE_DEFS[stationChassis]?.maxBays ?? 4;
+      setStationBays(Array.from({ length: maxSlots }, () => null));
       flashToast('Bays cleared — drag modules onto collars');
     }
   };
@@ -600,6 +684,8 @@ export function DesignerDrydockModal({
           }}
           stationChassis={stationChassis}
           stationBays={stationBays}
+          stationSpinRadiusM={stationSpinRadiusM}
+          stationSpinRpm={stationSpinRpm}
           testActive={testActive}
           dragPayload={dragPayload}
           selectedHardpointId={selectedHardpointId}
@@ -835,26 +921,24 @@ export function DesignerDrydockModal({
           ) : (
             <div className="flex flex-col gap-2">
               <div className="grid grid-cols-2 gap-1 p-0.5 rounded-sm bg-fill-1 border border-line">
-                <button
-                  type="button"
-                  onClick={() => handleSwitchChassis('orbital')}
-                  className={cx(
-                    'inline-flex items-center justify-center gap-1 h-7 rounded-xs text-[10px] font-medium cursor-pointer',
-                    stationChassis === 'orbital' ? 'bg-accent/20 text-accent' : 'text-ink-2 hover:text-ink'
-                  )}
-                >
-                  <Orbit className="size-3" /> Orbital
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleSwitchChassis('aerostat')}
-                  className={cx(
-                    'inline-flex items-center justify-center gap-1 h-7 rounded-xs text-[10px] font-medium cursor-pointer',
-                    stationChassis === 'aerostat' ? 'bg-signal/20 text-signal' : 'text-ink-2 hover:text-ink'
-                  )}
-                >
-                  <Cloud className="size-3" /> Aerostat
-                </button>
+                {(['orbital', 'stanford_torus', 'oneill_cylinder', 'aerostat'] as const).map((ch) => (
+                  <button
+                    key={ch}
+                    type="button"
+                    onClick={() => handleSwitchChassis(ch)}
+                    className={cx(
+                      'inline-flex items-center justify-center gap-1 h-7 rounded-xs text-[9.5px] font-medium cursor-pointer',
+                      stationChassis === ch
+                        ? ch === 'aerostat'
+                          ? 'bg-signal/20 text-signal'
+                          : 'bg-accent/20 text-accent'
+                        : 'text-ink-2 hover:text-ink'
+                    )}
+                  >
+                    {ch === 'aerostat' ? <Cloud className="size-3" /> : <Orbit className="size-3" />}
+                    {STATION_CORE_DEFS[ch].shortLabel}
+                  </button>
+                ))}
               </div>
 
               <div className="grid grid-cols-2 gap-1.5">
@@ -929,12 +1013,41 @@ export function DesignerDrydockModal({
           stationDesign={mode === 'station' ? stationDesign : null}
           stationBays={stationBays}
           savedStationDesigns={state.stationDesigns}
+          stationChassis={stationChassis}
+          onChangeStationChassis={handleSwitchChassis}
+          stationSpinRadiusM={stationSpinRadiusM}
+          stationSpinRpm={stationSpinRpm}
+          onChangeStationSpinRadiusM={setStationSpinRadiusM}
+          onChangeStationSpinRpm={setStationSpinRpm}
+          homeworldGravityG={player.homeworldGravityG ?? 1.0}
+          expandingLabel={expandingStation ? `${expandingStation.bodyName} #${expandingStation.slotIndex + 1}` : null}
+          expansionDelta={expansionDelta}
+          canAffordExpansion={Boolean(expansionDelta?.hasChanges && canAfford(player.resources, expansionDelta.deltaCost))}
+          onQueueExpansion={() => {
+            if (!expandingStation || !onQueueStationExpansion || !expansionDelta?.hasChanges) return;
+            onQueueStationExpansion({
+              kind: 'expand_station',
+              bodyId: expandingStation.bodyId,
+              slotKind: expandingStation.slotKind,
+              slotIndex: expandingStation.slotIndex,
+              targetDesignId: stationDesign.id,
+              targetDesignName: stationDesign.name,
+              targetChassis: stationDesign.chassis,
+              targetBays: [...stationDesign.bays],
+              targetSpinRadiusM: stationDesign.spinRadiusM,
+              targetSpinRpm: stationDesign.spinRpm,
+            });
+            flashToast(`Queued live expansion (${expansionDelta.deltaMonths}m)`);
+            onClose();
+          }}
           onLoadStationDesign={(d) => {
+            const core = STATION_CORE_DEFS[d.chassis] ?? STATION_CORE_DEFS.orbital;
             setStationChassis(d.chassis);
             setStationName(d.name);
-            const maxSlots = d.chassis === 'aerostat' ? 3 : 4;
+            setStationSpinRadiusM(d.spinRadiusM ?? core.defaultRadiusM);
+            setStationSpinRpm(d.spinRpm ?? core.defaultRpm);
             const next: Array<StationBayId | null> = Array.from(
-              { length: maxSlots },
+              { length: core.maxBays },
               (_, i) => d.bays[i] ?? null
             );
             setStationBays(next);
@@ -978,7 +1091,8 @@ export function DesignerDrydockModal({
         ) : (
           <div className="flex items-center gap-1.5 shrink-0 font-mono text-[10px]">
             <span className="px-2 py-1 rounded-xs border border-line bg-fill-1 text-ink-2">
-              CHASSIS: {stationChassis === 'aerostat' ? 'CLOUD AEROSTAT' : 'ORBITAL STATION'}
+              CHASSIS: {(STATION_CORE_DEFS[stationChassis]?.label ?? 'Orbital Station').toUpperCase()}
+              {isOrbitalChassis(stationChassis) && stationSpinRpm > 0 ? ` · ${stationSpinRpm.toFixed(1)} RPM` : ''}
             </span>
           </div>
         )}

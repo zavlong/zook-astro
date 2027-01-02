@@ -37,11 +37,15 @@ import {
 import { computeTileAreaDistrictRollup, POWER_PLANT_BUILDING_SPECS } from './simCityEngine';
 import { getDistrictUpgradeMultiplier } from './homeworldRules';
 import { getFactionSphereBenefitFrac } from './sphereOfInfluence';
+import { STATION_BAY_BY_ID } from './designerCatalog';
+import { STATION_CORE_DEFS } from './stationHabitat';
 import { buildPregeneratedCityPins } from './surfacePins';
 import type {
+  AerostatSlot,
   FactionState,
   GameResourceKey,
   GameState,
+  OrbitalSlot,
   ResearchField,
   ResearchMap,
   ResourceMap,
@@ -57,6 +61,63 @@ export function emptyResearchMap(): ResearchMap {
     mathematics: 0,
     biology: 0,
   };
+}
+
+function addStationPartial(dst: Partial<ResourceMap>, src: Partial<ResourceMap> | undefined): void {
+  if (!src) return;
+  for (const [kRaw, v] of Object.entries(src)) {
+    if (typeof v === 'number' && v > 0) {
+      const k = kRaw as GameResourceKey;
+      dst[k] = round2((dst[k] ?? 0) + v);
+    }
+  }
+}
+
+function getStationSlotEconomy(
+  slot: OrbitalSlot | AerostatSlot,
+  kind: 'orbital' | 'aerostat'
+): { label: string; inputs: Partial<ResourceMap>; outputs: Partial<ResourceMap>; research: Partial<ResearchMap> } {
+  if (slot.bays && slot.bays.length > 0) {
+    const core = STATION_CORE_DEFS[slot.chassis ?? (kind === 'aerostat' ? 'aerostat' : 'orbital')] ?? STATION_CORE_DEFS.orbital;
+    const inputs: Partial<ResourceMap> = {};
+    const outputs: Partial<ResourceMap> = {};
+    const research: Partial<ResearchMap> = {};
+    addStationPartial(inputs, core.baseUpkeep);
+    for (const bayId of slot.bays) {
+      const bay = STATION_BAY_BY_ID[bayId];
+      if (!bay) continue;
+      addStationPartial(inputs, bay.upkeep);
+      addStationPartial(outputs, bay.outputs);
+      for (const f of RESEARCH_FIELDS) {
+        if (bay.research[f]) {
+          research[f] = round2((research[f] ?? 0) + bay.research[f]!);
+        }
+      }
+    }
+    const pop = slot.population ?? 0;
+    if (pop > 0) {
+      const hab = slot.habitability ?? 0.5;
+      const units = pop / 10_000;
+      outputs.money = round2((outputs.money ?? 0) + units * hab * 1.4);
+      inputs.food = round2((inputs.food ?? 0) + units * 0.45);
+      inputs.water = round2((inputs.water ?? 0) + units * 0.25);
+    }
+    return {
+      label: slot.designName || core.label,
+      inputs,
+      outputs,
+      research,
+    };
+  }
+  if (kind === 'aerostat' && slot.module) {
+    const def = AEROSTAT_MODULES[slot.module as keyof typeof AEROSTAT_MODULES];
+    return { label: def.label, inputs: def.inputs, outputs: def.outputs, research: def.research };
+  }
+  if (kind === 'orbital' && slot.module) {
+    const def = ORBITAL_MODULES[slot.module as keyof typeof ORBITAL_MODULES];
+    return { label: def.label, inputs: def.inputs, outputs: def.outputs, research: def.research };
+  }
+  return { label: 'Station', inputs: {}, outputs: {}, research: {} };
 }
 
 export function emptyResourceMap(): ResourceMap {
@@ -637,16 +698,16 @@ export function runMonthlyEconomy(state: GameState): void {
       for (const slot of body.aerostatSlots) {
         if (slot.ownerFactionId !== faction.id || !slot.module) continue;
         factionFootprintOnBody = true;
-        const def = AEROSTAT_MODULES[slot.module];
+        const econ = getStationSlotEconomy(slot, 'aerostat');
         const scaledOutputs: Partial<ResourceMap> = {};
-        for (const [kRaw, v] of Object.entries(def.outputs)) {
+        for (const [kRaw, v] of Object.entries(econ.outputs)) {
           const k = kRaw as GameResourceKey;
           if (typeof v === 'number') {
             scaledOutputs[k] = v * (k === 'nobleGases' ? nobleMult : 1.0);
           }
         }
-        applySecondaryConversion(orbAvailPool, orbFlow, def.inputs, scaledOutputs, 1.0, body, state);
-        addResearch(def.research, 1.0);
+        applySecondaryConversion(orbAvailPool, orbFlow, econ.inputs, scaledOutputs, 1.0, body, state);
+        addResearch(econ.research, 1.0);
       }
 
       // 3. Orbital stations — resource output split proportionally by orbital control share!
@@ -656,16 +717,16 @@ export function runMonthlyEconomy(state: GameState): void {
       for (const slot of body.orbitalZone.slots) {
         if (slot.ownerFactionId !== faction.id || !slot.module) continue;
         factionFootprintOnBody = true;
-        const def = ORBITAL_MODULES[slot.module];
+        const econ = getStationSlotEconomy(slot, 'orbital');
         const scaledOutputs: Partial<ResourceMap> = {};
-        for (const [kRaw, v] of Object.entries(def.outputs)) {
+        for (const [kRaw, v] of Object.entries(econ.outputs)) {
           const k = kRaw as GameResourceKey;
           if (typeof v === 'number') {
             scaledOutputs[k] = v * shareMult * (k === 'nobleGases' ? nobleMult : 1.0);
           }
         }
-        applySecondaryConversion(orbAvailPool, orbFlow, def.inputs, scaledOutputs, 1.0, body, state);
-        addResearch(def.research, shareMult);
+        applySecondaryConversion(orbAvailPool, orbFlow, econ.inputs, scaledOutputs, 1.0, body, state);
+        addResearch(econ.research, shareMult);
       }
 
       // 4. Static System Shipping Tax (off-world gravity well + distance zone)
@@ -1176,15 +1237,15 @@ export function computeResourceFlowBreakdown(
     for (const slot of body.aerostatSlots) {
       if (slot.ownerFactionId !== faction.id || !slot.module) continue;
       factionFootprintOnBody = true;
-      const def = AEROSTAT_MODULES[slot.module];
+      const econ = getStationSlotEconomy(slot, 'aerostat');
       const scaledOutputs: Partial<ResourceMap> = {};
-      for (const [kRaw, v] of Object.entries(def.outputs)) {
+      for (const [kRaw, v] of Object.entries(econ.outputs)) {
         const k = kRaw as GameResourceKey;
         if (typeof v === 'number') {
           scaledOutputs[k] = v * (k === 'nobleGases' ? nobleMult : 1.0);
         }
       }
-      recordConversion(`aerostat:${slot.module}`, def.label, def.inputs, scaledOutputs, body, orbPool);
+      recordConversion(`aerostat:${slot.slotIndex}`, econ.label, econ.inputs, scaledOutputs, body, orbPool);
     }
 
     const controlShare = body.orbitalZone.controlShares[faction.id] ?? 0;
@@ -1193,15 +1254,15 @@ export function computeResourceFlowBreakdown(
     for (const slot of body.orbitalZone.slots) {
       if (slot.ownerFactionId !== faction.id || !slot.module) continue;
       factionFootprintOnBody = true;
-      const def = ORBITAL_MODULES[slot.module];
+      const econ = getStationSlotEconomy(slot, 'orbital');
       const scaledOutputs: Partial<ResourceMap> = {};
-      for (const [kRaw, v] of Object.entries(def.outputs)) {
+      for (const [kRaw, v] of Object.entries(econ.outputs)) {
         const k = kRaw as GameResourceKey;
         if (typeof v === 'number') {
           scaledOutputs[k] = v * shareMult * (k === 'nobleGases' ? nobleMult : 1.0);
         }
       }
-      recordConversion(`orbital:${slot.module}`, def.label, def.inputs, scaledOutputs, body, orbPool);
+      recordConversion(`orbital:${slot.slotIndex}`, econ.label, econ.inputs, scaledOutputs, body, orbPool);
     }
 
     if (factionFootprintOnBody && !body.isHomeworld) {
@@ -1334,8 +1395,8 @@ export function computeResearchFlowBreakdown(
 
     for (const slot of body.aerostatSlots) {
       if (slot.ownerFactionId !== faction.id || !slot.module) continue;
-      const def = AEROSTAT_MODULES[slot.module];
-      addResearch(`aerostat:${slot.module}`, def.label, def.research, 1.0);
+      const econ = getStationSlotEconomy(slot, 'aerostat');
+      addResearch(`aerostat:${slot.slotIndex}`, econ.label, econ.research, 1.0);
     }
 
     const controlShare = body.orbitalZone.controlShares[faction.id] ?? 0;
@@ -1343,8 +1404,8 @@ export function computeResearchFlowBreakdown(
 
     for (const slot of body.orbitalZone.slots) {
       if (slot.ownerFactionId !== faction.id || !slot.module) continue;
-      const def = ORBITAL_MODULES[slot.module];
-      addResearch(`orbital:${slot.module}`, def.label, def.research, shareMult);
+      const econ = getStationSlotEconomy(slot, 'orbital');
+      addResearch(`orbital:${slot.slotIndex}`, econ.label, econ.research, shareMult);
     }
   }
 

@@ -275,6 +275,38 @@ export function getStationHardpoints(chassis: StationChassis): HardpointSpec[] {
       };
     });
   }
+  if (chassis === 'stanford_torus') {
+    return [0, 1, 2, 3, 4, 5].map((i) => {
+      const a = (i * Math.PI * 2) / 6;
+      return {
+        id: `bay-${i}`,
+        label: `Bay ${i + 1}`,
+        position: [Math.cos(a) * 0.68, 0.28, Math.sin(a) * 0.68],
+        rotation: [0, -a, 0],
+        attachDir: [Math.cos(a), 0, Math.sin(a)],
+        ringRadius: 0.32,
+      };
+    });
+  }
+  if (chassis === 'oneill_cylinder') {
+    const out: HardpointSpec[] = [];
+    for (let ringIdx = 0; ringIdx < 2; ringIdx++) {
+      const z = ringIdx === 0 ? 1.55 : -1.55;
+      for (let i = 0; i < 4; i++) {
+        const a = (i * Math.PI) / 2;
+        const bayIdx = ringIdx * 4 + i;
+        out.push({
+          id: `bay-${bayIdx}`,
+          label: `Bay ${bayIdx + 1}`,
+          position: [Math.cos(a) * 0.52, Math.sin(a) * 0.52, z],
+          rotation: [0, -a, 0],
+          attachDir: [Math.cos(a), Math.sin(a), 0],
+          ringRadius: 0.28,
+        });
+      }
+    }
+    return out;
+  }
   return [0, 1, 2, 3].map((i) => {
     const a = (i * Math.PI) / 2;
     return {
@@ -288,8 +320,80 @@ export function getStationHardpoints(chassis: StationChassis): HardpointSpec[] {
   });
 }
 
-export function buildStationChassisGroup(chassis: StationChassis, mats: DrydockMaterials): THREE.Group {
+export function buildStationChassisGroup(
+  chassis: StationChassis,
+  mats: DrydockMaterials,
+  opts?: { spinRadiusM?: number }
+): THREE.Group {
   const g = new THREE.Group();
+
+  if (chassis === 'stanford_torus') {
+    const rawR = opts?.spinRadiusM ?? 500;
+    const t = Math.max(0, Math.min(1, (rawR - 150) / 750));
+    const majorR = 1.48 + t * 0.92;
+    const tubeR = 0.24 + t * 0.08;
+
+    // Non-rotating central zero-g docking hub & command spire
+    addMesh(g, new THREE.CylinderGeometry(0.68, 0.68, 0.92, 8), mats.hullMat, [0, 0.22, 0]);
+    addMesh(g, new THREE.TorusGeometry(0.7, 0.04, 10, 28), mats.accentGlowMat, [0, 0.6, 0], [Math.PI / 2, 0, 0]);
+    addMesh(g, new THREE.CylinderGeometry(0.32, 0.46, 0.72, 12), mats.hullDarkMat, [0, 0.96, 0]);
+    addMesh(g, new THREE.SphereGeometry(0.22, 14, 10), mats.biodomeMat, [0, 1.38, 0]);
+    addMesh(g, new THREE.CylinderGeometry(0.36, 0.24, 0.62, 10), mats.trussMat, [0, -0.58, 0]);
+
+    // Rotating habitat torus wheel + 6 tension spokes + inner greenery & skylight ring
+    const wheel = new THREE.Group();
+    wheel.name = 'spinHabitatA';
+    wheel.position.set(0, -0.18, 0);
+    addMesh(wheel, new THREE.TorusGeometry(majorR, tubeR, 18, 56), mats.hullMat, [0, 0, 0], [Math.PI / 2, 0, 0]);
+    addMesh(wheel, new THREE.TorusGeometry(majorR, tubeR * 0.56, 12, 48), mats.greenBioMat, [0, tubeR * 0.14, 0], [Math.PI / 2, 0, 0]);
+    addMesh(wheel, new THREE.TorusGeometry(majorR, tubeR * 0.68, 12, 48), mats.biodomeMat, [0, tubeR * 0.68, 0], [Math.PI / 2, 0, 0]);
+    addMesh(wheel, new THREE.TorusGeometry(majorR + tubeR * 0.98, 0.036, 8, 48), mats.accentMat, [0, 0, 0], [Math.PI / 2, 0, 0]);
+    for (let i = 0; i < 6; i++) {
+      const a = (i * Math.PI * 2) / 6;
+      addMesh(wheel, new THREE.BoxGeometry(majorR - 0.35, 0.09, 0.09), mats.trussMat, [Math.cos(a) * (majorR * 0.52), 0, Math.sin(a) * (majorR * 0.52)], [0, -a, 0]);
+      addMesh(wheel, new THREE.CylinderGeometry(0.11, 0.11, 0.32, 10), mats.hullDarkMat, [Math.cos(a) * (majorR - tubeR * 0.7), 0, Math.sin(a) * (majorR - tubeR * 0.7)], [0, -a, Math.PI / 2]);
+    }
+    g.add(wheel);
+    return g;
+  }
+
+  if (chassis === 'oneill_cylinder') {
+    const rawR = opts?.spinRadiusM ?? 1200;
+    const t = Math.max(0, Math.min(1, (rawR - 400) / 1600));
+    const cylR = 0.52 + t * 0.32;
+    const cylLen = 2.4 + t * 0.7;
+
+    // Non-rotating axial spine & end docking hubs
+    addMesh(g, new THREE.CylinderGeometry(0.14, 0.14, cylLen + 1.5, 10), mats.trussMat, [0, 0, 0], [Math.PI / 2, 0, 0]);
+    for (const z of [-1.55, 1.55]) {
+      addMesh(g, new THREE.CylinderGeometry(0.52, 0.52, 0.38, 8), mats.hullDarkMat, [0, 0, z], [Math.PI / 2, 0, 0]);
+      addMesh(g, new THREE.TorusGeometry(0.56, 0.036, 8, 28), mats.accentGlowMat, [0, 0, z]);
+    }
+
+    // Twin counter-rotating O'Neill cylinder habitats
+    const buildDrum = (name: string, yOff: number) => {
+      const grp = new THREE.Group();
+      grp.name = name;
+      grp.position.set(0, yOff, 0);
+      addMesh(grp, new THREE.CylinderGeometry(cylR, cylR, cylLen, 18, 1, false), mats.hullMat, [0, 0, 0], [Math.PI / 2, 0, 0]);
+      addMesh(grp, new THREE.SphereGeometry(cylR, 16, 10), mats.hullDarkMat, [0, 0, cylLen / 2], undefined, [1, 1, 0.32]);
+      addMesh(grp, new THREE.SphereGeometry(cylR, 16, 10), mats.hullDarkMat, [0, 0, -cylLen / 2], undefined, [1, 1, 0.32]);
+      for (let i = 0; i < 3; i++) {
+        const a = (i * Math.PI * 2) / 3;
+        addMesh(grp, new THREE.BoxGeometry(0.18, cylR * 0.25, cylLen * 0.86), mats.biodomeMat, [Math.cos(a) * cylR, Math.sin(a) * cylR, 0], [0, 0, a - Math.PI / 2]);
+        const ga = a + Math.PI / 3;
+        addMesh(grp, new THREE.BoxGeometry(0.24, cylR * 0.14, cylLen * 0.84), mats.greenBioMat, [Math.cos(ga) * (cylR * 0.99), Math.sin(ga) * (cylR * 0.99), 0], [0, 0, ga - Math.PI / 2]);
+      }
+      addMesh(grp, new THREE.TorusGeometry(cylR + 0.02, 0.032, 8, 28), mats.accentMat, [0, 0, cylLen * 0.28]);
+      addMesh(grp, new THREE.TorusGeometry(cylR + 0.02, 0.032, 8, 28), mats.accentMat, [0, 0, -cylLen * 0.28]);
+      return grp;
+    };
+
+    const offset = cylR + 0.24;
+    g.add(buildDrum('spinHabitatA', offset));
+    g.add(buildDrum('spinHabitatB', -offset));
+    return g;
+  }
 
   if (chassis === 'aerostat') {
     // Pressurized lenticular buoyant lifting envelope with structural ribs + gondola truss

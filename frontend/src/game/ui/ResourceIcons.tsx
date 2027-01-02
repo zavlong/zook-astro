@@ -865,6 +865,10 @@ export function StationRoleIcon({
       return <Wind style={s} className={cx('shrink-0', className)} aria-hidden />;
     case 'hydroponics':
       return <Sprout style={s} className={cx('shrink-0', className)} aria-hidden />;
+    case 'habitation_ring':
+      return <Building2 style={s} className={cx('shrink-0', className)} aria-hidden />;
+    case 'research_biodome':
+      return <FlaskConical style={s} className={cx('shrink-0', className)} aria-hidden />;
     case 'defense_grid':
       return <Shield style={s} className={cx('shrink-0', className)} aria-hidden />;
     case 'trade_hub':

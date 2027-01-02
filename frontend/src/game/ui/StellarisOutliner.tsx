@@ -29,6 +29,11 @@ import {
 } from '../sim/fleetTransit';
 import { evaluateEarthStarvationStatus, hasActiveSpaceElevator } from '../sim/spaceElevator';
 import { getTileSphereLeader } from '../sim/sphereOfInfluence';
+import {
+  HABITAT_COLONY_POP_THRESHOLD,
+  STATION_CORE_DEFS,
+  computeSpinGravityG,
+} from '../sim/stationHabitat';
 import type { GameState, WorldBody } from '../sim/types';
 import type { CenterView } from './GameTopBar';
 
@@ -178,36 +183,73 @@ export function StellarisOutliner({
       body: WorldBody;
       slotIndex: number;
       label: string;
+      coreLabel: string;
       monthsRem: number;
+      expansionMonthsRem: number;
+      population: number;
+      popCap: number;
+      habitability: number;
+      spinG: number;
+      isHabitatColony: boolean;
     }> = [];
     for (const body of state.bodies) {
       for (const s of body.orbitalZone.slots) {
         if (s.ownerFactionId !== player.id) continue;
         const modLabel = s.module ? ORBITAL_MODULES[s.module].shortLabel : 'Orbital';
+        const core = STATION_CORE_DEFS[s.chassis ?? 'orbital'] ?? STATION_CORE_DEFS.orbital;
+        const popCap = s.popCap ?? 0;
+        const spinG =
+          core.supportsSpin && s.spinRadiusM && s.spinRpm
+            ? computeSpinGravityG(s.spinRadiusM, s.spinRpm)
+            : 0;
         list.push({
           key: `orb-${body.id}-${s.slotIndex}`,
           kind: 'orbital',
           body,
           slotIndex: s.slotIndex,
           label: s.designName || modLabel,
+          coreLabel: core.shortLabel,
           monthsRem: s.construction?.monthsRemaining ?? 0,
+          expansionMonthsRem: s.expansion?.monthsRemaining ?? 0,
+          population: s.population ?? 0,
+          popCap,
+          habitability: s.habitability ?? 0,
+          spinG,
+          isHabitatColony: popCap >= HABITAT_COLONY_POP_THRESHOLD,
         });
       }
       for (const s of body.aerostatSlots) {
         if (s.ownerFactionId !== player.id) continue;
         const modLabel = s.module ? AEROSTAT_MODULES[s.module].shortLabel : 'Aerostat';
+        const popCap = s.popCap ?? 0;
         list.push({
           key: `aero-${body.id}-${s.slotIndex}`,
           kind: 'aerostat',
           body,
           slotIndex: s.slotIndex,
           label: s.designName || modLabel,
+          coreLabel: 'Aerostat',
           monthsRem: s.construction?.monthsRemaining ?? 0,
+          expansionMonthsRem: s.expansion?.monthsRemaining ?? 0,
+          population: s.population ?? 0,
+          popCap,
+          habitability: s.habitability ?? 0,
+          spinG: body.gravityG,
+          isHabitatColony: popCap >= HABITAT_COLONY_POP_THRESHOLD,
         });
       }
     }
     return list;
   }, [state.bodies, player.id]);
+
+  const habitatColonies = useMemo(
+    () => playerStations.filter((st) => st.isHabitatColony),
+    [playerStations]
+  );
+  const industrialStations = useMemo(
+    () => playerStations.filter((st) => !st.isHabitatColony),
+    [playerStations]
+  );
 
   const activeBuilds = useMemo(() => {
     const items: Array<{
@@ -521,19 +563,65 @@ export function StellarisOutliner({
           </div>
         )}
 
+        {/* 2.5 Space-Habitat Orbital Colonies (Stanford Torus, O'Neill Cylinder, Habitat Aerostats) */}
+        {habitatColonies.length > 0 && (
+          <>
+            <SectionHeader
+              label="Orbital Colonies"
+              count={habitatColonies.length}
+              icon={<Orbit className="size-3 text-ok shrink-0" />}
+              expanded={stationsOpen}
+              onToggle={() => setStationsOpen((v) => !v)}
+            />
+            {stationsOpen && (
+              <div className="flex flex-col py-0.5">
+                {habitatColonies.map((st) => (
+                  <button
+                    key={st.key}
+                    type="button"
+                    onClick={() =>
+                      st.kind === 'orbital'
+                        ? onSelectOrbitalSlot(st.body.id, st.slotIndex)
+                        : onSelectAerostatSlot(st.body.id, st.slotIndex)
+                    }
+                    className="w-full px-2 py-1 text-left hover:bg-fill-2/70 cursor-pointer border-l-2 border-ok/50"
+                  >
+                    <div className="flex items-center justify-between gap-1 min-w-0">
+                      <span className="text-[10px] font-medium text-ink truncate">{st.label}</span>
+                      {st.monthsRem > 0 ? (
+                        <span className="font-mono text-[8px] text-warn shrink-0">Bld {st.monthsRem}m</span>
+                      ) : st.expansionMonthsRem > 0 ? (
+                        <span className="font-mono text-[8px] text-accent shrink-0">Exp {st.expansionMonthsRem}m</span>
+                      ) : (
+                        <span className="font-mono text-[8px] text-ok shrink-0">{Math.round(st.habitability * 100)}%</span>
+                      )}
+                    </div>
+                    <div className="flex items-center justify-between gap-1 font-mono text-[8px] text-ink-3">
+                      <span className="truncate">{st.body.name} · {st.coreLabel}</span>
+                      <span className="zk-num shrink-0">
+                        {st.population > 0 ? `${Math.round(st.population / 1000)}k/` : ''}{Math.round(st.popCap / 1000)}k · {st.spinG.toFixed(2)}g
+                      </span>
+                    </div>
+                  </button>
+                ))}
+              </div>
+            )}
+          </>
+        )}
+
         {/* 3. Orbital & Aerostat Stations */}
-        {playerStations.length > 0 && (
+        {industrialStations.length > 0 && (
           <>
             <SectionHeader
               label="Stations"
-              count={playerStations.length}
+              count={industrialStations.length}
               icon={<Orbit className="size-3 text-accent shrink-0" />}
               expanded={stationsOpen}
               onToggle={() => setStationsOpen((v) => !v)}
             />
             {stationsOpen && (
               <div className="flex flex-col py-0.5">
-                {playerStations.map((st) => (
+                {industrialStations.map((st) => (
                   <button
                     key={st.key}
                     type="button"
@@ -546,12 +634,14 @@ export function StellarisOutliner({
                   >
                     <div className="flex items-center justify-between gap-1 min-w-0">
                       <span className="text-[10px] font-medium text-ink truncate">{st.label}</span>
-                      {st.monthsRem > 0 && (
+                      {st.monthsRem > 0 ? (
                         <span className="font-mono text-[8px] text-warn shrink-0">{st.monthsRem}m</span>
-                      )}
+                      ) : st.expansionMonthsRem > 0 ? (
+                        <span className="font-mono text-[8px] text-accent shrink-0">Exp {st.expansionMonthsRem}m</span>
+                      ) : null}
                     </div>
                     <div className="font-mono text-[8.5px] text-ink-3 truncate">
-                      {st.body.name} · {st.kind === 'orbital' ? `ORB ${st.slotIndex + 1}` : `AERO ${st.slotIndex + 1}`}
+                      {st.body.name} · {st.kind === 'orbital' ? `${st.coreLabel} ${st.slotIndex + 1}` : `AERO ${st.slotIndex + 1}`}
                     </div>
                   </button>
                 ))}

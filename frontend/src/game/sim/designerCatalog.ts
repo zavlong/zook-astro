@@ -8,6 +8,11 @@
 import type { ShipPropulsionSpec } from '../../sim/propulsion';
 import { RESEARCH_FIELDS, SHIP_CLASSES } from './catalog';
 import { aggregateMultiThrusterPropulsion, isShipHullCrewed } from './propulsionFuel';
+import {
+  STATION_CORE_DEFS,
+  evaluateStationHabitat,
+  isOrbitalChassis,
+} from './stationHabitat';
 import type {
   AerostatModuleType,
   CraftAssemblyTree,
@@ -369,11 +374,14 @@ export const SHIP_MODULES_BY_CATEGORY: Record<ShipSlotCategory, ShipModuleDef[]>
   structure: SHIP_MODULES.filter((m) => m.category === 'structure'),
 };
 
+const ALL_ORBITAL_CORES: readonly StationChassis[] = ['orbital', 'stanford_torus', 'oneill_cylinder'];
+const ALL_STATION_CORES: readonly StationChassis[] = ['orbital', 'stanford_torus', 'oneill_cylinder', 'aerostat'];
+
 export const STATION_BAYS: readonly StationBayDef[] = [
   {
     id: 'propellant_depot',
     label: 'Propellant Depot',
-    allowedChassis: ['orbital', 'aerostat'],
+    allowedChassis: ALL_STATION_CORES,
     cost: { alloys: 16, polymers: 8, water: 8 },
     upkeep: { energy: 1 },
     outputs: { water: 4, oxygen: 2, gas: 2 },
@@ -384,7 +392,7 @@ export const STATION_BAYS: readonly StationBayDef[] = [
   {
     id: 'solar_radiator',
     label: 'Solar/Radiator Array',
-    allowedChassis: ['orbital', 'aerostat'],
+    allowedChassis: ALL_STATION_CORES,
     cost: { alloys: 14, silicates: 10, electronics: 6 },
     upkeep: {},
     outputs: { energy: 6 },
@@ -395,7 +403,7 @@ export const STATION_BAYS: readonly StationBayDef[] = [
   {
     id: 'orbital_shipyard',
     label: 'Orbital Shipyard',
-    allowedChassis: ['orbital'],
+    allowedChassis: ALL_ORBITAL_CORES,
     cost: { alloys: 32, electronics: 16, polymers: 12 },
     upkeep: { energy: 2, metals: 2 },
     outputs: { alloys: 2 },
@@ -405,7 +413,7 @@ export const STATION_BAYS: readonly StationBayDef[] = [
   {
     id: 'sensor_relay',
     label: 'Sensor/Relay',
-    allowedChassis: ['orbital', 'aerostat'],
+    allowedChassis: ALL_STATION_CORES,
     cost: { alloys: 12, electronics: 12 },
     upkeep: { energy: 1 },
     outputs: { energy: 1 },
@@ -416,7 +424,7 @@ export const STATION_BAYS: readonly StationBayDef[] = [
   {
     id: 'gas_scoop',
     label: 'Gas/Magnetosphere Scoop',
-    allowedChassis: ['orbital', 'aerostat'],
+    allowedChassis: ALL_STATION_CORES,
     cost: { alloys: 22, polymers: 14, electronics: 12 },
     upkeep: { energy: 2 },
     outputs: { gas: 6, nobleGases: 2.2 },
@@ -427,13 +435,35 @@ export const STATION_BAYS: readonly StationBayDef[] = [
   {
     id: 'hydroponics',
     label: 'Hydroponics',
-    allowedChassis: ['orbital', 'aerostat'],
+    allowedChassis: ALL_STATION_CORES,
     cost: { alloys: 12, polymers: 10, organics: 6 },
     upkeep: { water: 1, energy: 1 },
     outputs: { food: 6, oxygen: 2 },
     research: { biology: 3 },
     orbitalModule: 'trade_hub',
     aerostatModule: 'gas_skimmer',
+  },
+  {
+    id: 'habitation_ring',
+    label: 'Habitation Ring',
+    allowedChassis: ALL_STATION_CORES,
+    cost: { alloys: 18, polymers: 14, water: 8, money: 16 },
+    upkeep: { energy: 1.2, water: 0.6, food: 0.8 },
+    outputs: { money: 3.5 },
+    research: { biology: 1.5 },
+    orbitalModule: 'trade_hub',
+    aerostatModule: 'gas_skimmer',
+  },
+  {
+    id: 'research_biodome',
+    label: 'Civic & Science Dome',
+    allowedChassis: ALL_STATION_CORES,
+    cost: { alloys: 20, polymers: 12, electronics: 14, money: 20 },
+    upkeep: { energy: 1.8, water: 0.5 },
+    outputs: { money: 2.5, food: 2 },
+    research: { biology: 3, physics: 2, engineering: 2, materials: 2 },
+    orbitalModule: 'sensor_relay',
+    aerostatModule: 'solar_research',
   },
 ];
 
@@ -639,18 +669,33 @@ export function computeShipDesignStats(
   };
 }
 
+export interface StationDesignOpts {
+  spinRadiusM?: number;
+  spinRpm?: number;
+  homeworldGravityG?: number;
+  hostBodyGravityG?: number;
+  paint?: CraftPaintLivery;
+}
+
 export function computeStationDesignStats(
   chassis: StationChassis,
   bays: StationBayId[],
   name: string,
-  id = `stn-${chassis}-${bays[0] ?? 'relay'}`
+  id = `stn-${chassis}-${bays[0] ?? 'relay'}`,
+  opts?: StationDesignOpts
 ): StationDesign {
+  const core = STATION_CORE_DEFS[chassis] ?? STATION_CORE_DEFS.orbital;
   const cost: Partial<ResourceMap> = {};
   const upkeep: Partial<ResourceMap> = {};
   const outputs: Partial<ResourceMap> = {};
   const research: Partial<ResearchMap> = {};
 
-  const validBays = bays.filter((b) => STATION_BAY_BY_ID[b]?.allowedChassis.includes(chassis));
+  addCostMap(cost, core.baseCost);
+  addCostMap(upkeep, core.baseUpkeep);
+
+  const validBays = bays
+    .filter((b) => STATION_BAY_BY_ID[b]?.allowedChassis.includes(chassis))
+    .slice(0, core.maxBays);
   const safeBays: StationBayId[] = validBays.length > 0 ? validBays : ['sensor_relay'];
 
   for (const bayId of safeBays) {
@@ -663,14 +708,25 @@ export function computeStationDesignStats(
     }
   }
 
+  const habitat = evaluateStationHabitat({
+    chassis,
+    bays: safeBays,
+    spinRadiusM: opts?.spinRadiusM,
+    spinRpm: opts?.spinRpm,
+    homeworldGravityG: opts?.homeworldGravityG,
+    hostBodyGravityG: opts?.hostBodyGravityG,
+  });
+
   const roleIcon: StationBayId = safeBays.includes('orbital_shipyard')
     ? 'orbital_shipyard'
-    : safeBays[0];
+    : safeBays.includes('habitation_ring')
+      ? 'habitation_ring'
+      : safeBays[0];
   const primaryBay = STATION_BAY_BY_ID[roleIcon];
-  const mappedModule: OrbitalModuleType | AerostatModuleType =
-    chassis === 'orbital'
-      ? primaryBay.orbitalModule ?? 'sensor_relay'
-      : primaryBay.aerostatModule ?? 'gas_skimmer';
+  const mappedModule: OrbitalModuleType | AerostatModuleType = isOrbitalChassis(chassis)
+    ? primaryBay.orbitalModule ?? 'sensor_relay'
+    : primaryBay.aerostatModule ?? 'gas_skimmer';
+  const buildMonths = Math.max(2, core.baseBuildMonths + Math.floor(safeBays.length / 2));
 
   return {
     id,
@@ -683,6 +739,11 @@ export function computeStationDesignStats(
     outputs,
     research,
     mappedModule,
+    spinRadiusM: habitat.radiusM,
+    spinRpm: habitat.rpm,
+    habitat,
+    buildMonths,
+    ...(opts?.paint ? { paint: opts.paint } : {}),
   };
 }
 
@@ -707,6 +768,13 @@ export function createDefaultStationDesigns(): StationDesign[] {
   return [
     computeStationDesignStats('orbital', ['sensor_relay', 'solar_radiator'], 'Relay Outpost', 'stn-relay-default'),
     computeStationDesignStats('orbital', ['orbital_shipyard', 'propellant_depot'], 'Zero-G Drydock', 'stn-yard-default'),
+    computeStationDesignStats(
+      'stanford_torus',
+      ['habitation_ring', 'hydroponics', 'research_biodome', 'solar_radiator'],
+      'Stanford Habitat Mk I',
+      'stn-torus-default',
+      { spinRadiusM: 500, spinRpm: 1.34 }
+    ),
     computeStationDesignStats('aerostat', ['gas_scoop', 'solar_radiator'], 'Cloud-Deck Skimmer', 'stn-aero-default'),
   ];
 }

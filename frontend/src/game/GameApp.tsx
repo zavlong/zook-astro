@@ -116,7 +116,7 @@ import {
 import { isFleetInTransit } from './sim/fleetTransit';
 import { formatSimDateWithDay } from './sim/tickEngine';
 import { BottomOrbitalStrip } from './ui/BottomOrbitalStrip';
-import { DesignerDrydockModal } from './ui/designer/DesignerDrydockModal';
+import { DesignerDrydockModal, type ExpandingStationTarget } from './ui/designer/DesignerDrydockModal';
 import { DirectTerrainEditView } from './ui/DirectTerrainEditView';
 import { FloatingToolDrawer } from './ui/FloatingToolDrawer';
 import { GameSurfaceGlobe3D } from './ui/GameSurfaceGlobe3D';
@@ -1062,12 +1062,28 @@ export function GameApp() {
     });
   }, []);
 
+  const [expandingStationTarget, setExpandingStationTarget] = useState<ExpandingStationTarget | null>(null);
+
   const handleSaveStationDesign = useCallback((design: StationDesign) => {
     setState((prev) => ({
       ...prev,
-      stationDesigns: [...prev.stationDesigns.filter((d) => d.name !== design.name), design],
+      stationDesigns: [...prev.stationDesigns.filter((d) => d.id !== design.id && d.name !== design.name), design],
     }));
   }, []);
+
+  const handleOpenStationExpansion = useCallback(
+    (bodyId: string, slotKind: 'orbital' | 'aerostat', slotIndex: number) => {
+      const b = state.bodies.find((x) => x.id === bodyId);
+      setExpandingStationTarget({
+        bodyId,
+        bodyName: b?.name ?? 'Orbit',
+        slotKind,
+        slotIndex,
+      });
+      setActiveTool('station_designer');
+    },
+    [state.bodies]
+  );
 
   const handleApplyEmpire = useCallback(
     (setup: Required<Omit<CustomEmpireSetup, 'presetId'>> & { presetId?: string }) => {
@@ -1738,6 +1754,7 @@ export function GameApp() {
             onOpenSurface={() => handleOpenSurface(selectedBody.id)}
             onOpenShipyard={handleOpenShipyard}
             onOpenShipDesigner={() => setActiveTool('ship_designer')}
+            onExpandStation={handleOpenStationExpansion}
           />
 
           {!terrainEditTarget && (
@@ -1926,11 +1943,19 @@ export function GameApp() {
           state={state}
           selectedBodyId={selectedBody.id}
           onSwitchTool={setActiveTool}
-          onClose={() => setActiveTool(null)}
+          onClose={() => {
+            setExpandingStationTarget(null);
+            setActiveTool(null);
+          }}
           onSaveShipDesign={handleSaveShipDesign}
           onDeleteShipDesign={handleDeleteShipDesign}
           onRefitFleetsToDesign={handleRefitFleetsToDesign}
           onSaveStationDesign={handleSaveStationDesign}
+          expandingStation={activeTool === 'station_designer' ? expandingStationTarget : null}
+          onQueueStationExpansion={(ord) => {
+            handleQueueOrder(ord);
+            setExpandingStationTarget(null);
+          }}
         />
       )}
 

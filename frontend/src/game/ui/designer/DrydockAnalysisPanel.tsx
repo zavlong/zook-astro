@@ -12,18 +12,24 @@ import { cx } from '../../../core/utils/cx';
 import { RESOURCE_META } from '../../sim/catalog';
 import { SHIP_MODULES, STATION_BAY_BY_ID } from '../../sim/designerCatalog';
 import { formatFuelManifestLabel } from '../../sim/propulsionFuel';
+import {
+  STATION_CORE_DEFS,
+  type StationExpansionDeltaResult,
+} from '../../sim/stationHabitat';
 import type {
   GameResourceKey,
   ResourceMap,
   ShipDesign,
   ShipSlotCategory,
   StationBayId,
+  StationChassis,
   StationDesign,
   WorldBody,
 } from '../../sim/types';
 import { ResourceCostStrip, ResourceFlowStrip, ResourceIcon, StationRoleIcon } from '../ResourceIcons';
 import { PropulsionReachPanel } from './PropulsionReachPanel';
 import { ShipMobilityReadout } from './ShipMobilityReadout';
+import { StationHabitatPanel } from './StationHabitatPanel';
 
 function SegmentedBar({
   label,
@@ -107,6 +113,17 @@ export interface DrydockAnalysisPanelProps {
   savedStationDesigns: readonly StationDesign[];
   onLoadStationDesign: (design: StationDesign) => void;
   onRemoveStationBay: (index: number) => void;
+  stationChassis?: StationChassis;
+  onChangeStationChassis?: (chassis: StationChassis) => void;
+  stationSpinRadiusM?: number;
+  stationSpinRpm?: number;
+  onChangeStationSpinRadiusM?: (r: number) => void;
+  onChangeStationSpinRpm?: (rpm: number) => void;
+  homeworldGravityG?: number;
+  expandingLabel?: string | null;
+  expansionDelta?: StationExpansionDeltaResult | null;
+  canAffordExpansion?: boolean;
+  onQueueExpansion?: () => void;
 }
 
 export function DrydockAnalysisPanel({
@@ -139,6 +156,17 @@ export function DrydockAnalysisPanel({
   savedStationDesigns,
   onLoadStationDesign,
   onRemoveStationBay,
+  stationChassis,
+  onChangeStationChassis,
+  stationSpinRadiusM = 500,
+  stationSpinRpm = 0,
+  onChangeStationSpinRadiusM,
+  onChangeStationSpinRpm,
+  homeworldGravityG = 1.0,
+  expandingLabel,
+  expansionDelta,
+  canAffordExpansion = false,
+  onQueueExpansion,
 }: DrydockAnalysisPanelProps) {
   if (mode === 'ship' && shipDesign) {
     const installedCount = (shipThrusters.length > 0 ? 1 : 0) + SLOT_ORDER.filter((c) => Boolean(shipModules[c])).length;
@@ -426,15 +454,19 @@ export function DrydockAnalysisPanel({
     );
   }
 
-  // Station / Aerostat Analysis Mode
+  // Station / Aerostat / Habitat Megastructure Analysis Mode
   if (!stationDesign) return null;
-  const maxBays = stationDesign.chassis === 'aerostat' ? 3 : 4;
+  const activeChassis = stationChassis ?? stationDesign.chassis;
+  const coreDef = STATION_CORE_DEFS[activeChassis] ?? STATION_CORE_DEFS.orbital;
+  const maxBays = coreDef.maxBays;
   const installedBays = stationBays.filter((b): b is StationBayId => b !== null);
-  const structMass = 120 + installedBays.length * 85;
-  const thermalLoad = Math.min(100, 28 + installedBays.length * 18);
+  const structMass =
+    (activeChassis === 'oneill_cylinder' ? 420 : activeChassis === 'stanford_torus' ? 240 : 120) +
+    installedBays.length * 85;
+  const thermalLoad = Math.min(100, 28 + installedBays.length * 11);
 
   return (
-    <aside className="pointer-events-auto zk-glass w-[274px] max-w-[30vw] max-h-full rounded-md border border-rim/90 bg-[rgb(6_10_18/0.86)] backdrop-blur-md shadow-zk-2 flex flex-col overflow-hidden">
+    <aside className="pointer-events-auto zk-glass w-[286px] max-w-[31vw] max-h-full rounded-md border border-rim/90 bg-[rgb(6_10_18/0.86)] backdrop-blur-md shadow-zk-2 flex flex-col overflow-hidden">
       <div className="shrink-0 px-3 py-2.5 border-b border-line flex items-center justify-between gap-2">
         <div className="flex items-center gap-2 min-w-0">
           <div className="size-7 rounded-full border border-accent/60 bg-accent/12 flex items-center justify-center text-accent shrink-0">
@@ -445,15 +477,33 @@ export function DrydockAnalysisPanel({
             <div className="font-display text-[13px] font-semibold text-ink truncate">{stationDesign.name}</div>
           </div>
         </div>
-        <Badge tone={stationDesign.chassis === 'aerostat' ? 'signal' : 'accent'} variant="soft">
-          {stationDesign.chassis === 'aerostat' ? 'AERO' : 'ORB'}
+        <Badge tone={activeChassis === 'aerostat' ? 'signal' : 'accent'} variant="soft">
+          {coreDef.shortLabel.toUpperCase()}
         </Badge>
       </div>
 
-      <div className="flex-1 min-h-0 overflow-y-auto p-3 flex flex-col gap-3">
+      <div className="flex-1 min-h-0 overflow-y-auto p-3 flex flex-col gap-2.5">
+        {onChangeStationChassis && onChangeStationSpinRadiusM && onChangeStationSpinRpm && (
+          <StationHabitatPanel
+            chassis={activeChassis}
+            onChangeChassis={onChangeStationChassis}
+            spinRadiusM={stationSpinRadiusM}
+            spinRpm={stationSpinRpm}
+            onChangeSpinRadiusM={onChangeStationSpinRadiusM}
+            onChangeSpinRpm={onChangeStationSpinRpm}
+            homeworldGravityG={homeworldGravityG}
+            stationDesign={stationDesign}
+            resources={resources}
+            expandingLabel={expandingLabel}
+            expansionDelta={expansionDelta}
+            canAffordExpansion={canAffordExpansion}
+            onQueueExpansion={onQueueExpansion}
+          />
+        )}
+
         <div className="flex flex-col gap-2">
           <SegmentedBar label="Bays Installed" valueText={`${installedBays.length}/${maxBays}`} pct={(installedBays.length / maxBays) * 100} tone="ok" />
-          <SegmentedBar label="Structural Mass" valueText={`${structMass} t`} pct={Math.min(100, (structMass / 480) * 100)} tone="signal" />
+          <SegmentedBar label="Structural Mass" valueText={`${structMass} t`} pct={Math.min(100, (structMass / 1200) * 100)} tone="signal" />
           <SegmentedBar label="Thermal Load" valueText={`${thermalLoad}%`} pct={thermalLoad} tone={thermalLoad > 82 ? 'warn' : 'accent'} />
         </div>
 
