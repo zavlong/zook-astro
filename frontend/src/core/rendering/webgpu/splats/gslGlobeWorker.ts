@@ -113,8 +113,8 @@ export function buildGlobeSurfaceProceduralSplats(
   const { centers, scales, colors, quaternions, opacities } = data;
   const rng = mulberry32((seed ^ 0x517cc1b7) >>> 0);
   const cellRadius = Math.sqrt((4 * Math.PI) / Math.max(1000, n));
-  const baseTangentScale = 0.84 * cellRadius * r;
-  const jitterAmp = cellRadius * 0.22;
+  const baseTangentScale = 0.78 * cellRadius * r;
+  const jitterAmp = cellRadius * 0.16;
 
   for (let i = 0; i < n; i++) {
     const t = (i + 0.5) / Math.max(1, n);

@@ -61,6 +61,7 @@ export class GslGlobeController {
   private readonly planetOrigin = new THREE.Vector3();
   private readonly cameraWorldPos = new THREE.Vector3();
   private readonly surfInvRot = new THREE.Matrix3();
+  private readonly surfFwdRot = new THREE.Matrix3();
   private readonly cloudInvRot = new THREE.Matrix3();
   private readonly gasInvRot = new THREE.Matrix3();
   private readonly gasFwdRot = new THREE.Matrix3();
@@ -352,9 +353,10 @@ export class GslGlobeController {
       this.tuningA.w = this.timeSec;
       this.cloudShadowA.x = this.cloudParams.x;
       this.cloudShadowA.z = cloudMesh ? cloudMesh.rotation.y : 0;
-      this.extractRotations(surfMesh.matrixWorld, this.surfInvRot);
+      this.extractRotations(surfMesh.matrixWorld, this.surfInvRot, this.surfFwdRot);
       surfMesh.setParameter('planetOrigin', this.planetOrigin); surfMesh.setParameter('cameraPos', this.cameraWorldPos);
-      surfMesh.setParameter('invMeshRot', this.surfInvRot); surfMesh.setParameter('lightDir', this.lightDir);
+      surfMesh.setParameter('invMeshRot', this.surfInvRot); surfMesh.setParameter('fwdMeshRot', this.surfFwdRot);
+      surfMesh.setParameter('lightDir', this.lightDir);
       surfMesh.setParameter('tuningA', this.tuningA); surfMesh.setParameter('cloudShadowA', this.cloudShadowA);
     }
     if (cloudMesh?.visible) {
@@ -457,6 +459,7 @@ export class GslGlobeController {
     m.setParameter('atmo', this.atmo); m.setParameter('cityColor', this.cityColor);
     m.setParameter('physA', this.physA); m.setParameter('flagsA', this.flagsA);
     m.setParameter('tuningA', this.tuningA); m.setParameter('cloudShadowA', this.cloudShadowA);
+    m.setParameter('fwdMeshRot', this.surfFwdRot);
   }
 
   private pushCloudParameters(): void {

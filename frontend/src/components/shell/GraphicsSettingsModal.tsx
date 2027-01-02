@@ -371,13 +371,9 @@ export function GraphicsSettingsModal({ open, onClose }: GraphicsSettingsModalPr
               options={WATER_OPTIONS}
               onChange={(v) => updateGraphicsSettings({ waterQuality: v })}
             />
-            <SegmentedRow
-              label="Gaussian Splatting"
-              value={settings.volumetricSplats}
-              options={SPLAT_OPTIONS}
-              onChange={(v) => updateGraphicsSettings({ volumetricSplats: v })}
-            />
-            {settings.volumetricSplats !== 'off' && (
+            <SegmentedRow label="Ground & Nebula Splats" value={settings.volumetricSplats} options={SPLAT_OPTIONS} onChange={(v) => updateGraphicsSettings({ volumetricSplats: v })} />
+            <SegmentedRow label="Orbital Globe Splats" value={settings.globeVolumetricSplats} options={SPLAT_OPTIONS} onChange={(v) => updateGraphicsSettings({ globeVolumetricSplats: v })} />
+            {(settings.volumetricSplats !== 'off' || settings.globeVolumetricSplats !== 'off') && (
               <>
                 <SliderRow
                   label="Splat Count Budget"

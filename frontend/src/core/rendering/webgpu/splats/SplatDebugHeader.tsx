@@ -159,24 +159,36 @@ export const SplatDebugHeader: React.FC<SplatDebugHeaderProps> = ({
       />
     </label>
 
-    {/* Splat Mode (Classic / Hybrid / Full) */}
-    <div className="inline-flex rounded border border-white/15 bg-black/40 p-0.5">
+    {/* Splat Mode (Classic / Hybrid / Full) — Globe A/B edits globeVolumetricSplats independently */}
+    <div
+      className="inline-flex rounded border border-white/15 bg-black/40 p-0.5"
+      title={viewMode === 'globe-ab' ? 'Orbital Globe splat mode (independent of Ground)' : 'Ground & Nebula splat mode'}
+    >
       {([
         { id: 'off', label: 'Classic' },
         { id: 'hybrid', label: 'Hybrid' },
         { id: 'full', label: 'Full' },
-      ] as readonly { id: VolumetricSplatsMode; label: string }[]).map((sm) => (
-        <button
-          key={sm.id}
-          type="button"
-          onClick={() => updateGraphicsSettings({ volumetricSplats: sm.id })}
-          className={`px-2 py-1 rounded text-[10.5px] font-mono uppercase cursor-pointer transition-colors ${
-            gfx.volumetricSplats === sm.id ? 'bg-[#f5b84c]/20 text-[#f5b84c]' : 'text-slate-400 hover:text-white'
-          }`}
-        >
-          {sm.label}
-        </button>
-      ))}
+      ] as readonly { id: VolumetricSplatsMode; label: string }[]).map((sm) => {
+        const activeMode = viewMode === 'globe-ab' ? gfx.globeVolumetricSplats : gfx.volumetricSplats;
+        return (
+          <button
+            key={sm.id}
+            type="button"
+            onClick={() =>
+              updateGraphicsSettings(
+                viewMode === 'globe-ab'
+                  ? { globeVolumetricSplats: sm.id }
+                  : { volumetricSplats: sm.id }
+              )
+            }
+            className={`px-2 py-1 rounded text-[10.5px] font-mono uppercase cursor-pointer transition-colors ${
+              activeMode === sm.id ? 'bg-[#f5b84c]/20 text-[#f5b84c]' : 'text-slate-400 hover:text-white'
+            }`}
+          >
+            {sm.label}
+          </button>
+        );
+      })}
     </div>
 
     {/* Splat Count & Size */}

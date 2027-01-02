@@ -82,7 +82,8 @@ export const SurfaceTopToolbar: React.FC<SurfaceTopToolbarProps> = ({
   const gpu = useGpuBackend();
   const splatTel = useSplatTelemetry();
   const splatMode = gfx.volumetricSplats;
-  const splatsActive = splatMode !== 'off';
+  const globeSplatMode = gfx.globeVolumetricSplats;
+  const splatsActive = splatMode !== 'off' || globeSplatMode !== 'off';
   const splatBudget = resolveSplatBudget(gfx, gpu.backend);
   const splatStepIdx = splatCountToStepIndex(gfx.splatCountTarget);
   const gpuCapped = gpu.backend === 'webgpu' && (splatTel.deviceMaxSplats ?? 0) > 0 && gfx.splatCountTarget > (splatTel.deviceMaxSplats ?? 0);
@@ -260,7 +261,7 @@ export const SurfaceTopToolbar: React.FC<SurfaceTopToolbarProps> = ({
               {...triggerProps}
             >
               <span className="hidden md:inline">
-                {splatMode === 'off'
+                {!splatsActive
                   ? 'Splats'
                   : `Splats · ${formatSplatCount(gfx.splatCountTarget)}`}
               </span>
@@ -269,7 +270,7 @@ export const SurfaceTopToolbar: React.FC<SurfaceTopToolbarProps> = ({
         >
           {() => (
             <div className="p-2 flex flex-col gap-2">
-              <div className="zk-label">Gaussian Splatting</div>
+              <div className="zk-label">Ground Splats</div>
               <div className="grid grid-cols-3 gap-1">
                 {([
                   { id: 'off', label: 'Classic' },
@@ -291,12 +292,30 @@ export const SurfaceTopToolbar: React.FC<SurfaceTopToolbarProps> = ({
                   </button>
                 ))}
               </div>
+              <div className="zk-label pt-0.5">Orbital Globe</div>
+              <div className="grid grid-cols-3 gap-1">
+                {([
+                  { id: 'off', label: 'Classic' },
+                  { id: 'hybrid', label: 'Hybrid' },
+                  { id: 'full', label: 'Full' },
+                ] as readonly { id: VolumetricSplatsMode; label: string }[]).map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    aria-pressed={globeSplatMode === opt.id}
+                    onClick={() => updateGraphicsSettings({ globeVolumetricSplats: opt.id })}
+                    className={`py-1 rounded-sm border font-mono text-[10px] uppercase tracking-[0.06em] cursor-pointer transition-colors ${
+                      globeSplatMode === opt.id
+                        ? 'bg-accent/20 text-accent border-accent/55'
+                        : 'bg-canvas/50 text-ink-2 border-line hover:text-ink hover:border-line-strong'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
               <p className="text-[10px] text-ink-3 leading-snug whitespace-normal">
-                {splatMode === 'off'
-                  ? 'Polygon clipmap, alpha-masked leaf cards & single cloud shell.'
-                  : splatMode === 'hybrid'
-                    ? 'Polygon terrain + branch-tip leaf splats, 3D grass tufts & sky clouds.'
-                    : 'All surfaces replaced by 2DGS terrain/globe surfels, leaf splats & clouds.'}
+                Globe defaults to Hybrid (crisp mountains + 3DGS clouds) independently of Ground.
               </p>
               <div className="border-t border-line pt-1.5 space-y-1">
                 <div className="flex items-center justify-between text-[10.5px]">

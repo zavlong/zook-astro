@@ -18,76 +18,22 @@ import * as THREE from 'three';
 import { SplatModifier } from 'gaussian-splat-lite';
 import type { Node } from 'three/webgpu';
 import {
-  If, abs, clamp, cos, cross, dot, exp, float, floor, fract, int, ivec2,
-  length, max, min, mix, normalize, pow, sin, smoothstep, step, textureLoad, uint,
-  vec2, vec3, vec4,
+  If, abs, clamp, cos, cross, dot, exp, float,
+  length, max, min, mix, normalize, pow, sin, smoothstep, step, uint,
+  vec3, vec4,
 } from 'three/tsl';
-import { TILE_ALLOC_SIZE, TILE_INTERIOR_SIZE } from '../planetGen/tileAtlasAllocator';
+import {
+  evalGlobeSurfaceRelief,
+  loadCubeAtlasTexel,
+  noise3,
+} from './gslGlobeSurfaceRelief';
 import { evalOrbitalRingShadow } from './gslGlobeRingShadow';
-
-function hash3(p: Node<'vec3'>): Node<'float'> {
-  return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))).mul(43758.5453123));
-}
-
-function noise3(p: Node<'vec3'>): Node<'float'> {
-  const i = floor(p);
-  const f = fract(p);
-  const u = f.mul(f).mul(vec3(3.0).sub(f.mul(2.0)));
-  const nx00 = mix(hash3(i), hash3(i.add(vec3(1.0, 0.0, 0.0))), u.x);
-  const nx10 = mix(hash3(i.add(vec3(0.0, 1.0, 0.0))), hash3(i.add(vec3(1.0, 1.0, 0.0))), u.x);
-  const nx01 = mix(hash3(i.add(vec3(0.0, 0.0, 1.0))), hash3(i.add(vec3(1.0, 0.0, 1.0))), u.x);
-  const nx11 = mix(hash3(i.add(vec3(0.0, 1.0, 1.0))), hash3(i.add(vec3(1.0, 1.0, 1.0))), u.x);
-  return mix(mix(nx00, nx10, u.y), mix(nx01, nx11, u.y), u.z);
-}
 
 /** Rotates a 3D unit direction around local Y by `ang` radians. */
 function rotY(v: Node<'vec3'>, ang: Node<'float'>): Node<'vec3'> {
   const ca = cos(ang);
   const sa = sin(ang);
   return vec3(v.x.mul(ca).sub(v.z.mul(sa)), v.y, v.x.mul(sa).add(v.z.mul(ca)));
-}
-
-/**
- * Samples Zook Astro's `RGBA16F` cube-sphere `DataArrayTexture` via integer
- * `textureLoad(atlasTexture, ivec2(texelF)).depth(layerIdx)` (WebGPU + WebGL2 safe).
- */
-function loadCubeAtlasTexel(
-  atlasTexture: THREE.DataArrayTexture,
-  dir: Node<'vec3'>,
-  uLayers0: Node<'vec4'>,
-  uLayers1: Node<'vec4'>
-): Node<'vec4'> {
-  const ad = abs(dir);
-  const isX = step(ad.y, ad.x).mul(step(ad.z, ad.x));
-  const isY = float(1.0).sub(isX).mul(step(ad.z, ad.y));
-
-  const fxNeg = step(dir.x, float(0.0));
-  const fxMa = max(ad.x, float(1e-4));
-  const fxU = mix(dir.z.negate(), dir.z, fxNeg).div(fxMa).mul(0.5).add(0.5);
-  const fxV = dir.y.div(fxMa).mul(0.5).add(0.5);
-
-  const fyNeg = step(dir.y, float(0.0));
-  const fyMa = max(ad.y, float(1e-4));
-  const fyU = dir.x.div(fyMa).mul(0.5).add(0.5);
-  const fyV = mix(dir.z.negate(), dir.z, fyNeg).div(fyMa).mul(0.5).add(0.5);
-
-  const fzNeg = step(dir.z, float(0.0));
-  const fzMa = max(ad.z, float(1e-4));
-  const fzU = mix(dir.x, dir.x.negate(), fzNeg).div(fzMa).mul(0.5).add(0.5);
-  const fzV = dir.y.div(fzMa).mul(0.5).add(0.5);
-
-  const faceF = mix(mix(float(4.0).add(fzNeg), float(2.0).add(fyNeg), isY), fxNeg, isX);
-  const fu = clamp(mix(mix(fzU, fyU, isY), fxU, isX), float(0.0), float(1.0));
-  const fv = clamp(mix(mix(fzV, fyV, isY), fxV, isX), float(0.0), float(1.0));
-
-  const layerF = uLayers0.x.toVar();
-  layerF.assign(mix(layerF, uLayers0.y, step(0.5, faceF)));
-  layerF.assign(mix(layerF, uLayers0.z, step(1.5, faceF)));
-  layerF.assign(mix(layerF, uLayers0.w, step(2.5, faceF)));
-  layerF.assign(mix(layerF, uLayers1.x, step(3.5, faceF)));
-  layerF.assign(mix(layerF, uLayers1.y, step(4.5, faceF)));
-  const texelF = clamp(vec2(fu, fv).mul(TILE_INTERIOR_SIZE).add(1.0), vec2(0.0), vec2(TILE_ALLOC_SIZE - 1.0));
-  return textureLoad(atlasTexture, ivec2(texelF)).depth(int(layerF.add(0.5))) as unknown as Node<'vec4'>;
 }
 
 /**
@@ -140,6 +86,7 @@ export function createGslGlobeSurfaceModifier(
       planetOrigin: { type: 'worldPosition', value: new THREE.Vector3(0, 0, 0) },
       cameraPos: { type: 'worldPosition', value: new THREE.Vector3(0, 0, 3.25) },
       invMeshRot: { type: 'mat3', value: new THREE.Matrix3() },
+      fwdMeshRot: { type: 'mat3', value: new THREE.Matrix3() },
       layers0: { type: 'vec4', value: new THREE.Vector4(0, 1, 2, 3) },
       layers1: { type: 'vec4', value: new THREE.Vector4(4, 5, 0, 0) },
       hasAtlas: { type: 'float', value: 0 },
@@ -219,7 +166,21 @@ export function createGslGlobeSurfaceModifier(
           1.0
         );
 
-        const reliefR = radius.mul(float(1.0).add(altNorm.mul(0.024).mul(float(1.0).sub(isNoSurface))));
+        const relief = evalGlobeSurfaceRelief({
+          atlasTexture,
+          localDir,
+          seedShift,
+          hasAtlas: u.hasAtlas,
+          uLayers0: u.layers0,
+          uLayers1: u.layers1,
+          seaLevel,
+          hasOcean,
+          isNoSurface,
+          centerElev: elev,
+        });
+        const worldReliefN = normalize(u.fwdMeshRot.mul(relief.localReliefN));
+
+        const reliefR = radius.mul(float(1.0).add(altNorm.mul(0.030).mul(float(1.0).sub(isNoSurface))));
         splat.center.assign(u.planetOrigin.add(worldN.mul(reliefR)));
         splat.shapeAmount.assign(float(0.85));
         splat.scale.mulAssign(vec3(sizeScale, sizeScale, sizeScale));
@@ -234,6 +195,10 @@ export function createGslGlobeSurfaceModifier(
         const oceanCol = mix(mix(u.oceanShallow, u.oceanDeep, smoothstep(0.02, 0.78, depthNorm)), u.oceanShallow.mul(1.14), shallowShelf.mul(0.42));
         const landCol = mix(u.landLow, u.landHigh, smoothstep(0.16, 0.76, altNorm)).mul(float(1.0).add(n2.sub(0.5).mul(0.16))).toVar();
         landCol.assign(mix(landCol, u.flora, forest.mul(0.86)));
+        // Exposed dark cliff rock on steep mountain slopes, crater walls & ridges + valley AO
+        const cliffMask = smoothstep(0.016, 0.052, relief.slopeMag).mul(float(1.0).sub(isOcean)).mul(float(1.0).sub(isNoSurface));
+        landCol.assign(mix(landCol, u.landHigh.mul(0.76), cliffMask.mul(0.68)));
+        landCol.mulAssign(float(1.0).add(relief.ridgeMask.mul(0.14)).mul(relief.valleyAO));
 
         const beachMask = float(1.0).sub(smoothstep(0.0, 0.05, altNorm)).mul(hasOcean).mul(float(1.0).sub(isMolten));
         landCol.assign(mix(landCol, mix(u.landLow.mul(1.15), vec3(0.78, 0.72, 0.56), 0.40), beachMask.mul(0.62)));
@@ -249,7 +214,8 @@ export function createGslGlobeSurfaceModifier(
         const L = normalize(u.lightDir);
         const V = normalize(u.cameraPos.sub(splat.center));
         const rawNdl = dot(worldN, L);
-        const ndl = max(float(0.0), rawNdl);
+        const dayGate = smoothstep(float(-0.04), float(0.14), rawNdl);
+        const ndl = max(float(0.0), dot(worldReliefN, L)).mul(dayGate);
         const H = normalize(L.add(V));
         const starTint = mix(vec3(1.0), u.starColor, 0.30);
 
@@ -322,7 +288,8 @@ export function createGslGlobeSurfaceModifier(
 
         const L2 = normalize(u.lightDir2);
         const rawNdl2 = dot(worldN, L2);
-        const ndl2 = max(float(0.0), rawNdl2);
+        const dayGate2 = smoothstep(float(-0.04), float(0.14), rawNdl2);
+        const ndl2 = max(float(0.0), dot(worldReliefN, L2)).mul(dayGate2);
         const H2 = normalize(L2.add(V));
         const spec2 = isOcean.mul(float(1.0).sub(seaIce)).mul(float(1.0).sub(isMolten))
           .mul(pow(max(float(0.0), dot(worldN, H2)), 36.0)).mul(0.55).mul(ndl2);
@@ -356,6 +323,7 @@ export function createGslGlobeCloudModifier(
       planetOrigin: { type: 'worldPosition', value: new THREE.Vector3(0, 0, 0) },
       cameraPos: { type: 'worldPosition', value: new THREE.Vector3(0, 0, 3.25) },
       invMeshRot: { type: 'mat3', value: new THREE.Matrix3() },
+      fwdMeshRot: { type: 'mat3', value: new THREE.Matrix3() },
       layers0: { type: 'vec4', value: new THREE.Vector4(0, 1, 2, 3) },
       layers1: { type: 'vec4', value: new THREE.Vector4(4, 5, 0, 0) },
       lightDir: { type: 'vec3', value: new THREE.Vector3(24, 10, 14) },

@@ -99,7 +99,7 @@ export const SplatDebugView: React.FC = () => {
   const params = useMemo(() => buildPlanetParamsForBody(world.body, null, null, activeStar), [world, activeStar]);
   const palette = useMemo(() => derivePlanetVisualPalette(world.body, null, null, activeStar), [world, activeStar]);
   const budget = useMemo(() => resolveSplatBudget(gfx, gpu.backend), [gfx, gpu.backend]);
-  const rightGlobeMode: VolumetricSplatsMode = gfx.volumetricSplats === 'hybrid' ? 'hybrid' : 'full';
+  const rightGlobeMode: VolumetricSplatsMode = gfx.globeVolumetricSplats === 'full' ? 'full' : 'hybrid';
   const auroraIntensity =
     auroraMode === 'off' ? 0.0 : auroraMode === 'vivid' ? 1.65 : world.auroraIntensity;
   const resolvedRadiusM = useMemo(

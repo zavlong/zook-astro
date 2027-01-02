@@ -31,7 +31,7 @@ export const GROUND_SURFACE_MAX_CAPACITY = 20_000_000;
 export const GROUND_CLOUD_SORT_MAX_CAPACITY = 32_768;
 export const GROUND_SORT_MAX_CAPACITY = GROUND_SURFACE_MAX_CAPACITY;
 export const GLOBE_CLOUD_MAX_CAPACITY = 450_000;
-export const GLOBE_SURFACE_MAX_CAPACITY = 450_000;
+export const GLOBE_SURFACE_MAX_CAPACITY = 900_000;
 export const NEBULA_MAX_CAPACITY = 1_200_000;
 
 /** Per-splat SoA VRAM bytes: 16B posShape + 32B attrs + 32B EWA projected + 16B radix sort. */
@@ -201,7 +201,7 @@ export function resolveSplatBudget(
     : Math.round(80_000 + tLog * (GLOBE_CLOUD_MAX_CAPACITY - 80_000));
   const globeSurfaceTarget = isWebGL2
     ? Math.round(30_000 + tLogGl2 * 90_000)
-    : Math.round(80_000 + tLog * (GLOBE_SURFACE_MAX_CAPACITY - 80_000));
+    : Math.round(120_000 + tLog * (GLOBE_SURFACE_MAX_CAPACITY - 120_000));
 
   return {
     tier: settings.terrainDetail,

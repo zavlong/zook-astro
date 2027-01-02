@@ -38,9 +38,11 @@ describe('splatConfig & graphicsSettings integration', () => {
     resetGraphicsSettings();
     expect(DEFAULT_GRAPHICS_SETTINGS.windStrength).toBe(1.0);
     expect(DEFAULT_GRAPHICS_SETTINGS.splatDof).toBe(false);
+    expect(DEFAULT_GRAPHICS_SETTINGS.globeVolumetricSplats).toBe('hybrid');
 
     updateGraphicsSettings({
       volumetricSplats: 'full',
+      globeVolumetricSplats: 'full',
       splatCountTarget: 2_000_000,
       splatSizeScale: 1.25,
       windStrength: 1.45,
@@ -48,10 +50,18 @@ describe('splatConfig & graphicsSettings integration', () => {
     });
     const afterPreset = applyGraphicsPreset('ultra');
     expect(afterPreset.volumetricSplats).toBe('full');
+    expect(afterPreset.globeVolumetricSplats).toBe('full');
     expect(afterPreset.splatCountTarget).toBe(2_000_000);
     expect(afterPreset.splatSizeScale).toBe(1.25);
     expect(afterPreset.windStrength).toBe(1.45);
     expect(afterPreset.splatDof).toBe(true);
+
+    // Changing globe mode never mutates ground/nebula mode or packed terrain flags.
+    const baseFlags = packTerrainGraphicsFlags(afterPreset);
+    const afterGlobeOnly = updateGraphicsSettings({ globeVolumetricSplats: 'hybrid' });
+    expect(afterGlobeOnly.volumetricSplats).toBe('full');
+    expect(afterGlobeOnly.globeVolumetricSplats).toBe('hybrid');
+    expect(packTerrainGraphicsFlags(afterGlobeOnly)).toBe(baseFlags);
 
     const clamped = updateGraphicsSettings({
       splatCountTarget: 99_000_000,
@@ -68,6 +78,7 @@ describe('splatConfig & graphicsSettings integration', () => {
     const reset = resetGraphicsSettings();
     expect(reset.windStrength).toBe(1.0);
     expect(reset.splatDof).toBe(false);
+    expect(reset.globeVolumetricSplats).toBe('hybrid');
   });
 
   it('scales SoA 3DGS surface, grass, wood, shrub, canopy, dust, cloud, nebula, and globe budgets from 250k to 20.0M', () => {
@@ -182,7 +193,7 @@ describe('splatConfig & graphicsSettings integration', () => {
     // Silky 5-deck orbital globe clouds: 80k..450k WebGPU, 12k..48k WebGL2.
     expect(low.globeCloudSplats).toBe(80_000);
     expect(max20MFull.globeCloudSplats).toBe(GLOBE_CLOUD_MAX_CAPACITY);
-    expect(max20MFull.globeSurfaceSplats).toBe(450_000);
+    expect(max20MFull.globeSurfaceSplats).toBe(900_000);
     expect(gl2.surfaceSplatBudget).toBe(500_000);
     expect(gl2Low.globeCloudSplats).toBe(12_000);
     expect(gl2.globeCloudSplats).toBe(48_000);

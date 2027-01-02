@@ -233,7 +233,7 @@ const SurfaceGlobeScene: React.FC<GlobeSceneProps> = ({
   const gfx = useGraphicsSettings();
   const splatMode: VolumetricSplatsMode =
     forceVolumetricSplats === undefined
-      ? gfx.volumetricSplats
+      ? gfx.globeVolumetricSplats
       : typeof forceVolumetricSplats === 'boolean'
         ? forceVolumetricSplats
           ? 'hybrid'
