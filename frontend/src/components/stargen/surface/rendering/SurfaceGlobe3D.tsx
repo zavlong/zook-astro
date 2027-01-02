@@ -256,6 +256,7 @@ const SurfaceGlobeScene: React.FC<GlobeSceneProps> = ({
   const gslCityColorRef = useRef(new THREE.Color('#ffcf75'));
   const lastAtlasLayersRef = useRef<readonly [number, number, number, number, number, number] | null>(null);
   const [gslSurfaceReady, setGslSurfaceReady] = useState(false);
+  const [gslCloudReady, setGslCloudReady] = useState(false);
   const [gslGasGiantReady, setGslGasGiantReady] = useState(false);
   const rendererAtlas = useRendererPlanetAtlas(36);
   const customMaps = (moon ? moon.customSurfaceMaps : planet.customSurfaceMaps) ?? null;
@@ -368,6 +369,7 @@ const SurfaceGlobeScene: React.FC<GlobeSceneProps> = ({
       atlasTexture: rendererAtlas?.threeTexture ?? null,
       radius: PLANET_RADIUS,
       onSurfaceReadyChange: setGslSurfaceReady,
+      onCloudReadyChange: setGslCloudReady,
       onGasGiantReadyChange: setGslGasGiantReady,
     });
     gslControllerRef.current = controller;
@@ -377,6 +379,7 @@ const SurfaceGlobeScene: React.FC<GlobeSceneProps> = ({
     return () => {
       gslControllerRef.current = null;
       setGslSurfaceReady(false);
+      setGslCloudReady(false);
       setGslGasGiantReady(false);
       controller.dispose();
     };
@@ -860,7 +863,7 @@ const SurfaceGlobeScene: React.FC<GlobeSceneProps> = ({
               geometry={UNIT_CUBESPHERE_HIGH}
               scale={PLANET_RADIUS * 1.016}
               material={(cloudAtlasHandle ?? cloudFallbackHandle)?.material}
-              visible={!useSplatClouds && displayLayer === 0 && !visualPalette.isNoSurface && cloudCoverage > 0.005}
+              visible={!(useSplatClouds && gslCloudReady) && displayLayer === 0 && !visualPalette.isNoSurface && cloudCoverage > 0.005}
               renderOrder={1}
               raycast={() => null}
             />

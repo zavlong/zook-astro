@@ -3,7 +3,7 @@
  *
  * Off-thread generator for `gaussian-splat-lite`'s `ProceduralSplats` worker protocol:
  *  - `'surface'`: Fibonacci unit-sphere 2DGS surfels (`opacity = 1.0`).
- *  - `'clouds'`: Silky 5-deck Fibonacci altitude shells (`1.009..1.032 Rp`, up to `450k`).
+ *  - `'clouds'`: Silky 5-deck Fibonacci altitude shells (`1.018..1.041 Rp`, up to `450k`).
  *  - `'gas-giant'`: 5-deck concentric turbulent cloud shells (`0.988..1.024 Rp`, up to `450k`)
  *    with independent per-shell Fibonacci sampling + organic jitter (zero equatorial banding).
  *  - `'aurora'`: Vertically stretched field-line curtain splats (`12k..80k`) along BOTH
@@ -22,7 +22,7 @@ export interface GslGlobeWorkerParams {
   radius?: number;
 }
 
-export const GSL_CLOUD_SHELL_RADII = [1.009, 1.014, 1.019, 1.025, 1.032] as const;
+export const GSL_CLOUD_SHELL_RADII = [1.018, 1.023, 1.028, 1.034, 1.041] as const;
 export const GSL_GAS_GIANT_SHELL_RADII = [0.988, 0.996, 1.004, 1.013, 1.024] as const;
 export const GSL_AURORA_ALT_RANGE = [1.016, 1.095] as const;
 export const GSL_AURORA_DIPOLE_TILT_RAD = (11 * Math.PI) / 180;
@@ -159,7 +159,7 @@ export function buildGlobeSurfaceProceduralSplats(
   return data;
 }
 
-/** Generates deterministic 5-deck silky Fibonacci spherical cloud shells (`1.009..1.032 Rp`). */
+/** Generates deterministic 5-deck silky Fibonacci spherical cloud shells (`1.018..1.041 Rp`). */
 export function buildGlobeCloudProceduralSplats(
   count: number, seed: number = 42, radius: number = 1.0
 ): Required<ProceduralSplatData> {

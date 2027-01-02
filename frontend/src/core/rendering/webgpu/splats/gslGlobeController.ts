@@ -41,6 +41,7 @@ export class GslGlobeController {
   private readonly isWebGpu: boolean;
   private readonly radius: number;
   private readonly onSurfaceReadyChange?: (ready: boolean) => void;
+  private readonly onCloudReadyChange?: (ready: boolean) => void;
   private readonly onGasGiantReadyChange?: (ready: boolean) => void;
 
   private surfaceModifier: GslGlobeSurfaceModifier;
@@ -54,6 +55,7 @@ export class GslGlobeController {
   private readonly gasGiantLayer: ManagedSplatLayer = { mesh: null, count: 0 };
   private readonly auroraLayer: ManagedSplatLayer = { mesh: null, count: 0 };
   private surfaceReady = false;
+  private cloudReady = false;
   private gasGiantReady = false;
   private disposed = false;
 
@@ -114,6 +116,7 @@ export class GslGlobeController {
     this.radius = opts.radius ?? 1.0;
     this.atlasTexture = opts.atlasTexture;
     this.onSurfaceReadyChange = opts.onSurfaceReadyChange;
+    this.onCloudReadyChange = opts.onCloudReadyChange;
     this.onGasGiantReadyChange = opts.onGasGiantReadyChange;
 
     this.physA.w = this.radius;
@@ -188,9 +191,9 @@ export class GslGlobeController {
     this.syncLayer(
       this.cloudLayer, splatsOn && !isNoSurf && cfg.globeCloudSplats > 0,
       cloudCount, 'clouds', 42, 'gsl-globe-cloud-splats', this.cloudModifier,
-      isBase && cfg.cloudCoverage > 0.005
+      isBase && cfg.cloudCoverage > 0.005, (ready) => this.setCloudReady(ready)
     );
-    this.cloudParams.y = cloudCount < 60_000 ? Math.min(2.05, Math.sqrt(80_000 / Math.max(8_000, cloudCount))) : 1.0;
+    this.cloudParams.y = cloudCount < 220_000 ? Math.min(1.85, Math.sqrt(260_000 / Math.max(12_000, cloudCount))) : 1.0;
 
     const gasBudget = Math.max(cfg.globeCloudSplats, cfg.globeSurfaceSplats) || (this.isWebGpu ? 240_000 : 48_000);
     const gasCount = Math.min(450_000, Math.max(12_000, Math.floor(gasBudget)));
@@ -388,7 +391,7 @@ export class GslGlobeController {
     if (this.disposed) return;
     this.disposed = true;
     disposeLayer(this.surfaceLayer); this.setSurfaceReady(false);
-    disposeLayer(this.cloudLayer);
+    disposeLayer(this.cloudLayer); this.setCloudReady(false);
     disposeLayer(this.gasGiantLayer); this.setGasGiantReady(false);
     disposeLayer(this.auroraLayer);
     this.splatRenderer.removeFromParent();
@@ -433,17 +436,9 @@ export class GslGlobeController {
     }
   }
 
-  private setSurfaceReady(ready: boolean): void {
-    if (this.surfaceReady === ready) return;
-    this.surfaceReady = ready;
-    this.onSurfaceReadyChange?.(ready);
-  }
-
-  private setGasGiantReady(ready: boolean): void {
-    if (this.gasGiantReady === ready) return;
-    this.gasGiantReady = ready;
-    this.onGasGiantReadyChange?.(ready);
-  }
+  private setSurfaceReady(ready: boolean): void { if (this.surfaceReady !== ready) { this.surfaceReady = ready; this.onSurfaceReadyChange?.(ready); } }
+  private setCloudReady(ready: boolean): void { if (this.cloudReady !== ready) { this.cloudReady = ready; this.onCloudReadyChange?.(ready); } }
+  private setGasGiantReady(ready: boolean): void { if (this.gasGiantReady !== ready) { this.gasGiantReady = ready; this.onGasGiantReadyChange?.(ready); } }
 
   private pushSurfaceParameters(): void {
     const m = this.surfaceLayer.mesh;

@@ -237,7 +237,7 @@ function mulberry32(seed: number): () => number {
   };
 }
 
-const SHELL_ALTITUDES = [1.009, 1.014, 1.019, 1.025, 1.032] as const;
+const SHELL_ALTITUDES = [1.018, 1.023, 1.028, 1.034, 1.041] as const;
 const GOLDEN_ANGLE = Math.PI * (3 - Math.sqrt(5));
 
 export function generateGlobeCloudSplatAttributes(

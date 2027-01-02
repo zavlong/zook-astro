@@ -9,7 +9,7 @@
  *    Fresnel limb scattering, AND crisp moving 2-tap cast cloud shadows across
  *    continents and oceans!
  *  - Cloud Modifier (`'hybrid'` & `'full'`): silky satellite-photo 5-deck shells
- *    (`1.009..1.032 Rp`, up to 450k overlapping wispy puffs, `0.08..0.17` per-splat
+ *    (`1.018..1.041 Rp`, up to 450k overlapping wispy puffs, `0.08..0.17` per-splat
  *    opacity), tight curl-sheared cyclone/trade-wind filaments, crisp 4-step
  *    vertical + sun-marching self-shadowing, and glowing silver-lined terminator fronts.
  */
@@ -180,7 +180,7 @@ export function createGslGlobeSurfaceModifier(
         });
         const worldReliefN = normalize(u.fwdMeshRot.mul(relief.localReliefN));
 
-        const reliefR = radius.mul(float(1.0).add(altNorm.mul(0.030).mul(float(1.0).sub(isNoSurface))));
+        const reliefR = radius.mul(float(1.0).add(altNorm.mul(0.015).mul(float(1.0).sub(isNoSurface))));
         splat.center.assign(u.planetOrigin.add(worldN.mul(reliefR)));
         splat.shapeAmount.assign(float(0.85));
         splat.scale.mulAssign(vec3(sizeScale, sizeScale, sizeScale));
@@ -361,8 +361,8 @@ export function createGslGlobeCloudModifier(
         splat.color.a.assign(float(0.0));
       }).Else(() => {
         const localDir = normalize(u.invMeshRot.mul(worldRel));
-        // Normalized deck altitude [0 = low cumulus 1.009 .. 1 = upper cirrus 1.032]
-        const shellT = clamp(rLen.div(radius).sub(1.009).div(0.023), 0.0, 1.0);
+        // Normalized deck altitude [0 = low cumulus 1.018 .. 1 = upper cirrus 1.041]
+        const shellT = clamp(rLen.div(radius).sub(1.018).div(0.023), 0.0, 1.0);
 
         const procField = evalAdvectedCloudField(localDir, seedShift, bandFactor, timeSec);
         const cloudVal = procField.toVar();

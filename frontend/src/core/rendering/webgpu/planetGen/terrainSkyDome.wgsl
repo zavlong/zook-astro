@@ -116,7 +116,7 @@ fn sampleCumulusDensity(pKm: vec3<f32>, hFrac: f32, cov: f32, seed: u32, detaile
     return 0.0;
   }
 
-  let thresh = mix(0.66, 0.22, cov);
+  let thresh = mix(0.64, 0.37, cov);
   var baseDens = clamp((macroShape - thresh) / max(0.16, 1.0 - thresh), 0.0, 1.0);
   if (baseDens <= 0.002) {
     return 0.0;
@@ -127,7 +127,7 @@ fn sampleCumulusDensity(pKm: vec3<f32>, hFrac: f32, cov: f32, seed: u32, detaile
     let billow = fbm3D(q * vec3<f32>(0.24, 0.29, 0.24) + vec3<f32>(1.7, 3.1, -2.3), seed + 293u, 3);
     let turret = ridgedFbm3D(q * vec3<f32>(0.42, 0.48, 0.42) + vec3<f32>(-2.9, 1.4, 4.1), seed + 613u, 2);
     let cauliflower = mix(billow, turret, 0.35 + 0.35 * hFrac);
-    let erosion = (1.0 - cauliflower) * mix(0.28, 0.52, hFrac) * (1.0 - baseDens * 0.45);
+    let erosion = (1.0 - cauliflower) * mix(0.32, 0.56, hFrac) * (1.0 - baseDens * 0.45);
     baseDens = clamp(baseDens - erosion + cauliflower * 0.16 * hFrac, 0.0, 1.0);
   } else {
     let coarseBillow = fbm3D(q * vec3<f32>(0.22, 0.26, 0.22) + vec3<f32>(1.7, 3.1, -2.3), seed + 293u, 2);
@@ -354,7 +354,8 @@ fn fs_main(in: SkyVSOut) -> @location(0) vec4<f32> {
     let pMid = ray * dMid;
     let cloudDir = normalize(s.anchorDir.xyz * rShellKm + s.east.xyz * pMid.x - s.north.xyz * pMid.z);
     let fieldVal = samplePlanetCloudField(cloudDir, s.planet);
-    let localCov = clamp(fieldVal * 1.65 * cloudCov, 0.0, 1.0);
+    let shroudW = smoothstep(0.90, 0.98, cloudCov);
+    let localCov = clamp(mix(cloudCov * 0.52, fieldVal * 1.15 * cloudCov, 0.68), 0.0, mix(0.84, 1.0, shroudW));
     let covFade = smoothstep(0.010, 0.15, localCov);
 
     var trans: f32 = 1.0;
@@ -404,7 +405,7 @@ fn fs_main(in: SkyVSOut) -> @location(0) vec4<f32> {
             stepCol = stepCol + evalCompanionCloudBoost(ray, envU.star2Dir, envU.star2Col, edgeTrans);
             stepCol = stepCol + evalCompanionCloudBoost(ray, envU.star3Dir, envU.star3Col, edgeTrans);
 
-            let stepAlpha = 1.0 - exp(-dens * baseDt * 0.64 * (0.58 + localCov * 0.62) * covFade);
+            let stepAlpha = 1.0 - exp(-dens * baseDt * 0.48 * (0.58 + localCov * 0.62) * covFade);
             accLight = accLight + stepCol * trans * stepAlpha;
             trans = trans * (1.0 - stepAlpha);
           }

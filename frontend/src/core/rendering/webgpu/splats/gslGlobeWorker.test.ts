@@ -52,8 +52,8 @@ describe('gslGlobeWorker procedural 3DGS generators', () => {
     }
   });
 
-  it('generates silky 5-deck volumetric cloud shells (1.009..1.032 Rp) with low opacity (0.08..0.17) and curl-sheared filaments', () => {
-    expect(GSL_CLOUD_SHELL_RADII).toEqual([1.009, 1.014, 1.019, 1.025, 1.032]);
+  it('generates silky 5-deck volumetric cloud shells (1.018..1.041 Rp) with low opacity (0.08..0.17) and curl-sheared filaments', () => {
+    expect(GSL_CLOUD_SHELL_RADII).toEqual([1.018, 1.023, 1.028, 1.034, 1.041]);
 
     const count = 500;
     const data = generateGslGlobeWorkerData({ kind: 'clouds', count, seed: 42, radius: 1.0 });
