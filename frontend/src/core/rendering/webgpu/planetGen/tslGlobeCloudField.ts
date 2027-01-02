@@ -15,6 +15,7 @@ import {
   max, min, mix, normalize, pow, sin, smoothstep, vec3,
 } from 'three/tsl';
 import { loadCubeAtlasTexel, noise3 } from '../splats/gslGlobeSurfaceRelief';
+import { evalOrbitalCyclonesAtDir, prepareOrbitalCyclones } from './tslGlobeCyclones';
 
 /** Rotates a 3D unit vector around local Y by `ang` radians. */
 export function rotY3(v: Node<'vec3'>, ang: Node<'float'>): Node<'vec3'> {
@@ -52,25 +53,34 @@ export function evalOrbitalCloudMacro(
   shroudW: Node<'float'>,
   detailed: boolean
 ): Node<'float'> {
-  const zonalSpeed = float(0.014)
-    .add(cos(localDir.y.mul(3.14159)).mul(0.012))
-    .mul(float(0.65).add(bandFactor));
-  const adv = rotY3(localDir, timeSec.mul(zonalSpeed));
+  // 3-cell latitude-sheared differential drift (matches `evalOrbitalZonalDriftCpu`):
+  //   Trade Winds (`|sinLat| < 0.45`): gentle westward lag (`-0.0032 rad/s`)
+  //   Ferrel Westerlies (`0.46..0.86`): gentle eastward lead (`+0.0044 rad/s`)
+  //   Polar Easterlies (`|sinLat| > 0.86`): gentle westward drift (`-0.0024 rad/s`)
+  const absY = abs(localDir.y);
+  const tradeW = float(1.0).sub(smoothstep(0.38, 0.54, absY));
+  const westW = smoothstep(0.38, 0.54, absY).mul(float(1.0).sub(smoothstep(0.82, 0.92, absY)));
+  const polarW = smoothstep(0.82, 0.92, absY);
+  const zonalRate = tradeW.mul(-0.0032)
+    .add(westW.mul(0.0044))
+    .add(polarW.mul(-0.0024))
+    .mul(float(0.65).add(bandFactor.mul(0.55)));
+  const adv = rotY3(localDir, timeSec.mul(zonalRate));
 
   const seedVec = vec3(seedShift, seedShift.mul(-0.42), seedShift.mul(0.71));
-  const s1 = adv.mul(5.8).add(seedVec).add(vec3(0.0, timeSec.mul(0.003), timeSec.mul(-0.0022)));
+  const s1 = adv.mul(5.8).add(seedVec).add(vec3(0.0, timeSec.mul(0.0018), timeSec.mul(-0.0014)));
   const w1 = vec3(
     noise3(s1).sub(0.5),
     noise3(s1.add(vec3(5.2, -3.1, 4.7))).sub(0.5),
     noise3(s1.add(vec3(-4.4, 2.8, -5.3))).sub(0.5)
   );
   const curl1 = cross(adv, w1);
-  const absLat = abs(localDir.y);
+  const absLat = absY;
   const coriolis = float(0.16).add(absLat.mul(0.62));
   const warped = normalize(adv.add(curl1.mul(coriolis))).toVar();
 
   if (detailed) {
-    const s2 = adv.mul(14.0).add(curl1.mul(2.15)).add(seedVec.mul(1.6)).add(vec3(timeSec.mul(-0.0045), timeSec.mul(0.002), timeSec.mul(0.0055)));
+    const s2 = adv.mul(14.0).add(curl1.mul(2.15)).add(seedVec.mul(1.6)).add(vec3(timeSec.mul(-0.0026), timeSec.mul(0.0014), timeSec.mul(0.0030)));
     const w2 = vec3(
       noise3(s2).sub(0.5),
       noise3(s2.add(vec3(3.7, -6.1, 2.9))).sub(0.5),
@@ -170,12 +180,14 @@ export interface OrbitalCastCloudShadowOptions {
   isLocked: Node<'float'>;
   isNoSurface: Node<'float'>;
   shadowEnabled: Node<'float'>;
+  seaLevel?: Node<'float'>;
+  hasLiquid?: Node<'float'>;
 }
 
 /**
  * Evaluates a synchronized 2-tap sun-ray-projected cast cloud shadow factor
- * in `[0.28, 1.0]` shared identically between Hybrid (`tslAtlasPlanetMaterial.ts`)
- * and Full 2DGS (`gslGlobeModifiers.ts`) orbital globes.
+ * in `[0.54, 1.0]` shared identically between Hybrid (`tslAtlasPlanetMaterial.ts`)
+ * and Full 2DGS (`gslGlobeModifiers.ts`) orbital globes, including tropical cyclones.
  */
 export function evalOrbitalCastCloudShadow(opts: OrbitalCastCloudShadowOptions): Node<'float'> {
   const cloudCov = clamp(opts.cloudCoverage, 0.0, 1.0);
@@ -187,9 +199,9 @@ export function evalOrbitalCastCloudShadow(opts: OrbitalCastCloudShadowOptions):
       .and(opts.rawNdl.greaterThan(float(-0.04)))
       .and(opts.isNoSurface.lessThan(float(0.5))),
     () => {
-      const driftNeg = opts.cloudDriftY.negate();
-      const cDir = rotY3(opts.localDir, driftNeg);
-      const cL = rotY3(opts.localL, driftNeg);
+      // Positive `cloudDriftY` matches Three.js `cloudMesh.rotation.y` eastward shift.
+      const cDir = rotY3(opts.localDir, opts.cloudDriftY);
+      const cL = rotY3(opts.localL, opts.cloudDriftY);
       const shroudW = smoothstep(0.88, 0.96, cloudCov);
       const invSinSun = float(1.0).div(max(float(0.26), opts.rawNdl));
       const shOffA = min(float(0.028), float(0.009).mul(invSinSun));
@@ -200,6 +212,26 @@ export function evalOrbitalCastCloudShadow(opts: OrbitalCastCloudShadowOptions):
       const shProcA = evalOrbitalCloudMacro(shDirA, opts.seedShift, opts.bandFactor, opts.timeSec, opts.isLocked, shroudW, false);
       const shProcB = evalOrbitalCloudMacro(shDirB, opts.seedShift, opts.bandFactor, opts.timeSec, opts.isLocked, shroudW, false);
       const shField = shProcA.mul(0.68).add(shProcB.mul(0.32)).toVar();
+
+      const cyclones = prepareOrbitalCyclones({
+        atlasTexture: opts.atlasTexture,
+        probeDir: opts.localDir,
+        uLayers0: opts.uLayers0,
+        uLayers1: opts.uLayers1,
+        hasAtlas: opts.hasAtlas,
+        seaLevel: opts.seaLevel ?? float(0.48),
+        hasLiquid: opts.hasLiquid ?? float(0.0),
+        cloudCoverage: cloudCov,
+        seedShift: opts.seedShift,
+        bandFactor: opts.bandFactor,
+        timeSec: opts.timeSec,
+        isLocked: opts.isLocked,
+        shroudW,
+      });
+      const shBodyA = normalize(opts.localDir.add(opts.localL.mul(shOffA)));
+      const cycSh = evalOrbitalCyclonesAtDir(cyclones, shBodyA, opts.seedShift, false);
+      const baseSh = shField.mul(cycSh.eyeCarve);
+      shField.assign(clamp(baseSh.add(cycSh.density.mul(float(1.0).sub(baseSh.mul(0.65)))), 0.0, 1.0));
 
       if (opts.atlasTexture) {
         const tex = opts.atlasTexture;

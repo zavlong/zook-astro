@@ -524,7 +524,7 @@ export const PlanetNode3D: React.FC<{
           spinRef.current.rotation.y += dt * spec.rotationSpeedRadPerSec;
         }
         if (cloudRef.current) {
-          const cloudMult = bodyParamsAndPalette.palette.defaultCloudCoverage > 0.88 ? 2.2 : 1.35;
+          const cloudMult = bodyParamsAndPalette.palette.defaultCloudCoverage > 0.88 ? 1.26 : 0.98;
           cloudRef.current.rotation.y += dt * spec.rotationSpeedRadPerSec * cloudMult;
         }
       }

@@ -563,7 +563,7 @@ function buildAtlasColorNode(
           atlasTexture, localDir: p, localL, rawNdl: geomNdl, uLayers0, uLayers1, hasAtlas: uHasAtlas,
           cloudCoverage: uCloudCoverage, bandFactor: uCloudBandFactor, seedShift: uPlanetSeedF.mul(0.013),
           timeSec: uTime, cloudDriftY: uCloudDriftY, isLocked: uCloudIsLocked, isNoSurface: uIsNoSurface,
-          shadowEnabled: uCloudShadowEnabled,
+          shadowEnabled: uCloudShadowEnabled, seaLevel: uSeaLevel, hasLiquid: uHasLiquid,
         });
         const effTrans = ringTrans.mul(cloudShad);
         ndl.assign(max(float(0.0), dot(N, L)));

@@ -24,6 +24,11 @@ import { matRef } from '../tslCompat';
 import { loadCubeAtlasTexel } from '../splats/gslGlobeSurfaceRelief';
 import { evalOrbitalRingShadow } from '../splats/gslGlobeRingShadow';
 import { evalOrbitalCloudMacro, rotY3, worley3Fast } from './tslGlobeCloudField';
+import {
+  evalOrbitalCyclonesAtDir,
+  prepareOrbitalCyclones,
+  type PreparedCycloneSlot,
+} from './tslGlobeCyclones';
 import type { PlanetParams } from './planetParams';
 import type { PlanetVisualPalette } from './planetParamsBuilder';
 
@@ -93,6 +98,7 @@ function hgPhase(cosT: Node<'float'>, g: number): Node<'float'> {
 
 function sampleShellDensity(
   atlasTexture: THREE.DataArrayTexture | null,
+  bodyDir: Node<'vec3'>,
   cDir: Node<'vec3'>,
   hFrac: Node<'float'>,
   cov: Node<'float'>,
@@ -104,6 +110,7 @@ function sampleShellDensity(
   hasAtlas: Node<'float'>,
   uLayers0: Node<'vec4'>,
   uLayers1: Node<'vec4'>,
+  cyclones: readonly PreparedCycloneSlot[],
   detailed: boolean
 ): Node<'float'> {
   const macro = evalOrbitalCloudMacro(cDir, seedShift, bandFactor, timeSec, isLocked, shroudW, detailed).toVar();
@@ -114,8 +121,13 @@ function sampleShellDensity(
     });
   }
 
+  // Blend ocean-born poleward hurricanes softly into surrounding decks with pinhole eye & towering CDO/eyewall.
+  const cyc = evalOrbitalCyclonesAtDir(cyclones, bodyDir, seedShift, detailed);
+  const baseMacro = macro.mul(cyc.eyeCarve);
+  macro.assign(clamp(baseMacro.add(cyc.density.mul(float(1.0).sub(baseMacro.mul(0.65)))), 0.0, 1.0));
+
   // Cumulus / storm deck (0.04..0.82) with variable tower height
-  const towerH = mix(float(0.48), float(0.88), smoothstep(0.32, 0.85, macro));
+  const towerH = clamp(mix(float(0.48), float(0.86), smoothstep(0.32, 0.85, macro)).add(cyc.towerBoost), 0.45, 0.97);
   const cumProf = smoothstep(0.02, 0.16, hFrac).mul(float(1.0).sub(smoothstep(towerH.mul(0.46), towerH, hFrac)));
   const cumThresh = mix(float(0.76), float(0.22), cov);
   const cumRaw = smoothstep(cumThresh.sub(0.09), min(float(0.99), cumThresh.add(0.36)), macro).toVar();
@@ -163,6 +175,8 @@ function buildVolCloudNode(atlasTexture: THREE.DataArrayTexture | null): Node<'v
     const uPlanetSeedF = matRef('userData.planetSeedF', 'float');
     const uBandFactor = matRef('userData.bandFactor', 'float');
     const uIsLocked = matRef('userData.isLocked', 'float');
+    const uSeaLevel = matRef('userData.seaLevel', 'float');
+    const uHasLiquid = matRef('userData.hasLiquid', 'float');
     const uSolidRadius = matRef('userData.solidRadius', 'float');
     const uSteps = matRef('userData.steps', 'float');
 
@@ -209,9 +223,24 @@ function buildVolCloudNode(atlasTexture: THREE.DataArrayTexture | null): Node<'v
           const localL2 = normalize(modelWorldMatrixInverse.mul(vec4(worldL2, 0.0)).xyz).toConst();
 
           const seedShift = uPlanetSeedF.mul(0.013);
-          const driftNeg = uCloudDriftY.negate();
           const shroudW = smoothstep(0.88, 0.96, cov);
           const starTint = mix(vec3(1.0), vec3(uStarColor), 0.28);
+
+          const cyclones = prepareOrbitalCyclones({
+            atlasTexture,
+            probeDir: hitNorm,
+            uLayers0,
+            uLayers1,
+            hasAtlas: uHasAtlas,
+            seaLevel: uSeaLevel,
+            hasLiquid: uHasLiquid,
+            cloudCoverage: cov,
+            seedShift,
+            bandFactor: uBandFactor,
+            timeSec: uTime,
+            isLocked: uIsLocked,
+            shroudW,
+          });
 
           const cosT = dot(rd, localL);
           const silverLobe = pow(max(float(0.0), cosT), 14.0).mul(1.35).add(hgPhase(cosT, 0.72).mul(0.22));
@@ -234,10 +263,10 @@ function buildVolCloudNode(atlasTexture: THREE.DataArrayTexture | null): Node<'v
             });
 
             const dir = pos.div(max(r, float(1e-4)));
-            const cDir = rotY3(dir, driftNeg);
+            const cDir = rotY3(dir, uCloudDriftY);
             const dens = sampleShellDensity(
-              atlasTexture, cDir, hFrac, cov, seedShift, uBandFactor, uTime,
-              uIsLocked, shroudW, uHasAtlas, uLayers0, uLayers1, true
+              atlasTexture, dir, cDir, hFrac, cov, seedShift, uBandFactor, uTime,
+              uIsLocked, shroudW, uHasAtlas, uLayers0, uLayers1, cyclones, true
             );
             If(dens.greaterThan(float(0.008)), () => {
               // 4-step sun-march tuned for high-albedo white sunlit cumulus + subtle crevice shadows.
@@ -251,10 +280,11 @@ function buildVolCloudNode(atlasTexture: THREE.DataArrayTexture | null): Node<'v
                   tau.addAssign(float(2.2));
                 }).ElseIf(sr.lessThan(float(VOLUMETRIC_CLOUD_R_OUTER + 0.002)), () => {
                   const sH = clamp(sr.sub(VOLUMETRIC_CLOUD_R_INNER).div(VOLUMETRIC_CLOUD_THICKNESS), 0.0, 1.0);
-                  const sDir = rotY3(sp.div(max(sr, float(1e-4))), driftNeg);
+                  const spDir = sp.div(max(sr, float(1e-4)));
+                  const sDir = rotY3(spDir, uCloudDriftY);
                   const sDens = sampleShellDensity(
-                    atlasTexture, sDir, sH, cov, seedShift, uBandFactor, uTime,
-                    uIsLocked, shroudW, uHasAtlas, uLayers0, uLayers1, false
+                    atlasTexture, spDir, sDir, sH, cov, seedShift, uBandFactor, uTime,
+                    uIsLocked, shroudW, uHasAtlas, uLayers0, uLayers1, cyclones, false
                   );
                   tau.addAssign(sDens.mul(sunWs[j]));
                 });
@@ -365,6 +395,8 @@ export function createTSLVolumetricGlobeCloudsMaterial(
   ud.planetSeedF = ((params?.planetSeed ?? 0) & 0xfff) * 1.0;
   ud.bandFactor = Math.min(1, Math.max(0, ((params?.rotationBands ?? 3.0) - 1) / 8));
   ud.isLocked = (params?.rotationBands ?? 3.0) <= 0.25 ? 1.0 : 0.0;
+  ud.seaLevel = params?.seaLevel ?? 0.48;
+  ud.hasLiquid = pal?.hasLiquid ? 1.0 : 0.0;
   ud.solidRadius = options.solidRadius ?? 1.001;
   ud.steps = options.steps ?? 18.0;
 
@@ -377,6 +409,8 @@ export function createTSLVolumetricGlobeCloudsMaterial(
     ud.planetSeedF = (nextParams.planetSeed & 0xfff) * 1.0;
     ud.bandFactor = Math.min(1, Math.max(0, (nextParams.rotationBands - 1) / 8));
     ud.isLocked = nextParams.rotationBands <= 0.25 ? 1.0 : 0.0;
+    ud.seaLevel = nextParams.seaLevel;
+    ud.hasLiquid = nextPal.hasLiquid ? 1.0 : 0.0;
   };
 
   const applyAtlasLayers: TSLVolumetricGlobeCloudsHandle['applyAtlasLayers'] = (nextLayers, nextParams, nextPal) => {

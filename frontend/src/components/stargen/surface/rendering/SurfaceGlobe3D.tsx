@@ -664,6 +664,9 @@ const SurfaceGlobeScene: React.FC<GlobeSceneProps> = ({
       spinGroupRef.current.rotation.y = lockedBaseRotY;
     }
     const rotY = isTidallyLocked ? lockedBaseRotY : 0;
+    if (cloudMeshRef.current) cloudMeshRef.current.rotation.y = 0;
+    cloudDriftYRef.current = 0;
+    gslControllerRef.current?.resetCloudDrift();
     if (isTidallyLocked) {
       gslLightDirRef.current.set(Math.sin(rotY) * 30, 0, Math.cos(rotY) * 30);
       if (atlasHandle) atlasHandle.uniforms.lightDir.value.copy(gslLightDirRef.current);
@@ -672,10 +675,7 @@ const SurfaceGlobeScene: React.FC<GlobeSceneProps> = ({
       if (cloudFallbackHandle) cloudFallbackHandle.uniforms.lightDir.value.copy(gslLightDirRef.current);
       if (volumetricCloudHandle) volumetricCloudHandle.uniforms.lightDir.value.copy(gslLightDirRef.current);
       if (voronoiHandle) voronoiHandle.ruralUniforms.lightDir.value.copy(gslLightDirRef.current);
-      if (cloudMeshRef.current) cloudMeshRef.current.rotation.y = 0;
-      cloudDriftYRef.current = 0;
       gslControllerRef.current?.setLightDir(gslLightDirRef.current);
-      gslControllerRef.current?.resetCloudDrift();
     } else {
       gslLightDirRef.current.copy(sunPos);
       if (atlasHandle) atlasHandle.uniforms.lightDir.value.copy(sunPos);
@@ -796,7 +796,9 @@ const SurfaceGlobeScene: React.FC<GlobeSceneProps> = ({
     if (autoSpin && spinGroupRef.current) {
       spinGroupRef.current.rotation.y += dt * 0.14;
       if (!isTidallyLocked) {
-        const driftStep = dt * (cloudCoverage > 0.88 ? 0.11 : 0.045);
+        // Co-rotate tightly with planet (+0.14 rad/s): tiny -1.7% westward lag on Earth-like worlds;
+        // gentle eastward super-rotation only on thick Venusian/Titan shrouds (> 88% coverage).
+        const driftStep = dt * (cloudCoverage > 0.88 ? 0.036 : -0.0024);
         cloudDriftYRef.current += driftStep;
         if (cloudMeshRef.current) cloudMeshRef.current.rotation.y += driftStep;
       }

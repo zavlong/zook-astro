@@ -191,6 +191,8 @@ export function createGslGlobeSurfaceModifier(
           isLocked: u.isLocked,
           isNoSurface,
           shadowEnabled: u.cloudShadowA.w,
+          seaLevel,
+          hasLiquid,
         });
 
         const ringMul = evalOrbitalRingShadow(worldN, L, u.ringAxis, u.ringShadowParams);
