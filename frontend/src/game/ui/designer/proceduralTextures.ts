@@ -65,66 +65,84 @@ function buildBrushedTitanium(): PbrTextureSet {
   const [bc, bx] = makeCanvas(S);
   const [rc, rx] = makeCanvas(S);
 
-  fillBase(ax, S, '#d8dde3');
-  fillBase(bx, S, '#888888');
-  fillBase(rx, S, '#7a7a7a');
+  // Sleek satin aerospace alloy base
+  fillBase(ax, S, '#d7dee6');
+  fillBase(bx, S, '#8c8c8c');
+  fillBase(rx, S, '#6e6e6e');
 
-  // Fine directional brushed alloy grain
+  // Subtle longitudinal brushed satin grain
   for (let y = 0; y < S; y += 1) {
-    const v = 205 + Math.round((hash2(y, 1, 7) - 0.5) * 28);
-    ax.fillStyle = `rgba(${v},${v},${v},0.16)`;
+    const v = 216 + Math.round((hash2(y, 1, 7) - 0.5) * 18);
+    ax.fillStyle = `rgba(${v},${v + 2},${v + 4},0.14)`;
     ax.fillRect(0, y, S, 1);
-    const rv = 105 + Math.round((hash2(y, 2, 11) - 0.5) * 40);
-    rx.fillStyle = `rgba(${rv},${rv},${rv},0.22)`;
+    const rv = 94 + Math.round((hash2(y, 2, 11) - 0.5) * 26);
+    rx.fillStyle = `rgba(${rv},${rv},${rv},0.18)`;
     rx.fillRect(0, y, S, 1);
   }
 
-  // Staggered riveted aerospace hull plates
-  const rows = 4;
-  const cols = 4;
-  const rh = S / rows;
-  const cw = S / cols;
-  for (let r = 0; r < rows; r++) {
-    const xShift = (r % 2) * (cw * 0.5);
-    for (let c = -1; c <= cols; c++) {
-      const px = c * cw + xShift;
-      const py = r * rh;
-      const shade = 204 + Math.round((hash2(c, r, 3) - 0.5) * 34);
-      ax.fillStyle = `rgb(${shade},${shade + 2},${shade + 5})`;
-      ax.fillRect(px + 1, py + 1, cw - 2, rh - 2);
+  // Clean non-staggered 2×2 asymmetric aerospace hull plates (no brick wall!)
+  const xs = [0, 148, S];
+  const ys = [0, 118, S];
+  for (let r = 0; r < 2; r++) {
+    for (let c = 0; c < 2; c++) {
+      const px = xs[c];
+      const py = ys[r];
+      const pw = xs[c + 1] - px;
+      const ph = ys[r + 1] - py;
 
-      const rough = 88 + Math.round(hash2(c, r, 9) * 58);
-      rx.fillStyle = `rgb(${rough},${rough},${rough})`;
-      rx.fillRect(px + 2, py + 2, cw - 4, rh - 4);
+      const shade = 214 + Math.round((hash2(c, r, 3) - 0.5) * 16);
+      ax.fillStyle = `rgba(${shade},${shade + 3},${shade + 7},0.55)`;
+      ax.fillRect(px + 1, py + 1, pw - 2, ph - 2);
 
-      // Recessed panel seam
-      ax.strokeStyle = 'rgba(40,48,60,0.68)';
-      ax.lineWidth = 1.6;
-      ax.strokeRect(px + 0.5, py + 0.5, cw - 1, rh - 1);
+      const rough = 82 + Math.round(hash2(c, r, 9) * 32);
+      rx.fillStyle = `rgba(${rough},${rough},${rough},0.5)`;
+      rx.fillRect(px + 2, py + 2, pw - 4, ph - 4);
 
-      bx.strokeStyle = '#222222';
-      bx.lineWidth = 2.0;
-      bx.strokeRect(px + 0.5, py + 0.5, cw - 1, rh - 1);
+      // Soft low-contrast precision hairline seams
+      ax.strokeStyle = 'rgba(42,54,70,0.22)';
+      ax.lineWidth = 1.1;
+      ax.strokeRect(px + 0.5, py + 0.5, pw - 1, ph - 1);
 
-      // Corner rivets
-      const inset = 6;
-      for (const [ox, oy] of [[inset, inset], [cw - inset, inset], [inset, rh - inset], [cw - inset, rh - inset]]) {
-        ax.fillStyle = 'rgba(70,82,96,0.65)';
+      bx.strokeStyle = '#5c5c5c';
+      bx.lineWidth = 1.2;
+      bx.strokeRect(px + 0.5, py + 0.5, pw - 1, ph - 1);
+
+      // Delicate micro-fasteners in corners
+      const inset = 9;
+      for (const [ox, oy] of [
+        [inset, inset],
+        [pw - inset, inset],
+        [inset, ph - inset],
+        [pw - inset, ph - inset],
+      ]) {
+        ax.fillStyle = 'rgba(72,88,108,0.26)';
         ax.beginPath();
-        ax.arc(px + ox, py + oy, 1.6, 0, Math.PI * 2);
+        ax.arc(px + ox, py + oy, 1.0, 0, Math.PI * 2);
         ax.fill();
-        bx.fillStyle = '#efefef';
+        bx.fillStyle = '#b8b8b8';
         bx.beginPath();
-        bx.arc(px + ox, py + oy, 1.6, 0, Math.PI * 2);
+        bx.arc(px + ox, py + oy, 1.0, 0, Math.PI * 2);
         bx.fill();
       }
     }
   }
 
+  // Delicate recessed inspection hatch + longitudinal trim stripe
+  ax.strokeStyle = 'rgba(42,54,70,0.20)';
+  ax.lineWidth = 1;
+  ax.strokeRect(34, 34, 54, 38);
+  bx.strokeStyle = '#686868';
+  bx.lineWidth = 1;
+  bx.strokeRect(34, 34, 54, 38);
+
+  ax.fillStyle = 'rgba(56,70,88,0.09)';
+  ax.fillRect(0, 114, S, 3);
+  ax.fillRect(145, 0, 2, S);
+
   return {
-    map: finalizeTex(ac, true, 1.5, 1.5),
-    bumpMap: finalizeTex(bc, false, 1.5, 1.5),
-    roughnessMap: finalizeTex(rc, false, 1.5, 1.5),
+    map: finalizeTex(ac, true, 1, 1),
+    bumpMap: finalizeTex(bc, false, 1, 1),
+    roughnessMap: finalizeTex(rc, false, 1, 1),
   };
 }
 
@@ -290,47 +308,43 @@ function buildOrbitalWhite(): PbrTextureSet {
   const [bc, bx] = makeCanvas(S);
   const [rc, rx] = makeCanvas(S);
 
-  fillBase(ax, S, '#f1f5f9');
-  fillBase(bx, S, '#d0d0d0');
+  fillBase(ax, S, '#eef2f7');
+  fillBase(bx, S, '#a8a8a8');
   fillBase(rx, S, '#9a9a9a');
 
-  const rows = 4;
-  const cols = 4;
-  const rh = S / rows;
-  const cw = S / cols;
-  for (let r = 0; r < rows; r++) {
-    for (let c = 0; c < cols; c++) {
-      const px = c * cw;
-      const py = r * rh;
-      const shade = 236 + Math.round((hash2(c, r, 55) - 0.5) * 16);
-      ax.fillStyle = `rgb(${shade},${shade + 2},${shade + 5})`;
-      ax.fillRect(px + 1, py + 1, cw - 2, rh - 2);
-      ax.strokeStyle = 'rgba(30,41,59,0.58)';
-      ax.lineWidth = 1.6;
-      ax.strokeRect(px + 0.5, py + 0.5, cw - 1, rh - 1);
+  const xs = [0, 136, S];
+  const ys = [0, 124, S];
+  for (let r = 0; r < 2; r++) {
+    for (let c = 0; c < 2; c++) {
+      const px = xs[c];
+      const py = ys[r];
+      const pw = xs[c + 1] - px;
+      const ph = ys[r + 1] - py;
+      const shade = 236 + Math.round((hash2(c, r, 55) - 0.5) * 10);
+      ax.fillStyle = `rgb(${shade},${shade + 2},${shade + 4})`;
+      ax.fillRect(px + 1, py + 1, pw - 2, ph - 2);
+      ax.strokeStyle = 'rgba(45,60,80,0.24)';
+      ax.lineWidth = 1.1;
+      ax.strokeRect(px + 0.5, py + 0.5, pw - 1, ph - 1);
 
-      // Subtle quilted stitch lines
-      ax.strokeStyle = 'rgba(100,116,139,0.28)';
-      ax.lineWidth = 1;
-      ax.beginPath();
-      ax.moveTo(px + cw * 0.5, py + 4);
-      ax.lineTo(px + cw * 0.5, py + rh - 4);
-      ax.stroke();
+      bx.strokeStyle = '#6c6c6c';
+      bx.lineWidth = 1.2;
+      bx.strokeRect(px + 0.5, py + 0.5, pw - 1, ph - 1);
 
-      bx.strokeStyle = '#383838';
-      bx.lineWidth = 2;
-      bx.strokeRect(px + 0.5, py + 0.5, cw - 1, rh - 1);
-
-      const rv = 115 + Math.round(hash2(c, r, 61) * 45);
+      const rv = 122 + Math.round(hash2(c, r, 61) * 28);
       rx.fillStyle = `rgb(${rv},${rv},${rv})`;
-      rx.fillRect(px + 2, py + 2, cw - 4, rh - 4);
+      rx.fillRect(px + 2, py + 2, pw - 4, ph - 4);
     }
   }
 
+  ax.strokeStyle = 'rgba(45,60,80,0.16)';
+  ax.lineWidth = 1;
+  ax.strokeRect(28, 28, 48, 32);
+
   return {
-    map: finalizeTex(ac, true, 1.5, 1.5),
-    bumpMap: finalizeTex(bc, false, 1.5, 1.5),
-    roughnessMap: finalizeTex(rc, false, 1.5, 1.5),
+    map: finalizeTex(ac, true, 1, 1),
+    bumpMap: finalizeTex(bc, false, 1, 1),
+    roughnessMap: finalizeTex(rc, false, 1, 1),
   };
 }
 

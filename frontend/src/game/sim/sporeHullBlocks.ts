@@ -10,6 +10,7 @@
 import type {
   CraftAssemblyTree,
   CraftHullBlock,
+  CraftPaintLivery,
   ShipClassId,
   SporeBlockColorSlot,
   SporeHullBlockCategory,
@@ -248,72 +249,84 @@ export function createDefaultSporeHull(hullId: ShipClassId): CraftHullBlock[] {
   switch (hullId) {
     case 'corvette':
       return [
-        b('hull-core', 'body_armored_hull', [0, 0, -0.05], [0, 0, 0], [1.0, 0.85, 1.55], false, 'dark'),
-        b('hull-nose', 'nose_cone', [0, 0, 0.98], [0, 0, 0], [0.92, 0.78, 1.15], false, 'primary'),
-        b('hull-bridge', 'cockpit_bridge', [0, 0.36, 0.25], [0, 0, 0], [0.85, 0.72, 0.9], false, 'primary'),
-        b('hull-nacelle', 'wing_nacelle', [0.68, -0.02, -0.35], [0, 0, 0], [0.85, 0.85, 1.25], true, 'accent'),
-        b('hull-wing', 'wing_swept', [0.46, -0.1, -0.45], [0, 0, 0], [0.95, 0.75, 0.9], true, 'dark'),
+        b('hull-core', 'body_armored_hull', [0, 0, -0.02], [0, 0, 0], [1.0, 0.86, 1.55], false, 'dark'),
+        b('hull-nose', 'nose_cone', [0, 0, 0.96], [0, 0, 0], [0.9, 0.78, 1.1], false, 'primary'),
+        b('hull-bridge', 'cockpit_bridge', [0, 0.25, 0.16], [0, 0, 0], [0.82, 0.72, 0.92], false, 'primary'),
+        b('hull-wing', 'wing_swept', [0.34, -0.06, -0.28], [0, 0, 0], [1.0, 0.8, 0.98], true, 'primary'),
+        b('hull-nacelle', 'wing_nacelle', [0.58, 0.0, -0.28], [0, 0, 0], [0.84, 0.84, 1.24], true, 'dark'),
       ];
     case 'frigate':
       return [
-        b('hull-core', 'body_armored_hull', [0, 0, 0], [0, 0, 0], [1.18, 0.98, 2.05], false, 'dark'),
-        b('hull-nose', 'nose_cone', [0, 0, 1.32], [0, 0, 0], [1.1, 0.9, 1.2], false, 'primary'),
-        b('hull-bridge', 'cockpit_bridge', [0, 0.5, -0.18], [0, 0, 0], [1.02, 0.92, 1.05], false, 'primary'),
-        b('hull-nacelle', 'wing_nacelle', [0.82, -0.05, -0.58], [0, 0, 0], [1.0, 0.98, 1.45], true, 'accent'),
-        b('hull-fin', 'wing_tail_fin', [0, 0.45, -0.92], [0, 0, 0], [0.85, 1.05, 1.05], false, 'accent'),
+        b('hull-core', 'body_armored_hull', [0, 0, 0], [0, 0, 0], [1.16, 0.96, 1.98], false, 'dark'),
+        b('hull-nose', 'nose_cone', [0, 0, 1.24], [0, 0, 0], [1.08, 0.88, 1.15], false, 'primary'),
+        b('hull-bridge', 'cockpit_bridge', [0, 0.34, -0.14], [0, 0, 0], [0.98, 0.9, 1.04], false, 'primary'),
+        b('hull-nacelle', 'wing_nacelle', [0.7, -0.04, -0.42], [0, 0, 0], [0.96, 0.94, 1.4], true, 'dark'),
+        b('hull-fin', 'wing_tail_fin', [0, 0.22, -0.74], [0, 0, 0], [0.88, 0.98, 1.05], false, 'accent'),
       ];
     case 'freighter':
       return [
-        b('hull-core', 'body_armored_hull', [0, 0, -0.1], [0, 0, 0], [1.05, 0.85, 2.15], false, 'dark'),
-        b('hull-bridge', 'cockpit_bridge', [0, 0.2, 1.05], [0, 0, 0], [0.95, 0.85, 0.85], false, 'primary'),
-        b('hull-pod-f', 'body_pod', [0.58, -0.05, 0.25], [0, 0, 0], [0.75, 0.75, 1.05], true, 'primary'),
-        b('hull-pod-a', 'body_pod', [0.58, -0.05, -0.62], [0, 0, 0], [0.75, 0.75, 1.05], true, 'primary'),
-        b('hull-scoop', 'trim_scoop', [0, 0.34, -0.82], [0, 0, 0], [0.85, 0.72, 0.9], false, 'gold'),
+        b('hull-core', 'body_armored_hull', [0, 0, -0.08], [0, 0, 0], [1.04, 0.86, 2.08], false, 'dark'),
+        b('hull-bridge', 'cockpit_bridge', [0, 0.16, 0.94], [0, 0, 0], [0.92, 0.84, 0.85], false, 'primary'),
+        b('hull-pod-f', 'body_pod', [0.52, -0.04, 0.22], [0, 0, 0], [0.76, 0.76, 1.05], true, 'primary'),
+        b('hull-pod-a', 'body_pod', [0.52, -0.04, -0.58], [0, 0, 0], [0.76, 0.76, 1.05], true, 'primary'),
+        b('hull-scoop', 'trim_scoop', [0, 0.26, -0.74], [0, 0, 0], [0.88, 0.74, 0.92], false, 'gold'),
       ];
     case 'colony_ark':
       return [
-        b('hull-core', 'body_fuselage', [0, 0, -0.15], [0, 0, 0], [1.05, 1.0, 2.55], false, 'primary'),
-        b('hull-saucer', 'body_saucer', [0, 0, 0.65], [0, 0, 0], [1.55, 0.85, 1.55], false, 'primary'),
-        b('hull-cupola', 'cockpit_cupola', [0, 0.42, 0.65], [0, 0, 0], [0.9, 0.9, 0.9], false, 'glass'),
-        b('hull-pod', 'body_pod', [0.72, -0.08, -0.78], [0, 0, 0], [0.82, 0.82, 1.25], true, 'gold'),
+        b('hull-core', 'body_fuselage', [0, 0, -0.14], [0, 0, 0], [1.05, 1.0, 2.35], false, 'primary'),
+        b('hull-saucer', 'body_saucer', [0, 0.02, 0.56], [0, 0, 0], [1.55, 0.9, 1.55], false, 'primary'),
+        b('hull-cupola', 'cockpit_cupola', [0, 0.16, 0.56], [0, 0, 0], [0.82, 0.82, 0.82], false, 'glass'),
+        b('hull-pod', 'body_pod', [0.56, -0.06, -0.72], [0, 0, 0], [0.82, 0.82, 1.24], true, 'gold'),
       ];
     case 'lander':
       return [
-        b('hull-core', 'body_pod', [0, -0.08, 0], [0, 0, 0], [1.2, 0.95, 1.15], false, 'gold'),
-        b('hull-cupola', 'cockpit_cupola', [0, 0.36, 0.05], [0, 0, 0], [0.88, 0.85, 0.88], false, 'glass'),
-        b('hull-nacelle', 'wing_nacelle', [0.58, -0.22, 0], [0, 0, 0], [0.65, 0.75, 0.95], true, 'primary'),
-        b('hull-scoop', 'trim_scoop', [0, -0.08, 0.48], [0, 0, 0], [0.65, 0.55, 0.65], false, 'dark'),
+        b('hull-core', 'body_pod', [0, -0.06, 0], [0, 0, 0], [1.18, 0.95, 1.12], false, 'gold'),
+        b('hull-cupola', 'cockpit_cupola', [0, 0.28, 0.02], [0, 0, 0], [0.84, 0.82, 0.84], false, 'glass'),
+        b('hull-nacelle', 'wing_nacelle', [0.48, -0.18, 0], [0, 0, 0], [0.64, 0.72, 0.92], true, 'primary'),
+        b('hull-scoop', 'trim_scoop', [0, -0.06, 0.4], [0, 0, 0], [0.62, 0.54, 0.62], false, 'dark'),
       ];
     case 'probe':
       return [
         b('hull-core', 'body_pod', [0, 0, 0], [0, 0, 0], [0.78, 0.78, 0.85], false, 'gold'),
-        b('hull-nose', 'nose_cone', [0, 0, 0.48], [0, 0, 0], [0.55, 0.55, 0.75], false, 'primary'),
-        b('hull-fin', 'wing_tail_fin', [0.32, 0, -0.08], [0, 0, -Math.PI / 2], [0.5, 0.65, 0.55], true, 'accent'),
+        b('hull-nose', 'nose_cone', [0, 0, 0.46], [0, 0, 0], [0.56, 0.56, 0.75], false, 'primary'),
+        b('hull-fin', 'wing_tail_fin', [0.28, 0, -0.08], [0, 0, -Math.PI / 2], [0.48, 0.62, 0.55], true, 'accent'),
       ];
     case 'ftl_vessel':
       return [
-        b('hull-core', 'body_fuselage', [0, 0, 0], [0, 0, 0], [0.88, 0.82, 2.45], false, 'primary'),
-        b('hull-nose', 'nose_cone', [0, 0, 1.48], [0, 0, 0], [0.75, 0.75, 1.35], false, 'dark'),
-        b('hull-canopy', 'cockpit_fighter', [0, 0.28, 0.88], [0, 0, 0], [0.72, 0.68, 1.05], false, 'glass'),
-        b('hull-saucer', 'body_saucer', [0, 0.05, 0.15], [0, 0, 0], [1.45, 0.55, 1.15], false, 'accent'),
-        b('hull-wing', 'wing_swept', [0.46, -0.06, -0.78], [0, 0, 0], [1.15, 0.82, 1.05], true, 'primary'),
+        b('hull-core', 'body_fuselage', [0, 0, 0], [0, 0, 0], [0.88, 0.84, 2.25], false, 'primary'),
+        b('hull-nose', 'nose_cone', [0, 0, 1.38], [0, 0, 0], [0.78, 0.78, 1.32], false, 'dark'),
+        b('hull-canopy', 'cockpit_fighter', [0, 0.24, 0.74], [0, 0, 0], [0.72, 0.68, 1.05], false, 'glass'),
+        b('hull-saucer', 'body_saucer', [0, 0.04, 0.14], [0, 0, 0], [1.42, 0.6, 1.12], false, 'accent'),
+        b('hull-wing', 'wing_swept', [0.3, -0.06, -0.68], [0, 0, 0], [1.14, 0.82, 1.02], true, 'primary'),
       ];
     case 'shuttle':
     default:
       return [
-        b('hull-core', 'body_fuselage', [0, 0, -0.05], [0, 0, 0], [0.98, 0.88, 1.55], false, 'primary'),
-        b('hull-nose', 'nose_cone', [0, -0.02, 0.94], [0, 0, 0], [0.92, 0.82, 1.02], false, 'dark'),
-        b('hull-canopy', 'cockpit_fighter', [0, 0.29, 0.42], [0, 0, 0], [0.78, 0.72, 1.1], false, 'glass'),
-        b('hull-wing', 'wing_swept', [0.38, -0.14, -0.35], [0, 0, 0], [1.12, 0.78, 1.05], true, 'primary'),
-        b('hull-fin', 'wing_tail_fin', [0, 0.34, -0.66], [0, 0, 0], [0.82, 1.02, 0.9], false, 'accent'),
+        b('hull-core', 'body_fuselage', [0, 0, -0.04], [0, 0, 0], [1.0, 0.9, 1.52], false, 'primary'),
+        b('hull-nose', 'nose_cone', [0, -0.01, 0.92], [0, 0, 0], [0.94, 0.84, 1.02], false, 'dark'),
+        b('hull-canopy', 'cockpit_fighter', [0, 0.24, 0.34], [0, 0, 0], [0.78, 0.72, 1.08], false, 'glass'),
+        b('hull-wing', 'wing_swept', [0.28, -0.1, -0.26], [0, 0, 0], [1.1, 0.82, 1.04], true, 'primary'),
+        b('hull-fin', 'wing_tail_fin', [0, 0.2, -0.56], [0, 0, 0], [0.88, 0.94, 0.96], false, 'accent'),
       ];
   }
 }
 
 export function ensureSporeHullBlocks(tree: CraftAssemblyTree): CraftHullBlock[] {
-  return tree.hullBlocks && tree.hullBlocks.length > 0
+  return tree.hullBlocks !== undefined
     ? tree.hullBlocks
     : createDefaultSporeHull(tree.rootHullId);
+}
+
+export function createBlankSporeTree(
+  hullId: ShipClassId,
+  paint: CraftPaintLivery
+): CraftAssemblyTree {
+  return {
+    rootHullId: hullId,
+    nodes: [],
+    paint: { ...paint },
+    hullBlocks: [],
+  };
 }
 
 export function addSporeHullBlock(
@@ -336,9 +349,11 @@ export function addSporeHullBlock(
     kind: input.kind,
     position: input.position
       ? [clampCoord(input.position[0]), clampCoord(input.position[1]), clampCoord(input.position[2])]
-      : def.defaultMirrorX
-        ? [0.65, 0, -0.1]
-        : [0, 0.35, 0.1],
+      : cur.length === 0
+        ? [0, 0, 0]
+        : def.defaultMirrorX
+          ? [0.65, 0, -0.1]
+          : [0, 0.35, 0.1],
     rotation: input.rotation ? [...input.rotation] : [0, 0, 0],
     scale: input.scale
       ? [clampScaleAxis(input.scale[0]), clampScaleAxis(input.scale[1]), clampScaleAxis(input.scale[2])]
@@ -449,6 +464,9 @@ export function resetSporeHullBlocks(tree: CraftAssemblyTree): CraftAssemblyTree
 export function computeSporeHullBlocksStats(
   blocks: readonly CraftHullBlock[]
 ): { extraDryMassT: number; extraHullBonus: number; extraFuelT: number; extraAlloys: number } {
+  if (blocks.length === 0) {
+    return { extraDryMassT: 0, extraHullBonus: 0, extraFuelT: 0, extraAlloys: 0 };
+  }
   let rawMass = 0;
   let rawHull = 0;
   let rawFuel = 0;

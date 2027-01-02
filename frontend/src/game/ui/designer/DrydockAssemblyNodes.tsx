@@ -8,7 +8,7 @@
  */
 
 import { useEffect, useMemo, useRef } from 'react';
-import { useFrame } from '@react-three/fiber';
+import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import {
   getAllAssemblySockets,
@@ -114,6 +114,7 @@ function PartMeshInstance({
   tankPropellant,
   nodeScale,
   isSelected,
+  onPointerDown,
   onClick,
   onContextMenu,
 }: {
@@ -123,6 +124,7 @@ function PartMeshInstance({
   tankPropellant?: string;
   nodeScale: number;
   isSelected: boolean;
+  onPointerDown: (clientX: number, clientY: number) => void;
   onClick: () => void;
   onContextMenu: () => void;
 }) {
@@ -151,6 +153,20 @@ function PartMeshInstance({
 
   return (
     <group
+      onPointerOver={(e) => {
+        e.stopPropagation();
+        document.body.style.cursor = 'grab';
+      }}
+      onPointerOut={() => {
+        if (document.body.style.cursor === 'grab') {
+          document.body.style.cursor = '';
+        }
+      }}
+      onPointerDown={(e) => {
+        if (e.button !== 0) return;
+        e.stopPropagation();
+        onPointerDown(e.nativeEvent.clientX, e.nativeEvent.clientY);
+      }}
       onClick={(e) => {
         e.stopPropagation();
         onClick();
@@ -181,6 +197,7 @@ export function DrydockAssemblyNodes({
   selectedNodeId,
   onSelectNode,
   onRemoveNode,
+  onStartMoveNode,
 }: {
   tree: CraftAssemblyTree;
   mats: DrydockMaterials;
@@ -189,8 +206,24 @@ export function DrydockAssemblyNodes({
   selectedNodeId: string | null;
   onSelectNode: (nodeId: string | null) => void;
   onRemoveNode: (nodeId: string) => void;
+  onStartMoveNode?: (node: CraftAssemblyNode, clientX: number, clientY: number) => void;
 }) {
+  const { controls } = useThree();
   const { socketWorldMap } = useMemo(() => resolveAssemblyNodeSockets(tree), [tree]);
+
+  const handleNodePointerDown = (node: CraftAssemblyNode, cx: number, cy: number) => {
+    // SYNCHRONOUSLY lock OrbitControls before its DOM pointerdown runs!
+    const ctrl = controls as { enabled?: boolean } | null;
+    if (ctrl) ctrl.enabled = false;
+    const restore = () => {
+      if (ctrl) ctrl.enabled = true;
+      window.removeEventListener('pointerup', restore);
+      window.removeEventListener('pointercancel', restore);
+    };
+    window.addEventListener('pointerup', restore);
+    window.addEventListener('pointercancel', restore);
+    onStartMoveNode?.(node, cx, cy);
+  };
 
   return (
     <group>
@@ -225,6 +258,7 @@ export function DrydockAssemblyNodes({
                 tankPropellant={node.tankPropellant}
                 nodeScale={node.scale}
                 isSelected={isSelected}
+                onPointerDown={(cx, cy) => handleNodePointerDown(node, cx, cy)}
                 onClick={() => onSelectNode(node.id)}
                 onContextMenu={() => onRemoveNode(node.id)}
               />

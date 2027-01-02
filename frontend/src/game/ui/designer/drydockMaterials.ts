@@ -41,11 +41,11 @@ const FINISH_PBR_TUNING: Record<
   CraftMaterialFinish,
   { metalness: number; roughness: number; bumpScale: number }
 > = {
-  brushed_titanium: { metalness: 0.62, roughness: 0.38, bumpScale: 0.025 },
-  thermal_ceramic: { metalness: 0.14, roughness: 0.82, bumpScale: 0.042 },
-  carbon_stealth: { metalness: 0.38, roughness: 0.54, bumpScale: 0.022 },
-  gold_mli: { metalness: 0.86, roughness: 0.28, bumpScale: 0.055 },
-  orbital_white: { metalness: 0.2, roughness: 0.58, bumpScale: 0.024 },
+  brushed_titanium: { metalness: 0.66, roughness: 0.34, bumpScale: 0.012 },
+  thermal_ceramic: { metalness: 0.14, roughness: 0.82, bumpScale: 0.032 },
+  carbon_stealth: { metalness: 0.42, roughness: 0.48, bumpScale: 0.018 },
+  gold_mli: { metalness: 0.86, roughness: 0.28, bumpScale: 0.048 },
+  orbital_white: { metalness: 0.22, roughness: 0.52, bumpScale: 0.01 },
 };
 
 export function createDrydockMaterials(
@@ -66,7 +66,7 @@ export function createDrydockMaterials(
   const hullColor = new THREE.Color(effectivePrimary);
   const darkHullColor = effectivePrimary.toLowerCase() !== '#d4dde8'
     ? hullColor.clone().multiplyScalar(0.32)
-    : new THREE.Color('#3b4b5f');
+    : new THREE.Color('#2b384a');
   const bounce = (c: THREE.Color | string, mult = 0.44) =>
     liveSpace ? { emissive: new THREE.Color(c).multiplyScalar(mult), emissiveIntensity: 0.72 } : {};
 
@@ -86,12 +86,12 @@ export function createDrydockMaterials(
   });
   const hullDarkMat = new THREE.MeshStandardMaterial({
     color: darkHullColor,
-    metalness: liveSpace ? 0.45 : 0.74,
-    roughness: liveSpace ? 0.46 : 0.36,
+    metalness: liveSpace ? 0.5 : 0.68,
+    roughness: liveSpace ? 0.44 : 0.36,
     ...(hullTex
       ? {
           bumpMap: hullTex.bumpMap,
-          bumpScale: tuning.bumpScale * 0.7,
+          bumpScale: tuning.bumpScale * 0.6,
         }
       : {}),
     ...bounce(darkHullColor, 0.52),
@@ -160,18 +160,18 @@ export function createDrydockMaterials(
       : {}),
   });
   const biodomeMat = new THREE.MeshStandardMaterial({
-    color: '#38bdf8',
-    emissive: '#0284c7',
-    emissiveIntensity: 0.35,
-    metalness: 0.18,
-    roughness: 0.16,
+    color: '#1b6ca8',
+    emissive: '#083a66',
+    emissiveIntensity: 0.28,
+    metalness: 0.45,
+    roughness: 0.08,
     transparent: true,
-    opacity: 0.82,
+    opacity: 0.88,
     ...(surfTex
       ? {
           map: surfTex.biodome.map,
           bumpMap: surfTex.biodome.bumpMap,
-          bumpScale: 0.022,
+          bumpScale: 0.014,
         }
       : {}),
   });
@@ -243,9 +243,9 @@ export function createDrydockMaterials(
   const accentMat = new THREE.MeshStandardMaterial({
     color: empireColor,
     emissive: empireColor,
-    emissiveIntensity: 0.22,
-    metalness: 0.52,
-    roughness: 0.36,
+    emissiveIntensity: 0.08,
+    metalness: 0.58,
+    roughness: 0.3,
   });
   const accentGlowMat = new THREE.MeshBasicMaterial({
     color: empireColor,

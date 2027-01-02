@@ -32,6 +32,7 @@ import { HullEditorPopover } from './HullEditorPopover';
 export interface DesignerToolbarProps {
   hullId: ShipClassId;
   hullConfig?: CraftHullConfig;
+  hideLegacyHullButton?: boolean;
   onChangeHullConfig: (patch: Partial<CraftHullConfig>) => void;
   activeSymmetry: CraftSymmetryCount;
   onChangeSymmetry: (sym: CraftSymmetryCount) => void;
@@ -53,6 +54,7 @@ export interface DesignerToolbarProps {
 export function DesignerToolbar({
   hullId,
   hullConfig,
+  hideLegacyHullButton = false,
   onChangeHullConfig,
   activeSymmetry,
   onChangeSymmetry,
@@ -128,33 +130,35 @@ export function DesignerToolbar({
           </button>
         </div>
 
-        {/* Editable Hull Sculpting Popover */}
-        <div className="relative pr-1.5 border-r border-white/10">
-          <button
-            type="button"
-            onClick={() => {
-              setHullOpen((o) => !o);
-              setPaintOpen(false);
-            }}
-            className={`flex items-center gap-1 px-2 py-0.5 rounded-lg text-[10px] font-mono border transition cursor-pointer ${
-              hullOpen
-                ? 'bg-sky-500/20 border-sky-300/50 text-sky-100'
-                : 'border-white/10 text-slate-300 hover:bg-white/5'
-            }`}
-            title="Edit Hull Dimensions, Nose, Profile, Fins & Armor"
-          >
-            <SlidersHorizontal className="w-3 h-3" />
-            Hull
-          </button>
+        {/* Editable Hull Sculpting Popover (hidden when Spore hull blocks are active) */}
+        {!hideLegacyHullButton && (
+          <div className="relative pr-1.5 border-r border-white/10">
+            <button
+              type="button"
+              onClick={() => {
+                setHullOpen((o) => !o);
+                setPaintOpen(false);
+              }}
+              className={`flex items-center gap-1 px-2 py-0.5 rounded-lg text-[10px] font-mono border transition cursor-pointer ${
+                hullOpen
+                  ? 'bg-sky-500/20 border-sky-300/50 text-sky-100'
+                  : 'border-white/10 text-slate-300 hover:bg-white/5'
+              }`}
+              title="Edit Hull Dimensions, Nose, Profile, Fins & Armor"
+            >
+              <SlidersHorizontal className="w-3 h-3" />
+              Hull
+            </button>
 
-          {hullOpen && (
-            <HullEditorPopover
-              hullId={hullId}
-              hullConfig={resolvedHull}
-              onChange={onChangeHullConfig}
-            />
-          )}
-        </div>
+            {hullOpen && (
+              <HullEditorPopover
+                hullId={hullId}
+                hullConfig={resolvedHull}
+                onChange={onChangeHullConfig}
+              />
+            )}
+          </div>
+        )}
 
         {/* Paint, Material Finish & Livery Popover Trigger */}
         <div className="relative pr-1.5 border-r border-white/10">

@@ -7,7 +7,7 @@
  * `Reset Hull` action to restore the active ship class's default sculpture.
  */
 
-import { FlipHorizontal2, RotateCcw } from 'lucide-react';
+import { FilePlus2, FlipHorizontal2, RotateCcw } from 'lucide-react';
 import { cx } from '../../../core/utils/cx';
 import {
   SPORE_BLOCK_CATEGORIES,
@@ -25,6 +25,7 @@ export interface SporeHullPaletteProps {
     defaultMirrorX: boolean
   ) => void;
   onResetHull: () => void;
+  onBlankHull: () => void;
 }
 
 export function SporeHullPalette({
@@ -32,23 +33,35 @@ export function SporeHullPalette({
   blockCount,
   onStartDragHullBlock,
   onResetHull,
+  onBlankHull,
 }: SporeHullPaletteProps) {
   return (
     <div className="flex flex-col gap-2.5">
-      {/* Header Hint + Reset Action */}
-      <div className="flex items-center justify-between px-1 py-1 rounded-xs bg-fill-1/60 border border-line/70">
-        <span className="font-mono text-[8.5px] text-ink-3">
-          {blockCount} block{blockCount === 1 ? '' : 's'} · Drag onto hull
+      {/* Header Hint + Blank / Reset Actions */}
+      <div className="flex items-center justify-between gap-1 px-1 py-1 rounded-xs bg-fill-1/60 border border-line/70">
+        <span className="font-mono text-[8.5px] text-ink-3 whitespace-nowrap">
+          {blockCount === 0 ? 'Blank canvas' : `${blockCount} block${blockCount === 1 ? '' : 's'}`}
         </span>
-        <button
-          type="button"
-          onClick={onResetHull}
-          title="Reset sculpture to default class hull"
-          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-xs border border-line bg-fill-1 text-[8.5px] font-mono text-ink-2 hover:text-ink hover:border-signal/60 cursor-pointer"
-        >
-          <RotateCcw className="size-2.5" />
-          Reset
-        </button>
+        <div className="flex items-center gap-1 shrink-0">
+          <button
+            type="button"
+            onClick={onBlankHull}
+            title="Start from a completely blank hull canvas"
+            className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-xs border border-signal/55 bg-signal/12 text-[8.5px] font-mono text-signal hover:bg-signal/22 cursor-pointer"
+          >
+            <FilePlus2 className="size-2.5" />
+            Blank
+          </button>
+          <button
+            type="button"
+            onClick={onResetHull}
+            title="Reset sculpture to default class hull"
+            className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-xs border border-line bg-fill-1 text-[8.5px] font-mono text-ink-2 hover:text-ink hover:border-signal/60 cursor-pointer"
+          >
+            <RotateCcw className="size-2.5" />
+            Reset
+          </button>
+        </div>
       </div>
 
       {/* Category Groups */}

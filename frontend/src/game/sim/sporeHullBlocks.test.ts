@@ -4,8 +4,10 @@ import {
   SPORE_HULL_BLOCK_DEFS,
   addSporeHullBlock,
   computeSporeHullBlocksStats,
+  createBlankSporeTree,
   createDefaultSporeHull,
   duplicateSporeHullBlock,
+  ensureSporeHullBlocks,
   removeSporeHullBlock,
   resetSporeHullBlocks,
   updateSporeHullBlock,
@@ -185,5 +187,27 @@ describe('Spore 3D Hull Sculptor', () => {
     expect(grp.getObjectByName('spinRingB')).toBeTruthy();
 
     mats.disposeAll();
+  });
+
+  it('supports a true blank template with zero stats and centered first block', () => {
+    const blank = createBlankSporeTree('shuttle', {
+      primaryHex: '#d4dde8',
+      accentHex: '#38bdf8',
+      showEmblem: true,
+      finish: 'brushed_titanium',
+    });
+    expect(blank.hullBlocks).toEqual([]);
+    expect(blank.nodes).toEqual([]);
+    expect(ensureSporeHullBlocks(blank)).toEqual([]);
+    expect(computeSporeHullBlocksStats([])).toEqual({
+      extraDryMassT: 0,
+      extraHullBonus: 0,
+      extraFuelT: 0,
+      extraAlloys: 0,
+    });
+
+    const first = addSporeHullBlock(blank, { kind: 'body_saucer' });
+    expect(first.tree.hullBlocks).toHaveLength(1);
+    expect(first.tree.hullBlocks![0].position).toEqual([0, 0, 0]);
   });
 });

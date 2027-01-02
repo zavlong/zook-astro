@@ -54,6 +54,14 @@ export function BlueprintLibraryBar({
           </button>
         </div>
         <div className="grid grid-cols-3 gap-1">
+          <button
+            type="button"
+            onClick={onNewBlank}
+            title="Start from a completely blank hull & module canvas"
+            className="px-1.5 py-1 rounded-md border border-dashed border-signal/60 bg-signal/10 hover:border-signal hover:bg-signal/20 text-[9px] font-mono font-semibold text-signal text-center truncate cursor-pointer transition"
+          >
+            + Blank
+          </button>
           {SHIP_ROLE_TEMPLATES.map((tpl) => (
             <button
               key={tpl.id}

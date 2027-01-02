@@ -7,11 +7,12 @@
  * guides, and real-time screen-space snap badge projection.
  */
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { OrbitControls } from '@react-three/drei';
 import * as THREE from 'three';
 import type {
+  CraftAssemblyNode,
   CraftAssemblyTree,
   CraftPaintLivery,
   CraftSymmetryCount,
@@ -78,6 +79,7 @@ export interface DrydockBay3DProps {
   selectedNodeId?: string | null;
   onSelectNode?: (nodeId: string | null) => void;
   onRemoveNode?: (nodeId: string) => void;
+  onStartMoveNode?: (node: CraftAssemblyNode, clientX: number, clientY: number) => void;
   selectedHullBlockId?: string | null;
   gizmoMode?: SporeGizmoMode;
   onSelectHullBlock?: (blockId: string | null) => void;
@@ -127,122 +129,112 @@ function makeDashedLineGeometry(
 }
 
 function DrydockCage({ mats }: { mats: DrydockMaterials }) {
-  const W = 7.4;
-  const H = 4.4;
-  const D = 6.0;
-  const yFloor = -1.65;
-  const yTop = yFloor + H;
-
+  const yDeck = -1.62;
   const starGeo = useMemo(() => {
-    const arr = new Float32Array(260 * 3);
-    for (let i = 0; i < 260; i++) {
+    const count = 360;
+    const pos = new Float32Array(count * 3);
+    const col = new Float32Array(count * 3);
+    const palette = [
+      new THREE.Color('#dbeafe'),
+      new THREE.Color('#f8fafc'),
+      new THREE.Color('#fde68a'),
+      new THREE.Color('#93c5fd'),
+    ];
+    for (let i = 0; i < count; i++) {
       const theta = ((i * 137.508) % 360) * (Math.PI / 180);
-      const phi = Math.acos(1 - 2 * ((i + 0.5) / 260));
-      const r = 18 + (i % 7) * 2.1;
-      arr[i * 3] = r * Math.sin(phi) * Math.cos(theta);
-      arr[i * 3 + 1] = r * Math.cos(phi);
-      arr[i * 3 + 2] = r * Math.sin(phi) * Math.sin(theta);
+      const phi = Math.acos(1 - 2 * ((i + 0.5) / count));
+      const r = 22 + (i % 9) * 2.2;
+      pos[i * 3] = r * Math.sin(phi) * Math.cos(theta);
+      pos[i * 3 + 1] = r * Math.cos(phi);
+      pos[i * 3 + 2] = r * Math.sin(phi) * Math.sin(theta);
+      const c = palette[i % palette.length];
+      col[i * 3] = c.r;
+      col[i * 3 + 1] = c.g;
+      col[i * 3 + 2] = c.b;
     }
     const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.BufferAttribute(arr, 3));
+    g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    g.setAttribute('color', new THREE.BufferAttribute(col, 3));
     return g;
   }, []);
   useEffect(() => () => starGeo.dispose(), [starGeo]);
 
   return (
     <group>
-      {/* Background Stars */}
+      {/* Multi-Tinted Orbital Starfield */}
       <points geometry={starGeo}>
-        <pointsMaterial color="#cbd5e1" size={0.09} transparent opacity={0.62} sizeAttenuation />
+        <pointsMaterial vertexColors size={0.11} transparent opacity={0.72} sizeAttenuation />
       </points>
 
-      {/* Holographic Deck Floor Grid */}
-      <group position={[0, yFloor, 0]}>
-        <gridHelper args={[W, 14, '#2b5d8c', '#122942']} />
-        <mesh position={[0, -0.02, 0]} rotation={[-Math.PI / 2, 0, 0]}>
-          <planeGeometry args={[W, D]} />
-          <meshBasicMaterial color="#06101f" transparent opacity={0.72} />
+      {/* Distant Planetary Horizon Limb & Atmospheric Halo */}
+      <group position={[0, -18.5, -16]}>
+        <mesh>
+          <sphereGeometry args={[17.5, 48, 32]} />
+          <meshStandardMaterial color="#0d2238" roughness={0.86} metalness={0.12} />
         </mesh>
-        {/* Glowing Cyan Deck Edge Rails */}
-        <mesh position={[0, 0.02, D / 2]}>
-          <boxGeometry args={[W, 0.04, 0.05]} />
-          <primitive object={mats.cyanGlowMat} attach="material" />
+        <mesh>
+          <sphereGeometry args={[17.85, 48, 32]} />
+          <meshBasicMaterial color="#38bdf8" transparent opacity={0.14} side={THREE.BackSide} depthWrite={false} />
         </mesh>
-        <mesh position={[0, 0.02, -D / 2]}>
-          <boxGeometry args={[W, 0.04, 0.05]} />
-          <primitive object={mats.cyanGlowMat} attach="material" />
-        </mesh>
-        <mesh position={[W / 2, 0.02, 0]}>
-          <boxGeometry args={[0.05, 0.04, D]} />
-          <primitive object={mats.cyanGlowMat} attach="material" />
-        </mesh>
-        <mesh position={[-W / 2, 0.02, 0]}>
-          <boxGeometry args={[0.05, 0.04, D]} />
-          <primitive object={mats.cyanGlowMat} attach="material" />
+        <mesh>
+          <sphereGeometry args={[18.35, 48, 32]} />
+          <meshBasicMaterial color="#0ea5e9" transparent opacity={0.07} side={THREE.BackSide} depthWrite={false} />
         </mesh>
       </group>
 
-      {/* Back Full Corner Stanchions + Short Front Stub Pillars (open cutaway view) */}
-      {([-W / 2, W / 2] as const).map((x) => (
-        <group key={`back-post-${x}`} position={[x, yFloor + H / 2, -D / 2]}>
-          <mesh material={mats.gantryMat}>
-            <boxGeometry args={[0.14, H, 0.14]} />
-          </mesh>
-          <mesh position={[0, H / 2 - 0.12, 0]} material={mats.cyanGlowMat}>
-            <boxGeometry args={[0.16, 0.06, 0.16]} />
-          </mesh>
-        </group>
-      ))}
-      {([-W / 2, W / 2] as const).map((x) => (
-        <group key={`front-stub-${x}`} position={[x, yFloor + 0.42, D / 2]}>
-          <mesh material={mats.gantryMat}>
-            <boxGeometry args={[0.14, 0.84, 0.14]} />
-          </mesh>
-          <mesh position={[0, 0.42, 0]} material={mats.cyanGlowMat}>
-            <boxGeometry args={[0.16, 0.05, 0.16]} />
-          </mesh>
-        </group>
-      ))}
+      {/* Sleek Circular Holographic Turntable Pedestal */}
+      <group position={[0, yDeck, 0]}>
+        {/* Dark anodized metallic circular deck */}
+        <mesh position={[0, -0.08, 0]}>
+          <cylinderGeometry args={[3.4, 3.68, 0.14, 56]} />
+          <meshStandardMaterial color="#101a2a" metalness={0.65} roughness={0.38} />
+        </mesh>
+        {/* Outer bevel rim ring */}
+        <mesh position={[0, 0.0, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+          <ringGeometry args={[3.18, 3.4, 64]} />
+          <meshStandardMaterial color="#1f2f45" metalness={0.72} roughness={0.32} />
+        </mesh>
+        {/* Two crisp recessed concentric holographic calibration rings */}
+        <mesh position={[0, 0.004, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+          <ringGeometry args={[2.12, 2.155, 64]} />
+          <meshBasicMaterial color="#38bdf8" transparent opacity={0.34} depthWrite={false} />
+        </mesh>
+        <mesh position={[0, 0.004, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+          <ringGeometry args={[3.04, 3.075, 64]} />
+          <meshBasicMaterial color="#38bdf8" transparent opacity={0.28} depthWrite={false} />
+        </mesh>
+        {/* Soft radial cyan center under-glow disc */}
+        <mesh position={[0, 0.002, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+          <circleGeometry args={[2.12, 56]} />
+          <meshBasicMaterial color="#0ea5e9" transparent opacity={0.09} depthWrite={false} />
+        </mesh>
+        {/* 8 warm amber bay-edge beacon pips */}
+        {Array.from({ length: 8 }).map((_, i) => {
+          const a = (i / 8) * Math.PI * 2;
+          return (
+            <mesh key={`beacon-${i}`} position={[Math.cos(a) * 3.3, 0.025, Math.sin(a) * 3.3]}>
+              <cylinderGeometry args={[0.045, 0.055, 0.04, 10]} />
+              <meshBasicMaterial color="#f59e0b" />
+            </mesh>
+          );
+        })}
+      </group>
 
-      {/* Upper Rear Beam & Cantilevered Side Rails (no front beam blocking camera) */}
-      <mesh position={[0, yTop, -D / 2]} material={mats.gantryMat}>
-        <boxGeometry args={[W + 0.14, 0.14, 0.14]} />
-      </mesh>
-      <mesh position={[-W / 2, yTop, -D * 0.18]} material={mats.gantryMat}>
-        <boxGeometry args={[0.14, 0.14, D * 0.64]} />
-      </mesh>
-      <mesh position={[W / 2, yTop, -D * 0.18]} material={mats.gantryMat}>
-        <boxGeometry args={[0.14, 0.14, D * 0.64]} />
-      </mesh>
-
-      {/* 2 Overhead Articulated Robotic Gantry Crane Arms */}
-      {([-1.45, 1.35] as const).map((xOff, i) => (
-        <group key={`crane-${i}`} position={[xOff, yTop - 0.08, -D / 2 + 0.18]}>
-          {/* Spotlight housing */}
-          <mesh position={[0, -0.04, 0.15]} material={mats.cyanGlowMat}>
-            <boxGeometry args={[0.45, 0.06, 0.12]} />
+      {/* Understated Dark-Steel Rear Gantry Frame Silhouette (well back behind ship) */}
+      <group position={[0, 0, -3.4]}>
+        {([-3.2, 3.2] as const).map((x) => (
+          <mesh key={`rear-col-${x}`} position={[x, yDeck + 2.35, 0]} material={mats.gantryMat}>
+            <boxGeometry args={[0.16, 4.7, 0.16]} />
           </mesh>
-          {/* Upper boom */}
-          <mesh position={[0, -0.25, 0.72]} rotation={[0.38, 0, 0]} material={mats.gantryMat}>
-            <boxGeometry args={[0.16, 0.12, 1.55]} />
-          </mesh>
-          {/* Elbow joint */}
-          <mesh position={[0, -0.52, 1.38]} material={mats.trussMat}>
-            <cylinderGeometry args={[0.1, 0.1, 0.24, 10]} />
-          </mesh>
-          {/* Lower forearm */}
-          <mesh position={[0, -1.02, 1.48]} rotation={[-0.22, 0, 0]} material={mats.trussMat}>
-            <boxGeometry args={[0.09, 1.05, 0.09]} />
-          </mesh>
-          {/* Pincer claws */}
-          <mesh position={[-0.08, -1.56, 1.58]} rotation={[0, 0, 0.35]} material={mats.hullMat}>
-            <boxGeometry args={[0.03, 0.2, 0.05]} />
-          </mesh>
-          <mesh position={[0.08, -1.56, 1.58]} rotation={[0, 0, -0.35]} material={mats.hullMat}>
-            <boxGeometry args={[0.03, 0.2, 0.05]} />
-          </mesh>
-        </group>
-      ))}
+        ))}
+        <mesh position={[0, yDeck + 4.7, 0]} material={mats.gantryMat}>
+          <boxGeometry args={[6.6, 0.14, 0.16]} />
+        </mesh>
+        <mesh position={[0, yDeck + 4.62, 0.08]}>
+          <boxGeometry args={[4.4, 0.03, 0.04]} />
+          <meshBasicMaterial color="#38bdf8" transparent opacity={0.35} />
+        </mesh>
+      </group>
     </group>
   );
 }
@@ -368,8 +360,9 @@ function DrydockScene({
   selectedNodeId = null,
   onSelectNode,
   onRemoveNode,
+  onStartMoveNode,
   selectedHullBlockId = null,
-  gizmoMode = 'translate',
+  gizmoMode = 'grab',
   onSelectHullBlock,
   onCommitHullBlockTransform,
   onRemoveHullBlock,
@@ -387,13 +380,36 @@ function DrydockScene({
   const { camera, gl, size } = useThree();
   const rootRef = useRef<THREE.Group | null>(null);
   const hullRootRef = useRef<THREE.Group | null>(null);
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const orbitRef = useRef<any>(null);
   const raycasterRef = useRef(new THREE.Raycaster());
   const planeRef = useRef(new THREE.Plane(new THREE.Vector3(0, 1, 0), 0));
   const [gizmoDragging, setGizmoDragging] = useState(false);
+
+  const handleGizmoDraggingChange = useCallback((dragging: boolean) => {
+    // Synchronously toggle OrbitControls so camera NEVER spins during part drag
+    if (orbitRef.current) orbitRef.current.enabled = !dragging;
+    setGizmoDragging(dragging);
+  }, []);
+
+  // Safety guard: guarantee OrbitControls re-enables on pointerup/pointercancel
+  useEffect(() => {
+    const restoreOrbit = () => {
+      if (orbitRef.current && !dragPayload && !gizmoDragging) {
+        orbitRef.current.enabled = true;
+      }
+    };
+    window.addEventListener('pointerup', restoreOrbit);
+    window.addEventListener('pointercancel', restoreOrbit);
+    return () => {
+      window.removeEventListener('pointerup', restoreOrbit);
+      window.removeEventListener('pointercancel', restoreOrbit);
+    };
+  }, [dragPayload, gizmoDragging]);
   const [hullDragGhostPos, setHullDragGhostPos] = useState<[number, number, number] | null>(null);
   const ringRefs = useRef<Record<string, THREE.Mesh | null>>({});
   const lastSnapKeyRef = useRef<string>('');
-  const useSporeHull = mode === 'ship' && Boolean(assemblyTree?.hullBlocks && assemblyTree.hullBlocks.length > 0);
+  const useSporeHull = mode === 'ship' && assemblyTree?.hullBlocks !== undefined;
   const effectiveAccent = paintLivery?.accentHex ? paintLivery.accentHex : empireColor;
   const effectivePrimary = paintLivery?.primaryHex ? paintLivery.primaryHex : '#d4dde8';
   const effectiveFinish = paintLivery?.finish ?? 'brushed_titanium';
@@ -659,12 +675,13 @@ function DrydockScene({
 
   return (
     <>
-      <color attach="background" args={['#050a14']} />
-      <fog attach="fog" args={['#050a14', 14, 34]} />
-      <ambientLight intensity={0.62} />
-      <directionalLight position={[5, 7, 5]} intensity={1.8} color="#f8fafc" />
-      <directionalLight position={[-5, 2, -4]} intensity={0.78} color="#38bdf8" />
-      <pointLight position={[0, 3.2, 0]} intensity={1.15} color="#7dd3fc" distance={14} />
+      <color attach="background" args={['#060d1c']} />
+      <fog attach="fog" args={['#060d1c', 18, 46]} />
+      {/* Hero 3-Point + Earthshine Studio Lighting */}
+      <hemisphereLight args={['#cde6ff', '#16304f', 0.95]} />
+      <directionalLight position={[6, 8, 6]} intensity={2.15} color="#fff4e0" />
+      <directionalLight position={[-6, 3, -5]} intensity={1.15} color="#38bdf8" />
+      <pointLight position={[0, -1.2, 3.2]} intensity={0.55} color="#f59e0b" distance={10} />
 
       <DrydockCage mats={mats} />
 
@@ -693,7 +710,7 @@ function DrydockScene({
             }}
             onRemoveBlock={(bId) => onRemoveHullBlock?.(bId)}
             onCommitTransform={(bId, patch) => onCommitHullBlockTransform?.(bId, patch)}
-            onGizmoDraggingChange={setGizmoDragging}
+            onGizmoDraggingChange={handleGizmoDraggingChange}
           />
         ) : (
           <primitive object={chassisGroup} />
@@ -712,6 +729,7 @@ function DrydockScene({
               onSelectHardpoint(null);
             }}
             onRemoveNode={(nId) => onRemoveNode?.(nId)}
+            onStartMoveNode={onStartMoveNode}
           />
         ) : mode === 'ship'
           ? hardpoints.flatMap((hp) => {
@@ -788,22 +806,21 @@ function DrydockScene({
           </mesh>
         )}
 
-        {/* Interactive Glowing 3D Docking Collar Rings */}
+        {/* Interactive Glowing 3D Docking Collar Rings (hidden when idle or sculpting hull!) */}
         {hardpoints.map((hp) => {
           const isCompat = Boolean(
             dragPayload &&
+              dragPayload.kind !== 'hull_block' &&
               (mode === 'station' ||
                 (dragPayload.category &&
                   (hp.acceptedCategories
                     ? hp.acceptedCategories.includes(dragPayload.category)
                     : dragPayload.category === hp.id)))
           );
-          const isActive = activeDragHpId === hp.id || selectedHardpointId === hp.id;
-          const mat = isActive
-            ? mats.snapRingActiveMat
-            : isCompat
-              ? mats.snapRingCompatMat
-              : mats.snapRingIdleMat;
+          const isSelected = selectedHardpointId === hp.id;
+          if (!isCompat && !isSelected) return null;
+          const isActive = activeDragHpId === hp.id || isSelected;
+          const mat = isActive ? mats.snapRingActiveMat : mats.snapRingCompatMat;
           const ringRot = mode === 'station' ? [0, Math.PI / 2, 0] : ringRotationForDir(hp.attachDir);
           return (
             <group key={`ring-${hp.id}`} position={hp.position} rotation={hp.rotation}>
@@ -824,7 +841,7 @@ function DrydockScene({
                   onRemoveHardpoint(hp.id);
                 }}
               >
-                <torusGeometry args={[hp.ringRadius, isActive ? 0.032 : 0.018, 8, 32]} />
+                <torusGeometry args={[hp.ringRadius, isActive ? 0.03 : 0.02, 8, 32]} />
               </mesh>
             </group>
           );
@@ -854,6 +871,7 @@ function DrydockScene({
       </group>
 
       <OrbitControls
+        ref={orbitRef}
         makeDefault
         enabled={!dragPayload && !gizmoDragging}
         enablePan={false}
@@ -874,6 +892,11 @@ export function DrydockBay3D(props: DrydockBay3DProps) {
         camera={{ position: [5.4, 3.9, 6.8], fov: 38, near: 0.1, far: 90 }}
         gl={{ antialias: true, alpha: false, powerPreference: 'default' }}
         onContextMenu={(e) => e.preventDefault()}
+        onPointerMissed={() => {
+          props.onSelectHullBlock?.(null);
+          props.onSelectNode?.(null);
+          props.onSelectHardpoint(null);
+        }}
       >
         <DrydockScene {...props} />
       </Canvas>
