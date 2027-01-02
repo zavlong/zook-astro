@@ -92,8 +92,8 @@ fn twSeaBandSample(p: vec2<f32>, span: f32, height: f32, offset: vec2<f32>, tSec
   return TwBandSample(grad, dot(f.ba, ph));
 }
 
-fn twSkylight(reflected: vec3<f32>, tSec: f32, wind2: vec2<f32>, dayFactor: f32, atmo: f32) -> vec3<f32> {
-  let drift = wind2 * (tSec * 0.0017 + 0.167);
+fn twSkylight(reflected: vec3<f32>, tSec: f32, wind2: vec2<f32>, dayFactor: f32, atmo: f32, speedNorm: f32) -> vec3<f32> {
+  let drift = wind2 * (tSec * (0.00018 + speedNorm * 0.0012) + 0.167);
   let deck = reflected.xz / (max(0.0, reflected.y) + 0.27) * 0.213;
   let mass = textureSampleLevel(stormCloudTex, stormSampler, deck * 0.64 - drift, 3.8) - vec4<f32>(0.5);
   let curl = (textureSampleLevel(stormCloudTex, stormSampler, deck * 1.36 - drift + mass.rg * 0.18, 3.8) - vec4<f32>(0.5)).ba;
@@ -168,11 +168,15 @@ fn vs_water(@builtin(vertex_index) vid: u32, @builtin(instance_index) ringIdx: u
   let wind2 = twResolveWindDir(vec2<f32>(u.ice.w, u.atmo.w), u.planet.planetSeed); let side2 = vec2<f32>(-wind2.y, wind2.x);
   let wPos = vec2<f32>(dot(xz, side2), dot(xz, wind2));
   let gEff = clamp(u.planet.gravity, 0.12, 4.0) * 9.81;
-  let windStr = clamp(u.flora.w, 0.05, 2.0);
-  let ampScale = select(select(select(0.88, 0.72, isAmmonia), 0.46, isMethane), 0.16, isMolten > 0.5) * (0.68 + windStr * 0.34);
+  let windStr = clamp(u.flora.w, 0.0, 2.0);
+  let seaState = clamp(windStr, 0.0, 1.8);
+  let atmoGateW = smoothstep(0.02, 0.20, clamp(u.cameraMeta.y, 0.0, 1.0));
+  let solventAmp = select(select(select(0.88, 0.72, isAmmonia), 0.46, isMethane), 0.16, isMolten > 0.5);
+  let swAmp = solventAmp * (0.04 * atmoGateW + 0.96 * pow(seaState, 0.78));
+  let chAmp = solventAmp * (0.015 * atmoGateW + 1.05 * seaState);
   let tW = u.cameraMeta.w * select(1.0, 0.22, isMolten > 0.5);
-  let waveH = twSeaBandHeight(wPos, 244.0, 2.67 * ampScale, vec2<f32>(0.34, 0.53), tW, gEff, 0.0)
-            + select(0.0, twSeaBandHeight(wPos, 57.0, 0.61 * ampScale, vec2<f32>(0.72, 0.81), tW, gEff, 0.0), cellSize < 8.0);
+  let waveH = twSeaBandHeight(wPos, 244.0, 2.67 * swAmp, vec2<f32>(0.34, 0.53), tW, gEff, 0.0)
+            + select(0.0, twSeaBandHeight(wPos, 57.0, 0.61 * chAmp, vec2<f32>(0.72, 0.81), tW, gEff, 0.0), cellSize < 8.0);
   let waveDisp = waveH * depthDamp * (1.0 - seaIceMask) * (1.0 - deckLiftT) * (1.0 - smoothstep(12.0, 64.0, cellSize));
 
   let shoreLift = smoothstep(2.0, -1.0, waterDepthM) * 0.06 * step(-3.0, waterDepthM);
@@ -216,7 +220,8 @@ fn fs_water(in: WaterVSOut) -> @location(0) vec4<f32> {
   let atmo = clamp(u.cameraMeta.y, 0.0, 1.0);
   let pressureBar = max(0.0, u.cameraMeta.z);
   let starTint = mix(vec3<f32>(1.0), u.starColor.rgb, 0.32);
-  let windStr = clamp(u.flora.w, 0.05, 2.0); let cloudCov = clamp(u.skyHorizon.w, 0.0, 1.0);
+  let windStr = clamp(u.flora.w, 0.0, 2.0); let cloudCov = clamp(u.skyHorizon.w, 0.0, 1.0);
+  let speedNorm = pow(windStr, 0.65); let seaState = clamp(windStr, 0.0, 1.8);
   let tSec = u.cameraMeta.w;
   let wind2 = twResolveWindDir(vec2<f32>(u.ice.w, u.atmo.w), seed); let side2 = vec2<f32>(-wind2.y, wind2.x);
   let skyReflectCol = mix(vec3<f32>(0.018, 0.032, 0.072), mix(u.atmo.rgb * vec3<f32>(0.22, 0.42, 0.78), u.skyHorizon.rgb * 0.44, 0.18), dayFactor * max(0.25, atmo));
@@ -307,20 +312,23 @@ fn fs_water(in: WaterVSOut) -> @location(0) vec4<f32> {
 
   // Exact `storm-meadow/sea.js` 256-wave-packet spectrum + 16-step crest-to-trough parallax raymarch
   let gEff = clamp(u.planet.gravity, 0.12, 4.0) * 9.81;
-  let speed = 0.85 + pow(max(windStr, 0.0), 0.65) * 6.4;
-  let ampScale = select(select(0.88, 0.72, isAmmonia), 0.46, isMethane) * (0.68 + windStr * 0.34);
+  let speed = 0.35 + speedNorm * 6.4;
+  let atmoGateW = smoothstep(0.02, 0.20, atmo);
+  let solventAmp = select(select(0.88, 0.72, isAmmonia), 0.46, isMethane);
+  let swAmp = solventAmp * (0.04 * atmoGateW + 0.96 * pow(seaState, 0.78));
+  let chAmp = solventAmp * (0.015 * atmoGateW + 1.05 * seaState);
   let flat = vec2<f32>(dot(in.patchXZ, side2), dot(in.patchXZ, wind2));
   let depthDamp = smoothstep(0.0, 2.8, depthM) * (1.0 - seaIceMask);
   let parallaxFade = 1.0 - smootherstep(420.0, 3200.0, dist);
   let swOff = vec2<f32>(0.34, 0.53); let chOff = vec2<f32>(0.72, 0.81);
-  let swH = 2.67 * ampScale * depthDamp; let chH = 0.61 * ampScale * depthDamp;
+  let swH = 2.67 * swAmp * depthDamp; let chH = 0.61 * chAmp * depthDamp;
 
   var surface: f32 = 0.0;
   var hit = flat;
   if (parallaxFade > 0.01 && !isUnderwater && depthDamp > 0.04 && ray.y < -0.002) {
     let rayEN = vec2<f32>(ray.x, -ray.z);
     let parallax = vec2<f32>(dot(rayEN, side2), dot(rayEN, wind2)) / max(-ray.y, 0.046);
-    let limit = 2.4 * ampScale * depthDamp * parallaxFade;
+    let limit = max(0.08, 2.4 * swAmp) * depthDamp * parallaxFade;
     let stepH = (2.0 * limit) / 16.0;
     surface = -limit;
     var previous: f32 = 0.0;
@@ -350,7 +358,8 @@ fn fs_water(in: WaterVSOut) -> @location(0) vec4<f32> {
   let eddy = textureSampleLevel(stormCloudTex, stormSampler, (p - vec2<f32>(0.0, tSec * speed * 0.33)) * vec2<f32>(0.58, 0.406) + spray.ba * 0.29, max(0.0, waterLod - 1.2)) - vec4<f32>(0.5);
 
   let strength = windStr * (group.g * 0.6 + shift.b * 0.33 + 1.0);
-  let roughness = (strength * 0.52 + 0.32) * (surface * 0.29 + 1.0) * (1.0 - seaIceMask);
+  let capillary = smoothstep(0.01, 0.14, windStr) * 0.16;
+  let roughness = (capillary + strength * 0.58) * (surface * 0.29 + 1.0) * (1.0 - seaIceMask);
   let small = (eddy.rg + spray.gb) * 0.38;
   let gradient = longW.gradient + medW.gradient + small * roughness;
   let slopeEN = side2 * gradient.x + wind2 * gradient.y;
@@ -364,7 +373,7 @@ fn fs_water(in: WaterVSOut) -> @location(0) vec4<f32> {
   if (hasBio && seaIceMask < 0.95 && depthM < 160.0 && (freezingK <= 1.0 || in.tempK > freezingK + 12.0)) {
     let dTW = select(in.tempK - 273.15, in.tempK - freezingK, freezingK > 1.0);
     let gate = (1.0 - smootherstep(95.0, 160.0, depthM)) * select(1.0, smootherstep(freezingK + 12.0, freezingK + 17.0, in.tempK), freezingK > 1.0) * (1.0 - smootherstep(58.0, 88.0, dTW)) * (1.0 - seaIceMask);
-    let aD = vec3<f32>(tSec * 0.64, 0.0, -tSec * 0.42);
+    let aD = vec3<f32>(tSec * 0.64, 0.0, -tSec * 0.42) * (0.15 + speedNorm * 0.85);
     let b1 = noise3DPlanetCell(splitPlanetCell(aCell, aFrac, lp + aD, 8u), seed + 31121u);
     let b2 = noise3DPlanetCell(splitPlanetCell(aCell, aFrac, lp + aD * 0.65, 7u), seed + 31799u);
     bloomMask = smoothstep(0.46, 0.78, b1 * 0.60 + b2 * 0.40) * (0.38 + 0.62 * exp(-depthM * 0.012)) * gate;
@@ -399,7 +408,7 @@ fn fs_water(in: WaterVSOut) -> @location(0) vec4<f32> {
   let lateral = dot(refEN, vec2<f32>(sunward.y, -sunward.x));
 
   let csmWater = envEvalCsmShadow(in.relPos, dist, normal, L);
-  let skyAnalytic = twSkylight(reflected, tSec, wind2, dayFactor, atmo);
+  let skyAnalytic = twSkylight(reflected, tSec, wind2, dayFactor, atmo, speedNorm);
   let skyIbl = envSampleSpecularIbl(reflected, 0.06);
   let sky = mix(skyAnalytic, skyIbl * 0.85 + skyAnalytic * 0.22, clamp(envU.iblMeta.y * 0.72, 0.0, 0.78));
   let light = (group.a * 0.52 + shift.a * 0.2 + 1.06) * (0.45 + 0.55 * cloudSun * csmWater);
@@ -445,13 +454,15 @@ fn fs_water(in: WaterVSOut) -> @location(0) vec4<f32> {
     waterLit = mix(waterLit, matBase * (skyReflectCol * 0.48 + starTint * max(0.18, dot(normal, L) * cloudSun) * 0.96), matMask * 0.92);
   }
 
+  let whitecapGate = smoothstep(0.08, 0.42, windStr);
+  let shoreAmp = 0.14 + 0.86 * smoothstep(0.02, 0.38, windStr);
   let breaking = crest - gradient.y * 0.14 + group.b * 0.16 + (strength - 1.0) * 0.095;
   let froth = smoothstep(-0.15, 0.14, spray.a + eddy.a * 0.6);
   let spill = smoothstep(0.145, 0.406, breaking + spray.r * 0.36);
   let trail = smoothstep(0.14, 0.38, breaking + longW.gradient.y * 0.9);
-  let shoreFoam = (1.0 - smoothstep(0.10, 0.90, depthM)) * smoothstep(0.0, 0.10, depthM) * (0.62 + 0.38 * sin(depthM * 3.6 - tSec * 2.15));
+  let shoreFoam = (1.0 - smoothstep(0.10, 0.90, depthM)) * smoothstep(0.0, 0.10, depthM) * (0.62 + 0.38 * sin(depthM * 3.6 - tSec * (0.55 + speedNorm * 1.85))) * shoreAmp;
   let foamFade = 1.0 - smootherstep(1800.0, 5200.0, dist);
-  let foam = clamp(max(shoreFoam * 0.72, (spill * (froth * 0.73 + 0.27) + trail * froth * 0.24) * depthDamp) * foamFade * (1.0 - seaIceMask) * select(1.0, 0.36, isMethane), 0.0, 0.92);
+  let foam = clamp(max(shoreFoam * 0.72, (spill * (froth * 0.73 + 0.27) + trail * froth * 0.24) * whitecapGate * depthDamp) * foamFade * (1.0 - seaIceMask) * select(1.0, 0.36, isMethane), 0.0, 0.92);
   let foamCol = select(select(vec3<f32>(0.493, 0.523, 0.525) * (0.45 + 0.55 * dayFactor), vec3<f32>(0.46, 0.58, 0.66), isAmmonia), vec3<f32>(0.54, 0.39, 0.22), isMethane) + u.auroraLight.rgb * 0.65;
   waterLit = waterLit + foamCol * foam;
 

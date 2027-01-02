@@ -100,10 +100,10 @@ fn wsSeaBandSample(p: vec2<f32>, span: f32, height: f32, offset: vec2<f32>, tSec
   return vec4<f32>(dot(f.rg, ph) * height, grad.x, grad.y, dot(f.ba, ph));
 }
 
-fn wsEvalWaves(wPos: vec2<f32>, tSec: f32, gEff: f32, ampScale: f32, camDist: f32) -> WsWaveOut {
+fn wsEvalWaves(wPos: vec2<f32>, tSec: f32, gEff: f32, swAmp: f32, chAmp: f32, camDist: f32) -> WsWaveOut {
   let lod = log2(max(camDist * 0.65, 1.0));
-  let b0 = wsSeaBandSample(wPos, 244.0, 2.67 * ampScale, vec2<f32>(0.34, 0.53), tSec, gEff, lod);
-  let b1 = wsSeaBandSample(wPos, 57.0, 0.61 * ampScale, vec2<f32>(0.72, 0.81), tSec, gEff, lod);
+  let b0 = wsSeaBandSample(wPos, 244.0, 2.67 * swAmp, vec2<f32>(0.34, 0.53), tSec, gEff, lod);
+  let b1 = wsSeaBandSample(wPos, 57.0, 0.61 * chAmp, vec2<f32>(0.72, 0.81), tSec, gEff, lod);
   return WsWaveOut(b0.x + b1.x, vec2<f32>(b0.y + b1.y, b0.z + b1.z), b0.w * 0.68 + b1.w * 0.55);
 }
 
@@ -213,7 +213,8 @@ fn cs_emit_water_splats(
   let starTint = mix(vec3<f32>(1.0), u.starColor.rgb, 0.34);
   let skyReflect = mix(vec3<f32>(0.025, 0.045, 0.095), mix(u.atmo.rgb * vec3<f32>(0.34, 0.60, 1.06), u.skyHorizon.rgb * 0.68, 0.22), dayFactor * max(0.25, atmo));
   let wind2 = wfResolveWindDir(vec2<f32>(u.ice.w, u.atmo.w), u.planet.planetSeed); let side2 = vec2<f32>(-wind2.y, wind2.x);
-  let windStr = clamp(se.windMeta.x, 0.05, 2.0); let timeSec = se.env.y;
+  let windStr = clamp(se.windMeta.x, 0.0, 2.0); let timeSec = se.env.y;
+  let speedNorm = pow(windStr, 0.65); let seaState = clamp(windStr, 0.0, 1.8);
   let sizeMul = clamp(se.env.z, 0.6, 1.6);
   let aaFloor = camDist * max(max(se.windMeta.y, 0.0006) * 0.28, 0.00022);
   let outerFade = 1.0 - smoothstep(118.0, 160.0, camDist);
@@ -254,10 +255,13 @@ fn cs_emit_water_splats(
   let isMethane = (freezingK > 1.0) && (freezingK < 120.0);
   let isAmmonia = (freezingK >= 120.0) && (freezingK < 230.0);
   let gEff = clamp(u.planet.gravity, 0.12, 4.0) * 9.81;
-  let ampScale = select(select(0.88, 0.72, isAmmonia), 0.46, isMethane) * (0.68 + windStr * 0.34);
+  let atmoGateW = smoothstep(0.02, 0.20, atmo);
+  let solventAmp = select(select(0.88, 0.72, isAmmonia), 0.46, isMethane);
+  let swAmp = solventAmp * (0.04 * atmoGateW + 0.96 * pow(seaState, 0.78));
+  let chAmp = solventAmp * (0.015 * atmoGateW + 1.05 * seaState);
   let depthDamp = smoothstep(0.0, 2.8, depthM) * (1.0 - seaIceMask);
 
-  let wf = wsEvalWaves(vec2<f32>(dot(posEN, side2), dot(posEN, wind2)), timeSec, gEff, ampScale, camDist);
+  let wf = wsEvalWaves(vec2<f32>(dot(posEN, side2), dot(posEN, wind2)), timeSec, gEff, swAmp, chAmp, camDist);
   var wakeBoost: f32 = 0.0; var wakeWave: f32 = 0.0; var wakePushEN = vec2<f32>(0.0);
   for (var wi: u32 = 0u; wi < 3u; wi = wi + 1u) {
     let wk = select(select(se.wake0, se.wake1, wi == 1u), se.wake2, wi == 2u);
@@ -277,10 +281,12 @@ fn cs_emit_water_splats(
   let gradEN = (side2 * wf.gradW.x + wind2 * wf.gradW.y) * depthDamp;
   let facet = normalize(vec3<f32>(-gradEN.x * (1.0 - seaIceMask), 1.0, gradEN.y * (1.0 - seaIceMask)));
 
+  let whitecapGate = smoothstep(0.08, 0.42, windStr);
+  let sprayGate = smoothstep(0.28, 0.72, windStr);
   let swashPh = wsWrapPhase(dot(posEN, vec2<f32>(0.24, 0.19)) + (h.x - 0.5) * 0.4);
-  let swashCycle = 0.5 + 0.5 * sin(depthM * 3.1 - timeSec * 2.25 + swashPh);
-  let shoreSurfW = (1.0 - smoothstep(0.08, 0.65, depthM)) * smoothstep(0.20, -0.02, trueGroundM - swashCycle * 0.20);
-  let openBreak = smoothstep(0.18, 0.58, wf.crest - wf.gradW.y * 0.14) * depthDamp * select(1.0, 0.34, isMethane);
+  let swashCycle = 0.5 + 0.5 * sin(depthM * 3.1 - timeSec * (0.55 + speedNorm * 1.85) + swashPh);
+  let shoreSurfW = (1.0 - smoothstep(0.08, 0.65, depthM)) * smoothstep(0.20, -0.02, trueGroundM - swashCycle * 0.20) * (0.18 + 0.82 * smoothstep(0.02, 0.35, windStr));
+  let openBreak = smoothstep(0.18, 0.58, wf.crest - wf.gradW.y * 0.14) * depthDamp * whitecapGate * select(1.0, 0.34, isMethane);
   let isBreakZone = (depthM < 0.65 && shoreSurfW > 0.08) || (openBreak > 0.42) || (wakeBoost > 0.12);
   let beaten = clamp(max(shoreSurfW * (0.55 + 0.45 * swashCycle), openBreak) + wakeBoost, 0.0, 1.0) * (1.0 - seaIceMask);
 
@@ -296,11 +302,11 @@ fn cs_emit_water_splats(
       * select(1.0, smootherstep(freezingK + 12.0, freezingK + 17.0, s4.y), freezingK > 1.0)
       * (1.0 - smootherstep(58.0, 88.0, dTW)) * (1.0 - seaIceMask);
     let lp = u.east.xyz * eastM + u.north.xyz * northM + u.anchorDir.xyz * seaY;
-    let aD = vec3<f32>(timeSec * 0.64, 0.0, -timeSec * 0.42);
+    let aD = vec3<f32>(timeSec * 0.64, 0.0, -timeSec * 0.42) * (0.15 + speedNorm * 0.85);
     let b1 = noise3DPlanetCell(splitPlanetCell(u.anchorCell.xyz, u.anchorFrac.xyz, lp + aD, 8u), seed + 31121u);
     let mC = noise3DPlanetCell(splitPlanetCell(u.anchorCell.xyz, u.anchorFrac.xyz, lp + aD * 1.1, 5u), seed + 32413u);
     matDetail = noise3DPlanetCell(splitPlanetCell(u.anchorCell.xyz, u.anchorFrac.xyz, lp + aD * 1.35, 3u), seed + 32993u);
-    let fil = smField((posEN - wind2 * (timeSec * 0.18)) * smCellsPer(1.6)).r;
+    let fil = smField((posEN - wind2 * (timeSec * (0.04 + speedNorm * 0.20))) * smCellsPer(1.6)).r;
     matMask = smoothstep(0.40, 0.72, mC * 0.52 + matDetail * 0.30 + fil * 0.18)
       * smoothstep(0.46, 0.72, b1 * 0.55 + mC * 0.45) * gate;
   }
@@ -313,9 +319,9 @@ fn cs_emit_water_splats(
   var surfOut = vec2<f32>(0.0);
   var emitFoam = false; var emitSpray = false;
   if (isBreakZone && beaten > 0.14) {
-    surfOut = wsSurfLumps(posEN - wind2 * (timeSec * 0.95), timeSec * 0.42, beaten, seed);
+    surfOut = wsSurfLumps(posEN - wind2 * (timeSec * (0.14 + speedNorm * 0.92)), timeSec * (0.08 + speedNorm * 0.42), beaten, seed);
     emitFoam = surfOut.x > 0.24 && camDist < 145.0;
-    emitSpray = emitFoam && (beaten > 0.36 || openBreak > 0.48) && camDist < 95.0 && h2.x > select(0.84, 0.92, isMethane);
+    emitSpray = sprayGate > 0.02 && emitFoam && (beaten > 0.36 || openBreak > 0.48) && camDist < 95.0 && h2.x > select(0.84, 0.92, isMethane);
   }
   let totalSlots = algaeSlots + select(0u, 1u, emitFoam) + select(0u, 1u, emitSpray);
   if (totalSlots == 0u) { return; }
@@ -340,7 +346,7 @@ fn cs_emit_water_splats(
   if (emitAlgaePad && curSlot < se.counts.x) {
     let fPig = clamp(u.flora.rgb, vec3<f32>(0.02), vec3<f32>(0.90));
     let algaeFade = smoothstep(0.14, 0.30, matMask) * (1.0 - smoothstep(115.0, 158.0, camDist)) * outerFade;
-    let flowAngA = atan2(wind2.y, wind2.x) + (h.x - 0.5) * 1.15 + sin(timeSec * 0.9 + h.y * 6.283) * 0.08;
+    let flowAngA = atan2(wind2.y, wind2.x) + (h.x - 0.5) * 1.15 + sin(timeSec * (0.9 * (0.35 + speedNorm * 0.95)) + h.y * 6.283) * 0.08;
     let rawAx = vec3<f32>(cos(flowAngA), 0.0, -sin(flowAngA));
     let projAx = rawAx - facet * dot(rawAx, facet);
     let axA = select(normalize(cross(vec3<f32>(0.0, 0.0, 1.0), facet)), normalize(projAx), dot(projAx, projAx) > 1e-4);
@@ -359,7 +365,7 @@ fn cs_emit_water_splats(
 
     if (emitAlgaeFrond && curSlot < se.counts.x) {
       let frondFade = algaeFade * (1.0 - smoothstep(42.0, 62.0, camDist));
-      let fYaw = flowAngA + (h2.z - 0.5) * 1.6 + sin(timeSec * 1.7 + h.x * 18.0) * 0.16;
+      let fYaw = flowAngA + (h2.z - 0.5) * 1.6 + sin(timeSec * (1.7 * (0.35 + speedNorm * 0.95)) + h.x * 18.0) * 0.16;
       let fAx = normalize(vec3<f32>(cos(fYaw), 0.18 + h.z * 0.18, -sin(fYaw)));
       let qFrond = wsQuatFromBasis(fAx, facet, normalize(cross(fAx, facet)));
       let frondLen = max(clamp(stepM * 0.42, 0.10, 0.38) * (0.78 + h.z * 0.54) * sizeMul, aaFloor * 1.15);
@@ -408,7 +414,7 @@ fn cs_emit_water_splats(
 
   // ── Layer B2: Wind-Blown Backlit Sea-Spray Mist Wisps ──
   if (emitSpray && curSlot < se.counts.x) {
-    let spCycle = fract(timeSec * (0.44 + h.z * 0.36) + h2.y);
+    let spCycle = fract(timeSec * (0.14 + h.z * 0.12 + speedNorm * 0.38) + h2.y);
     let sprayRun = wind2 * (spCycle * (1.20 + windStr * 2.40)) + side2 * ((h.x - 0.5) * 0.65);
     let sprayPos = surfPos + vec3<f32>(sprayRun.x, 0.22 + spCycle * (0.75 + windStr * 0.85 + beaten * 0.65), -sprayRun.y);
     let spDir = normalize(vec3<f32>(wind2.x, 0.26, -wind2.y));
@@ -417,7 +423,7 @@ fn cs_emit_water_splats(
     let spW = max(clamp(stepM * 0.66, 0.16, 1.05) * (0.82 + spCycle * 0.68) * sizeMul, aaFloor * 1.25);
     let fwdGlow = pow(max(0.0, dot(normalize(sprayPos + u.tileRelCam.xyz), L)), 4.0) * 1.85 * sunVis * canopySh;
     let sprayLit = foamTint * (ambient * 0.60 + u.auroraLight.rgb * 0.80 + starTint * (0.52 * sunVis * canopySh + fwdGlow));
-    let spAlpha = clamp(mix(0.025, 0.075, beaten * surfOut.x) * sin(spCycle * 3.14159265) * (1.0 - smoothstep(62.0, 95.0, camDist)) * smoothstep(0.08, 0.45, windStr), 0.0, 0.08);
+    let spAlpha = clamp(mix(0.025, 0.075, beaten * surfOut.x) * sin(spCycle * 3.14159265) * (1.0 - smoothstep(62.0, 95.0, camDist)) * sprayGate, 0.0, 0.08);
     wsWriteSplat(curSlot, sprayPos, 0.0, vec3<f32>(spW * (2.60 + windStr * 1.35), spW * 0.52, spW * 0.86), spAlpha, qSpray, wsApplyHdrFog(sprayLit, camDist, dayFactor, atmo));
   }
 }
