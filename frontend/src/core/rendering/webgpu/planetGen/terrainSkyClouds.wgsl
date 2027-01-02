@@ -1,8 +1,18 @@
-// Zook Astro — Stage 5 True 3D Volumetric Cumulus Sky Clouds (WGSL)
+// Zook Astro — Stage 5 Pre-Baked 3D Perlin-Worley Cauliflower Sky Clouds (WGSL)
 //
-// High-FPS Early-Z-friendly multi-puff cumulus raymarcher (`12` high / `6` low steps,
-// `3`-step exponential Beer-Lambert sun-march) with ~2.4x higher-frequency banks,
-// ridged cauliflower billows, 1-oct fine scalloped puff detail, and bold blue-sky breaks.
+// Samples two seamless GPU-baked 3D volumes at `@group(2)`:
+//   - `cloudShapeTex3D` (`96³`): `.r` = Perlin-Worley FBM, `.g/.b/.a` = Worley F1 (4, 8, 16)
+//   - `cloudDetailTex3D` (`32³`): `.r/.g/.b` = Worley F1 (4, 8, 16), `.a` = curl turbulence
+//
+// Driven continuously by planetary climate cloud regimes (`cloudRegimeA`, `cloudRegimeB`):
+//   - Warm/humid worlds -> billowing cauliflower cumulus & cumulonimbus anvils
+//   - Dry/cool/thin-air worlds -> delicate windswept high-altitude crystalline cirrus
+//   - Dense/overcast marine worlds -> layered stratocumulus / altostratus sheets
+//   - Stormy/windy/molten worlds -> higher cellular erosion & turbulent micro-billows
+
+@group(2) @binding(0) var cloudShapeTex3D: texture_3d<f32>;
+@group(2) @binding(1) var cloudDetailTex3D: texture_3d<f32>;
+@group(2) @binding(2) var cloudNoiseSampler: sampler;
 
 struct SkyCloudResult {
   rgb: vec3<f32>,
@@ -28,52 +38,114 @@ fn skyHgPhase(cosTheta: f32, g: f32) -> f32 {
   return (1.0 - g2) / pow(denom, 1.5);
 }
 
-// Multi-puff cumulus density (~4 km banks, ~1.6 km cauliflower lobes, ~0.7 km scalloped edges).
-fn sampleCumulusDensity(
+fn cloudRemap(v: f32, lo0: f32, hi0: f32, lo1: f32, hi1: f32) -> f32 {
+  return lo1 + ((v - lo0) / max(hi0 - lo0, 1e-5)) * (hi1 - lo1);
+}
+
+// Blends flat stratus shelf (0), rounded cumulus dome (0.5), and towering anvil (1.0).
+fn evalCloudHeightGrad(hFrac: f32, cType: f32) -> f32 {
+  let stratusG = smoothstep(0.0, 0.10, hFrac) * (1.0 - smoothstep(0.24, 0.42, hFrac));
+  let cumulusG = smoothstep(0.0, 0.14, hFrac) * (1.0 - smoothstep(0.46, 0.78, hFrac));
+  let anvilG = smoothstep(0.0, 0.10, hFrac) * (1.0 - smoothstep(0.76, 0.99, hFrac));
+  let loBlend = mix(stratusG, cumulusG, clamp(cType * 2.0, 0.0, 1.0));
+  return mix(loBlend, anvilG, clamp(cType * 2.0 - 1.0, 0.0, 1.0));
+}
+
+// Exact 2-tap hardware 3D Perlin-Worley density with Schneider height-dependent erosion.
+fn sampleVolCloudDensity(
   pKm: vec3<f32>,
+  horizDistKm: f32,
   hFrac: f32,
-  cov: f32,
+  localCov: f32,
   windEN: vec2<f32>,
   windStr: f32,
-  seed: u32,
+  regimeA: vec4<f32>,
+  regimeB: vec4<f32>,
+  seedOff: vec3<f32>,
+  timeSec: f32,
   detailed: bool
 ) -> f32 {
   if (hFrac <= 0.002 || hFrac >= 0.998) {
     return 0.0;
   }
-  let shearKm = vec3<f32>(windEN.x, 0.0, -windEN.y) * hFrac * (0.45 + windStr * 0.85);
+  let cumW = regimeA.x;
+  let stratW = regimeA.y;
+  let anvilW = regimeA.z;
+  let erosionStr = regimeB.z;
+  let turbScale = regimeB.w;
+
+  // Altitude-dependent wind shear tilts convective turrets naturally downwind.
+  let shearKm = vec3<f32>(windEN.x, 0.0, -windEN.y) * hFrac * (0.55 + windStr * 1.15);
   let pS = pKm + shearKm;
 
-  // Remap tight `fbm3D` range (~[0.34..0.66]) to full [0..1] for distinct cloud banks & open sky.
-  let macroRaw = fbm3D(pS * vec3<f32>(0.24, 0.28, 0.24), seed, select(1, 2, detailed));
-  let macroC = clamp((macroRaw - 0.34) / 0.32, 0.0, 1.0);
-  let topCap = mix(0.42, 0.96, macroC);
-  let baseProf = smoothstep(0.0, 0.14, hFrac);
-  let topProf = 1.0 - smoothstep(topCap * 0.44, topCap, hFrac);
-  let prof = baseProf * topProf;
-  if (prof <= 0.003) {
+  // Tap 1: Tileable 96³ Perlin-Worley macro cloud volume (~6.8 km cycle -> rich multi-puff cumulus).
+  let shapeUv = vec3<f32>(pS.x / 6.8, clamp(hFrac, 0.0, 1.0), pS.z / 6.8) + seedOff;
+  let shapeS = textureSampleLevel(cloudShapeTex3D, cloudNoiseSampler, shapeUv, 0.0);
+
+  // Spatially varying weather type blended across climate-weighted stratus/cumulus/anvil.
+  let typeVar = shapeS.g;
+  let baseType = (cumW * 0.50 + anvilW * 0.95) / max(cumW + stratW + anvilW, 0.08);
+  let cType = clamp(mix(baseType, typeVar, 0.34), 0.0, 1.0);
+  let heightGrad = evalCloudHeightGrad(hFrac, cType);
+  if (heightGrad <= 0.003) {
     return 0.0;
   }
 
-  let shroudT = smoothstep(0.88, 0.97, cov);
-  let thresh = mix(mix(0.76, 0.26, cov), 0.08, shroudT);
-  var baseDens = smoothstep(thresh, min(0.99, thresh + mix(0.20, 0.30, cov)), macroC);
-  if (baseDens <= 0.003) {
+  let lfFbm = shapeS.g * 0.625 + shapeS.b * 0.25 + shapeS.a * 0.125;
+  let baseRaw = clamp(cloudRemap(shapeS.r, (1.0 - lfFbm) * 0.42, 1.0, 0.0, 1.0), 0.0, 1.0);
+  let baseCloud = baseRaw * heightGrad;
+
+  // Climate-scaled coverage gate preserving pure cirrus skies on dry/cold worlds & blue breaks on humid worlds.
+  let covScale = clamp(0.10 + 0.96 * max(cumW, stratW) + 0.24 * anvilW, 0.05, 1.25);
+  let covEff = clamp(localCov * covScale, 0.0, 0.98);
+  let shroudT = smoothstep(0.88, 0.97, localCov);
+  let covThresh = mix(mix(0.74, 0.16, covEff), 0.04, shroudT);
+  let covCloud = clamp(cloudRemap(baseCloud, covThresh, 1.0, 0.0, 1.0), 0.0, 1.0);
+  if (covCloud <= 0.004) {
     return 0.0;
   }
 
-  if (detailed) {
-    let billow = ridgedFbm3D(pS * vec3<f32>(0.58, 0.68, 0.58) + vec3<f32>(1.7, 3.1, -2.3), seed + 293u, 2);
-    let puff = noise3D(pS * vec3<f32>(1.35, 1.50, 1.35) + vec3<f32>(3.7, -1.9, 2.3), seed + 701u);
-    let carve = (1.0 - billow) * mix(0.26, 0.52, hFrac) * (1.0 - baseDens * 0.48);
-    let edge = (1.0 - puff) * 0.22 * (1.0 - baseDens * 0.62);
-    baseDens = smoothstep(0.06, 0.72, clamp(baseDens - carve - edge + billow * 0.14 * hFrac, 0.0, 1.0));
+  if (!detailed) {
+    return covCloud * mix(1.95, 2.95, covEff);
   }
 
-  return baseDens * prof * mix(1.65, 2.45, cov);
+  // Tap 2 & 3: Multi-octave 32³ cellular Worley detail for razor-sharp billowing cauliflower knuckles.
+  let detPeriod = 1.45 / max(turbScale, 0.6);
+  let detDrift = vec3<f32>(-windEN.x, 0.22, windEN.y) * (timeSec * (0.012 + windStr * 0.016));
+  let detUv = vec3<f32>(pS.x / detPeriod, (hFrac * 2.8) / max(turbScale * 0.85, 0.6), pS.z / detPeriod)
+    + detDrift + seedOff * 1.7;
+  let detS = textureSampleLevel(cloudDetailTex3D, cloudNoiseSampler, detUv, 0.0);
+
+  // Distance-based detail band-limiting prevents low-angle horizon stipple aliasing.
+  let detailLod = 1.0 - smoothstep(10.0, 26.0, horizDistKm);
+  let curlShift = (detS.a - 0.5) * 0.11 * turbScale;
+  let detW = textureSampleLevel(
+    cloudDetailTex3D,
+    cloudNoiseSampler,
+    detUv + vec3<f32>(curlShift, curlShift * 0.6, -curlShift),
+    0.0
+  );
+  var hfFbm = detW.r * 0.625 + detW.g * 0.25 + detW.b * 0.125;
+  if (detailLod > 0.05) {
+    let detHi = textureSampleLevel(
+      cloudDetailTex3D,
+      cloudNoiseSampler,
+      detUv * 2.35 + vec3<f32>(-curlShift * 1.4, curlShift, curlShift * 0.8) + seedOff * 0.7,
+      0.0
+    );
+    let hfHi = detHi.r * 0.65 + detHi.b * 0.35;
+    hfFbm = mix(hfFbm, hfFbm * 0.66 + hfHi * 0.34, detailLod);
+  }
+
+  // `cloudDetailTex3D` is inverted Worley F1 (1 = puff dome center, 0 = crevice):
+  // erode `1 - hfFbm` at upper heights so crevices carve sharply while crowns bulge solid!
+  let heightMod = mix(hfFbm, 1.0 - hfFbm, clamp(hFrac * 4.2, 0.0, 1.0));
+  let erodeAmt = clamp(heightMod * erosionStr * mix(0.30, 0.82, hFrac) * mix(0.30, 1.0, detailLod), 0.0, 0.86);
+  let eroded = clamp(cloudRemap(covCloud, erodeAmt, 1.0, 0.0, 1.0), 0.0, 1.0);
+  return smoothstep(0.08, 0.42, eroded) * mix(2.45, 3.45, covEff);
 }
 
-// Fast 3-step exponential sun-march through the cumulus shell (2.0..4.6 km).
+// Fast 6-step exponential shape-only sun-march through the cumulus shell.
 fn marchCloudSunTau(
   samplePos: vec3<f32>,
   hFrac: f32,
@@ -81,24 +153,30 @@ fn marchCloudSunTau(
   localCov: f32,
   windEN: vec2<f32>,
   windStr: f32,
-  seed: u32
+  regimeA: vec4<f32>,
+  regimeB: vec4<f32>,
+  seedOff: vec3<f32>,
+  timeSec: f32
 ) -> f32 {
-  var stepKm = array<f32, 3>(0.24, 0.75, 1.65);
-  var stepW = array<f32, 3>(0.28, 0.44, 0.68);
-  let invThick = 1.0 / 2.6;
+  var stepKm = array<f32, 6>(0.14, 0.34, 0.72, 1.35, 2.30, 3.80);
+  var stepW = array<f32, 6>(0.22, 0.30, 0.42, 0.56, 0.72, 0.92);
+  let invThick = 1.0 / max(0.8, regimeB.y - regimeB.x);
   var tau: f32 = 0.0;
-  for (var j: i32 = 0; j < 3; j = j + 1) {
+  for (var j: i32 = 0; j < 6; j = j + 1) {
     let distKm = stepKm[j];
     let shH = hFrac + L.y * distKm * invThick;
     if (shH > 1.04 || shH < -0.04) {
       break;
     }
-    tau = tau + sampleCumulusDensity(samplePos + L * distKm, clamp(shH, 0.0, 1.0), localCov, windEN, windStr, seed, false) * stepW[j];
+    tau = tau + sampleVolCloudDensity(
+      samplePos + L * distKm, 20.0, clamp(shH, 0.0, 1.0), localCov,
+      windEN, windStr, regimeA, regimeB, seedOff, timeSec, false
+    ) * stepW[j];
   }
   return tau;
 }
 
-// Full 2-layer volumetric cloud deck + crepuscular god-ray shafts in linear HDR.
+// Full climate-adaptive 2-layer volumetric cloud deck + crepuscular god-rays in linear HDR.
 fn evalVolumetricSkyClouds(
   ray: vec3<f32>,
   L: vec3<f32>,
@@ -125,7 +203,9 @@ fn evalVolumetricSkyClouds(
   windRawEN: vec2<f32>,
   windStrRaw: f32,
   seed: u32,
-  planet: PlanetParams
+  planet: PlanetParams,
+  regimeA: vec4<f32>,
+  regimeB: vec4<f32>
 ) -> SkyCloudResult {
   var res: SkyCloudResult;
   res.rgb = vec3<f32>(0.0);
@@ -139,107 +219,132 @@ fn evalVolumetricSkyClouds(
   let windLen = length(windRawEN);
   let windEN = select(vec2<f32>(0.91, 0.41), windRawEN / max(windLen, 1e-4), windLen > 0.05);
   let windStr = clamp(windStrRaw, 0.0, 2.0);
-  let windDriftKm = windEN * (timeSec * (0.04 + windStr * 0.16));
+  let windDriftKm = windEN * (timeSec * (0.045 + windStr * 0.16));
   let camOff = vec3<f32>(camEastKm * 0.15 - windDriftKm.x, 0.0, camNorthKm * 0.15 + windDriftKm.y);
+  let seedOff = vec3<f32>(
+    fract(f32(seed) * 0.0173),
+    fract(f32(seed) * 0.0317),
+    fract(f32(seed) * 0.0251)
+  );
 
-  let hgTight = skyHgPhase(cosAng, 0.78);
-  let silverRim = pow(mu, 16.0) * 1.65 + hgTight * 0.35;
+  let hgTight = skyHgPhase(cosAng, 0.80);
+  let silverRim = pow(mu, 16.0) * 1.85 + hgTight * 0.36;
 
-  // High-contrast sunlit white tops vs cool deep slate-blue shadowed undersides (true linear HDR).
+  // High-contrast sunlit snowy cauliflower crowns vs cool sky-tinted crevices (linear HDR).
   let sunLitCol = mix(
     vec3<f32>(0.10, 0.14, 0.24),
-    mix(vec3<f32>(1.85, 0.78, 0.32) * starSoft, starSoft * 1.65, dayFactor),
+    mix(vec3<f32>(1.90, 0.80, 0.32) * starSoft, starSoft * 1.82, dayFactor),
     max(dayFactor, twilight * 0.90)
   ) * sunTrans;
-  let sunsetUnderCol = mix(vec3<f32>(1.45, 0.32, 0.22), vec3<f32>(2.15, 0.92, 0.32), smoothstep(0.0, 0.85, mu)) * starSoft;
+  let sunsetUnderCol = mix(vec3<f32>(1.50, 0.30, 0.20), vec3<f32>(2.25, 0.94, 0.32), smoothstep(0.0, 0.85, mu)) * starSoft;
   let shadowBaseCol = mix(
-    vec3<f32>(0.02, 0.032, 0.068),
-    mix(skyZenithRgb * 0.45, vec3<f32>(0.055, 0.095, 0.19), 0.48),
+    vec3<f32>(0.018, 0.030, 0.065),
+    mix(skyZenithRgb * 0.46, vec3<f32>(0.06, 0.10, 0.20), 0.46),
     max(dayFactor, twilight * 0.50)
   );
 
-  // Layer 1: 12 adaptive steps (`high`) / 6 (`low`) with coarse empty-space skip.
-  let tEnter = intersectCloudShell(elev, rShellKm, 2.0);
-  let tExit = intersectCloudShell(elev, rShellKm, 4.6);
-  let marchLen = min(38.0, max(0.30, tExit - tEnter));
+  let baseAltKm = regimeB.x;
+  let topAltKm = regimeB.y;
+  let thickKm = max(0.8, topAltKm - baseAltKm);
+  let tEnter = intersectCloudShell(elev, rShellKm, baseAltKm);
+  let tExit = intersectCloudShell(elev, rShellKm, topAltKm);
+  let marchLen = min(42.0, max(0.35, tExit - tEnter));
   let pMid = ray * (tEnter + 0.42 * marchLen);
   let cloudDir = normalize(anchorDir * rShellKm + eastDir * pMid.x - northDir * pMid.z);
   let fieldVal = samplePlanetCloudField(cloudDir, planet);
   let shroudW = smoothstep(0.91, 0.98, cloudCov);
-  let localCov = clamp(mix(cloudCov, fieldVal * 1.12 * cloudCov, 0.35), 0.0, mix(0.84, 1.0, shroudW));
-  let covFade = smoothstep(0.015, 0.14, localCov);
+  let localCov = clamp(mix(cloudCov, fieldVal * 1.12 * cloudCov, 0.32), 0.0, mix(0.86, 1.0, shroudW));
+  let covFade = smoothstep(0.015, 0.12, localCov);
 
   var trans: f32 = 1.0;
   var accLight = vec3<f32>(0.0);
   let jitter = skyIgn(pix);
   let isHighQual = cloudQual >= 1.5;
 
-  if (localCov > 0.015) {
-    let maxSteps: i32 = select(6, 12, isHighQual);
+  // Layer 1: 32 adaptive steps (`high`) / 14 (`low`) strictly on hardware 3D textures.
+  if (localCov > 0.015 && max(regimeA.x, max(regimeA.y, regimeA.z)) > 0.04) {
+    let maxSteps: i32 = select(14, 32, isHighQual);
     let baseDt = marchLen / f32(maxSteps);
     var tCur: f32 = tEnter + jitter * baseDt;
     let tEnd: f32 = tEnter + marchLen;
 
-    for (var i: i32 = 0; i < 12; i = i + 1) {
-      if (i >= maxSteps || tCur >= tEnd || trans < 0.02) {
+    for (var i: i32 = 0; i < 32; i = i + 1) {
+      if (i >= maxSteps || tCur >= tEnd || trans < 0.018) {
         break;
       }
-      let frac = clamp((tCur - tEnter) / marchLen, 0.0, 1.0);
+      let frac = clamp((tCur - tEnter) / max(marchLen, 1e-4), 0.0, 1.0);
+      let horizDistKm = length((ray * tCur).xz);
       let samplePos = ray * tCur + camOff;
-      let coarseDens = sampleCumulusDensity(samplePos, frac, localCov, windEN, windStr, seed, false);
-      if (coarseDens > 0.004) {
-        let dens = select(coarseDens, sampleCumulusDensity(samplePos, frac, localCov, windEN, windStr, seed, true), isHighQual);
+      let coarse = sampleVolCloudDensity(samplePos, horizDistKm, frac, localCov, windEN, windStr, regimeA, regimeB, seedOff, timeSec, false);
+      if (coarse > 0.004) {
+        let dens = select(
+          coarse,
+          sampleVolCloudDensity(samplePos, horizDistKm, frac, localCov, windEN, windStr, regimeA, regimeB, seedOff, timeSec, true),
+          isHighQual
+        );
         if (dens > 0.008) {
-          let tau = marchCloudSunTau(samplePos, frac, L, localCov, windEN, windStr, seed);
-          let directBeer = exp(-tau * 1.45);
-          let multiScatter = exp(-tau * 0.34) * 0.44;
-          let powder = 1.0 - exp(-tau * 2.4) * 0.42;
-          let litFactor = clamp((directBeer * 0.78 + multiScatter) * powder + frac * 0.18, 0.0, 1.35);
+          let tau = marchCloudSunTau(samplePos, frac, L, localCov, windEN, windStr, regimeA, regimeB, seedOff, timeSec);
+          let directBeer = exp(-tau * 1.55);
+          let multiScatter = exp(-tau * 0.34) * 0.48;
+          let powder = 1.0 - exp(-tau * 2.65) * 0.46;
+          let litFactor = clamp((directBeer * 0.80 + multiScatter) * powder + frac * 0.16, 0.0, 1.42);
 
-          let baseLit = mix(shadowBaseCol, cloudRgb * sunLitCol * mix(0.82, 1.42, frac), litFactor);
-          let underMask = (1.0 - smoothstep(0.18, 0.78, frac)) * 0.65 + directBeer * 0.52;
-          var stepCol = mix(baseLit, sunsetUnderCol * cloudRgb, twilight * clamp(underMask * 0.84, 0.0, 0.88));
+          let baseLit = mix(shadowBaseCol, cloudRgb * sunLitCol * mix(0.84, 1.46, frac), litFactor);
+          let underMask = (1.0 - smoothstep(0.18, 0.78, frac)) * 0.68 + directBeer * 0.50;
+          var stepCol = mix(baseLit, sunsetUnderCol * cloudRgb, twilight * clamp(underMask * 0.86, 0.0, 0.88));
           let edgeTrans = exp(-tau * 0.58) * (0.45 + 0.55 * (1.0 - dens * 0.52));
-          let rimTint = mix(starSoft * 1.35, vec3<f32>(2.05, 0.94, 0.42) * starSoft, twilight * 0.78);
-          stepCol = stepCol + rimTint * silverRim * edgeTrans * (dayFactor * 0.55 + twilight * 1.05) * sunTrans;
+          let rimTint = mix(starSoft * 1.42, vec3<f32>(2.15, 0.96, 0.42) * starSoft, twilight * 0.80);
+          stepCol = stepCol + rimTint * silverRim * edgeTrans * (dayFactor * 0.55 + twilight * 1.12) * sunTrans;
           stepCol = stepCol + evalCompanionCloudBoost(ray, envU.star2Dir, envU.star2Col, edgeTrans);
           stepCol = stepCol + evalCompanionCloudBoost(ray, envU.star3Dir, envU.star3Col, edgeTrans);
 
-          let stepAlpha = 1.0 - exp(-dens * baseDt * 0.48 * covFade);
+          let distFade = 1.0 - smoothstep(22.0, 38.0, tCur);
+          let densityScale = 0.92 * (2.6 / max(thickKm, 1.2)) * distFade;
+          let stepAlpha = 1.0 - exp(-dens * baseDt * densityScale * covFade);
           accLight = accLight + stepCol * trans * stepAlpha;
           trans = trans * (1.0 - stepAlpha);
         }
         tCur = tCur + baseDt;
       } else {
-        tCur = tCur + baseDt * 1.35;
+        tCur = tCur + baseDt * 1.45;
       }
     }
   }
 
-  // Layer 2: Crisp high streaky cirrus deck at 7.2 km.
-  if (isHighQual && trans > 0.04) {
-    let tCirrus = intersectCloudShell(elev, rShellKm, 7.2);
-    let cirPos = ray * tCirrus + camOff * 0.45 + vec3<f32>(-windDriftKm.x * 1.2, 0.0, windDriftKm.y * 1.2);
-    let cRaw = fbm3D(cirPos * vec3<f32>(0.09, 0.11, 0.22), seed + 4409u, 2);
-    let cStr = ridgedFbm3D(cirPos * vec3<f32>(0.26, 0.12, 0.075) + vec3<f32>(cRaw * 2.2, 0.0, 0.0), seed + 5119u, 2);
-    let cirThresh = mix(0.76, 0.36, localCov);
-    let cirAlpha = smoothstep(cirThresh, cirThresh + 0.18, cRaw * 0.62 + cStr * 0.38) * (0.20 + 0.28 * localCov) * covFade * trans;
-    let cirCol = mix(cloudRgb * sunLitCol * 1.05, sunsetUnderCol * cloudRgb, twilight * 0.72) + starSoft * silverRim * 0.38 * (dayFactor + twilight) * sunTrans;
+  // Layer 2: Climate-weighted high-altitude wind-combed crystalline cirrus (hardware 3D tex).
+  let cirrusW = regimeA.w;
+  if (cirrusW > 0.08 && trans > 0.04) {
+    let tCirrus = intersectCloudShell(elev, rShellKm, 7.6);
+    let cirPos = ray * tCirrus + camOff * 0.42 + vec3<f32>(-windDriftKm.x * 1.35, 0.0, windDriftKm.y * 1.35);
+    // Rotate into wind-aligned frame for authentic mares'-tails & ice-crystal streaks.
+    let along = dot(cirPos.xz, windEN);
+    let crossW = cirPos.x * (-windEN.y) + cirPos.z * windEN.x;
+    let cUvA = vec3<f32>(along * 0.028, 0.52, crossW * 0.13) + seedOff * 2.1;
+    let cShape = textureSampleLevel(cloudShapeTex3D, cloudNoiseSampler, cUvA, 0.0);
+    let cUvB = vec3<f32>(along * 0.056 + (cShape.a - 0.5) * 0.28, 0.35 + (cShape.g - 0.5) * 0.2, crossW * 0.24) + seedOff * 3.3;
+    let cDet = textureSampleLevel(cloudDetailTex3D, cloudNoiseSampler, cUvB, 0.0);
+    let cirSig = cShape.r * 0.52 + cDet.r * 0.30 + cDet.g * 0.18;
+    let cirCov = clamp(localCov * (0.45 + cirrusW * 0.72), 0.0, 0.96);
+    let cirThresh = mix(0.74, 0.34, cirCov);
+    let cirAlpha = smoothstep(cirThresh, cirThresh + 0.16, cirSig)
+      * clamp(0.18 + cirrusW * 0.42, 0.0, 0.72) * covFade * trans;
+    let cirCol = mix(cloudRgb * sunLitCol * 1.24, sunsetUnderCol * cloudRgb, twilight * 0.72)
+      + starSoft * silverRim * 0.48 * (dayFactor + twilight) * sunTrans;
     accLight = accLight + cirCol * cirAlpha;
     trans = trans * (1.0 - cirAlpha);
   }
 
-  // Subtle crepuscular god-ray shafts piercing cloud breaks toward the viewer.
+  // Fast 4-tap crepuscular god-ray shafts using hardware shape texture lookups.
   var godRays = vec3<f32>(0.0);
   if (isHighQual && mu > 0.32 && (dayFactor + twilight) > 0.05 && cloudCov > 0.06 && elev > 0.015 && elev < 0.72) {
     let shaftMask = pow(max(1e-5, smoothstep(0.32, 0.985, mu)), 3.6) * smoothstep(0.015, 0.14, elev) * (1.0 - smoothstep(0.42, 0.72, elev));
-    let tShaftBase = intersectCloudShell(max(0.06, elev), rShellKm, 2.35);
+    let tShaftBase = intersectCloudShell(max(0.06, elev), rShellKm, baseAltKm + 0.35);
     var openSum: f32 = 0.0;
     for (var k: i32 = 0; k < 4; k = k + 1) {
       let kt = (f32(k) + jitter) / 4.0;
       let shaftDir = normalize(mix(ray, L, kt * 0.58));
       let pShaft = shaftDir * min(34.0, tShaftBase * (0.65 + kt * 0.55)) + camOff;
-      openSum = openSum + exp(-sampleCumulusDensity(pShaft, 0.28 + kt * 0.30, localCov, windEN, windStr, seed, false) * 2.4);
+      openSum = openSum + exp(-sampleVolCloudDensity(pShaft, 20.0, 0.28 + kt * 0.30, localCov, windEN, windStr, regimeA, regimeB, seedOff, timeSec, false) * 2.4);
     }
     let breakContrast = smoothstep(0.10, 0.58, localCov) * (1.0 - smoothstep(0.84, 1.0, localCov) * 0.65);
     let shaftTint = mix(starSoft * vec3<f32>(1.15, 1.05, 0.92), vec3<f32>(1.85, 0.88, 0.42) * starSoft, twilight * 0.82);

@@ -44,6 +44,10 @@ struct SkyDomeUniforms {
   auroraCoreCol: vec4<f32>,
   // 400..415 (.rgb = upper altitude veil RGB, .w = windStrength)
   auroraUpperCol: vec4<f32>,
+  // 416..431 (.x = cumulusW, .y = stratusW, .z = anvilW, .w = cirrusW)
+  cloudRegimeA: vec4<f32>,
+  // 432..447 (.x = baseAltKm, .y = topAltKm, .z = erosionStr, .w = turbulenceScale)
+  cloudRegimeB: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> s: SkyDomeUniforms;
@@ -244,7 +248,7 @@ fn fs_main(in: SkyVSOut) -> @location(0) vec4<f32> {
       dayFactor, twilight, sunTrans, max(120.0, s.cloudShellParams.x), s.sunDir.w,
       s.east.w, s.north.w, s.anchorDir.xyz, s.east.xyz, s.north.xyz,
       vec2<f32>(s.auroraLowerCol.w, s.auroraCoreCol.w), s.auroraUpperCol.w,
-      u32(s.anchorDir.w) + 991u, s.planet
+      u32(s.anchorDir.w) + 991u, s.planet, s.cloudRegimeA, s.cloudRegimeB
     );
     if (cRes.alpha > 0.001) {
       sky = mix(sky, cRes.rgb, cRes.alpha);

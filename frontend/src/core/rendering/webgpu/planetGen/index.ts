@@ -53,6 +53,12 @@ export {
 } from './planetAtmosphereColor';
 
 export {
+  deriveGroundCloudRegime,
+  type GroundCloudRegime,
+  type GroundCloudRegimeInput,
+} from './terrainCloudRegimes';
+
+export {
   computePhysicalExposure,
   evalEclipseDimFactor,
   evalPlanetaryRingShadowTransmittance,

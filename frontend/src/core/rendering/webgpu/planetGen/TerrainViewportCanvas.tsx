@@ -30,6 +30,8 @@ import terrainSkyDomeWgsl from './terrainSkyDome.wgsl?raw';
 import terrainWaterWgsl from './terrainWater.wgsl?raw';
 import terrainStormMapsWgsl from '../splats/terrainStormMaps.wgsl?raw';
 import { getOrCreateStormMaps, type StormMapsResources } from '../splats/terrainStormMaps';
+import { getOrCreateSkyCloudNoise3D, type SkyCloudNoise3DResources } from './terrainCloudNoise3D';
+import { deriveGroundCloudRegime } from './terrainCloudRegimes';
 import type { AlienPhenotypeId, ColonyDesignation } from '../../../data/empireData';
 import { getColonyCityLightConfig } from '../../../../components/stargen/rendering/cityLightsTextureGen';
 import {
@@ -226,6 +228,7 @@ interface SharedTerrainCoreResources {
   waterPipeline: GPURenderPipeline;
   stormMaps: StormMapsResources;
   pbrMaps: PlanetaryPbrResources;
+  cloudNoise3D: SkyCloudNoise3DResources;
   envLightRes: SharedEnvLightingResources;
   ringVertsBuf: GPUBuffer;
   solidIndexBuf: GPUBuffer;
@@ -301,6 +304,7 @@ function getOrCreateSharedTerrainCoreResources(
 
     const stormMaps = getOrCreateStormMaps(ctx.device);
     const pbrMaps = getOrCreatePlanetaryPbr(ctx.device);
+    const cloudNoise3D = getOrCreateSkyCloudNoise3D(ctx.device);
     const skyGroup0BGL = ctx.device.createBindGroupLayout({
       label: 'terrainSkyDomeGroup0BGL',
       entries: [
@@ -309,7 +313,7 @@ function getOrCreateSharedTerrainCoreResources(
     });
     const skyPipelineLayout = ctx.device.createPipelineLayout({
       label: 'terrainSkyDomePipelineLayout',
-      bindGroupLayouts: [skyGroup0BGL, envLightRes.envLightBGL],
+      bindGroupLayouts: [skyGroup0BGL, envLightRes.envLightBGL, cloudNoise3D.bgl],
     });
     const terrainGroup0BGL = ctx.device.createBindGroupLayout({
       label: 'terrainPatchGroup0BGL',
@@ -461,6 +465,7 @@ function getOrCreateSharedTerrainCoreResources(
       waterPipeline,
       stormMaps,
       pbrMaps,
+      cloudNoise3D,
       envLightRes,
       ringVertsBuf,
       solidIndexBuf,
@@ -630,6 +635,9 @@ export const TerrainViewportCanvas = React.forwardRef<
       smoothWindDirN: number;
       smoothWindStrength: number;
       windSmoothingInit: boolean;
+      smoothCloudRegimeA: [number, number, number, number];
+      smoothCloudRegimeB: [number, number, number, number];
+      cloudRegimeInit: boolean;
       lastReportedWindKey: string;
       lastLocalWind: LocalWindTelemetry | null;
       gustTimes: [number, number, number, number];
@@ -698,6 +706,9 @@ export const TerrainViewportCanvas = React.forwardRef<
       smoothWindDirN: 0,
       smoothWindStrength: 0,
       windSmoothingInit: false,
+      smoothCloudRegimeA: [0.65, 0.25, 0.25, 0.45],
+      smoothCloudRegimeB: [2.0, 4.8, 0.46, 1.0],
+      cloudRegimeInit: false,
       lastReportedWindKey: '',
       lastLocalWind: null,
       gustTimes: [-99, -99, -99, -99],
@@ -1036,7 +1047,7 @@ export const TerrainViewportCanvas = React.forwardRef<
         canvasCtx.configure({ device: ctx.device, format: ctx.format, alphaMode: 'opaque' });
 
         const skyBuf = ctx.device.createBuffer({
-          size: 416,
+          size: 448,
           usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
         });
         const bakeBuf = ctx.device.createBuffer({
@@ -1167,7 +1178,7 @@ export const TerrainViewportCanvas = React.forwardRef<
             { binding: 4, resource: { buffer: cityPointsBuf } },
           ],
         });
-        const skyStaging = new ArrayBuffer(416);
+        const skyStaging = new ArrayBuffer(448);
         const bakeStaging = new ArrayBuffer(192);
         const ringMetaStaging = new ArrayBuffer(CLIPMAP_RING_META_BYTE_LENGTH);
         const terrainStaging = new ArrayBuffer(512);
@@ -1800,6 +1811,31 @@ export const TerrainViewportCanvas = React.forwardRef<
         sf[92] = aur.lowerRgb[0]; sf[93] = aur.lowerRgb[1]; sf[94] = aur.lowerRgb[2]; sf[95] = s.smoothWindDirE;
         sf[96] = aur.coreRgb[0]; sf[97] = aur.coreRgb[1]; sf[98] = aur.coreRgb[2]; sf[99] = s.smoothWindDirN;
         sf[100] = aur.upperRgb[0]; sf[101] = aur.upperRgb[1]; sf[102] = aur.upperRgb[2]; sf[103] = s.smoothWindStrength;
+        const targetRegime = deriveGroundCloudRegime({
+          moisture: s.lastRawSample?.moisture ?? (p.palette.hasLiquid ? 0.58 : 0.16),
+          tempK: siteTempK,
+          freezingK: p.palette.freezingPointK,
+          pressureBar: localPressureBar,
+          gravityG: p.params.gravity,
+          windStrength: s.smoothWindStrength,
+          cloudCoverage: p.palette.isNoSurface ? 0.85 : p.cloudCoverage,
+          hasLiquid: p.palette.hasLiquid,
+          isMolten: p.palette.isMolten,
+          rotationBands: p.params.rotationBands,
+        });
+        if (!s.cloudRegimeInit) {
+          s.smoothCloudRegimeA = [...targetRegime.regimeA];
+          s.smoothCloudRegimeB = [...targetRegime.regimeB];
+          s.cloudRegimeInit = true;
+        } else {
+          const rBlend = 1 - Math.exp(-dt * 1.5);
+          for (let ri = 0; ri < 4; ri++) {
+            s.smoothCloudRegimeA[ri] += (targetRegime.regimeA[ri] - s.smoothCloudRegimeA[ri]) * rBlend;
+            s.smoothCloudRegimeB[ri] += (targetRegime.regimeB[ri] - s.smoothCloudRegimeB[ri]) * rBlend;
+          }
+        }
+        sf[104] = s.smoothCloudRegimeA[0]; sf[105] = s.smoothCloudRegimeA[1]; sf[106] = s.smoothCloudRegimeA[2]; sf[107] = s.smoothCloudRegimeA[3];
+        sf[108] = s.smoothCloudRegimeB[0]; sf[109] = s.smoothCloudRegimeB[1]; sf[110] = s.smoothCloudRegimeB[2]; sf[111] = s.smoothCloudRegimeB[3];
         g.ctx.device.queue.writeBuffer(g.skyBuf, 0, g.skyStaging);
 
         // Pack Terrain Patch Uniforms (432 bytes)
@@ -2336,6 +2372,7 @@ export const TerrainViewportCanvas = React.forwardRef<
         pass.setPipeline(g.res.skyPipeline);
         pass.setBindGroup(0, g.skyBG);
         pass.setBindGroup(1, g.envLightState.envLightBG);
+        pass.setBindGroup(2, g.res.cloudNoise3D.bindGroup);
         pass.draw(3);
 
         // Draw translucent 3D liquid water layer far-to-near so distant misty rings never overdraw near swells
