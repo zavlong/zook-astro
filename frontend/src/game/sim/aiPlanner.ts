@@ -200,6 +200,33 @@ export function generateAiOrders(
         }
       }
     }
+
+    // 5. Diplomatic Sphere competition on unaligned sovereign Earth tiles
+    if (faction.resources.money >= 45 && rng.next() < 0.55) {
+      const home = state.bodies.find((b) => b.isHomeworld);
+      if (home) {
+        const candidates = home.voronoiCells
+          .filter((c) => !c.isOcean && c.isUnalignedSovereign && !c.ownerFactionId)
+          .sort((a, b) => {
+            const score = (c: typeof a) =>
+              (Math.abs(c.lat) <= 12 ? 3 : 0) +
+              (c.bonusResource === 'lanthanides' || c.bonusResource === 'actinides' ? 2.5 : c.bonusResource === 'metals' ? 1.5 : 0) +
+              ((c.influenceByFaction?.[faction.id] ?? 0) > 0 ? 1.2 : 0);
+            return score(b) - score(a);
+          })
+          .slice(0, 6);
+        if (candidates.length > 0) {
+          const target = candidates[Math.floor(rng.next() * candidates.length)];
+          orders.push({
+            id: `ai-${faction.id}-${turnIdx}-sphere`,
+            kind: 'sphere_invest',
+            factionId: faction.id,
+            bodyId: home.id,
+            cellId: target.id,
+          });
+        }
+      }
+    }
   }
 
   return orders;

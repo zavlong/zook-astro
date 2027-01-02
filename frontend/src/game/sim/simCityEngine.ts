@@ -219,6 +219,8 @@ export function mapPinKindToDistrict(kind: SurfacePinKind): DistrictType | null 
       return 'landing_pad';
     case 'spaceport':
       return 'spaceport';
+    case 'space_elevator':
+      return 'space_elevator';
     case 'dome_core':
     case 'downtown_seed':
     case 'residential_brush':
@@ -715,6 +717,9 @@ export function placeSimCityPinWithEscrow(
   const dir = normalizeDir3(localDir);
   if (body.isHomeworld && !isEarthSpaceInfraPin(kind) && !opts?.bypassHomeworldCap) {
     return { state, ok: false, reason: EARTH_CAP_REASON };
+  }
+  if (kind === 'space_elevator' && Math.abs(cell.lat) > 12) {
+    return { state, ok: false, reason: 'Space Elevator requires an equatorial tile (|lat| ≤ 12°)' };
   }
   const mappedDistrict = mapPinKindToDistrict(kind);
   const reqTech =

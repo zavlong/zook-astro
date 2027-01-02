@@ -18,6 +18,7 @@ import { advanceBlendedOrbitalCoord, DAYS_PER_MONTH } from '../../sim/propulsion
 import { generateAiOrders } from './aiPlanner';
 import { advanceMonthlyDemographics } from './colonyDemographics';
 import { canBuildDeadStarHarvester } from './propulsionFuel';
+import { investInEarthSphere } from './sphereOfInfluence';
 import {
   canAffordAtTile,
   createZeroStockpile,
@@ -766,6 +767,11 @@ function resolveShipAndFtlOrders(
       if (!tech || faction.unlockedTechs.includes(tech.id)) continue;
       if (!tech.prerequisites.every((p) => faction.unlockedTechs.includes(p))) continue;
       faction.activeTechs[tech.field] = { techId: tech.id, progress: 0, cost: tech.cost };
+    } else if (order.kind === 'sphere_invest') {
+      const res = investInEarthSphere(state, order.factionId, order.bodyId, order.cellId);
+      if (res.ok) {
+        Object.assign(state, res.state);
+      }
     }
   }
 }
@@ -873,6 +879,26 @@ function advanceConstructions(
     for (const cell of body.voronoiCells) {
       if (cell.bootstrapMonthsRemaining && cell.bootstrapMonthsRemaining > 0) {
         cell.bootstrapMonthsRemaining = Math.max(0, cell.bootstrapMonthsRemaining - 1);
+      }
+      if (cell.spaceElevatorConstruction) {
+        cell.spaceElevatorConstruction.monthsRemaining -= 1;
+        if (cell.spaceElevatorConstruction.monthsRemaining <= 0) {
+          const eFac = getFactionById(state, cell.spaceElevatorConstruction.factionId);
+          cell.spaceElevatorFactionId = cell.spaceElevatorConstruction.factionId;
+          cell.spaceElevatorConstruction = null;
+          body.logisticsGraphVersion = (body.logisticsGraphVersion ?? 0) + 1;
+          invalidatePlanetLogisticsCache(body.id);
+          if (eFac?.isPlayer) {
+            pushEvent(
+              state,
+              events,
+              'construction',
+              'Equatorial Space Elevator Online',
+              `${cell.name} (${body.name}) tether anchored — launch costs slashed ~80% & throughput boosted to 800/mo.`,
+              body.id
+            );
+          }
+        }
       }
       if (!cell.construction) continue;
       cell.construction.monthsRemaining -= 1;

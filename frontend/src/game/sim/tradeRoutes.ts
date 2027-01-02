@@ -14,6 +14,7 @@
 
 import { AU_METERS, computeBestModeTransitProfile, DAYS_PER_MONTH, deriveShipKinematics } from '../../sim/propulsion';
 import { getResourceCargoMassT, RESOURCE_KEYS, SHIP_CLASSES } from './catalog';
+import { hasActiveSpaceElevator } from './spaceElevator';
 import {
   getBodyCoordsAU,
   getFleetPropulsionSpec,
@@ -100,7 +101,7 @@ function resolveDepotInfo(
   ref: TradeDepotRef
 ): {
   valid: boolean;
-  spaceportTier: 0 | 1 | 2 | 3;
+  spaceportTier: 0 | 1 | 2 | 3 | 4;
   cargoThroughputPerMo: number;
   launchOverheadMult: number;
   gravityG: number;
@@ -134,7 +135,8 @@ function resolveDepotInfo(
   }
   const net = getOrBuildPlanetLogisticsNetwork(body, factionId, state);
   const comp = net.cellToComp.get(ref.cellId);
-  if (!comp || comp.spaceportTier <= 0) {
+  const bodyElev = hasActiveSpaceElevator(body, factionId);
+  if ((!comp || comp.spaceportTier <= 0) && !bodyElev) {
     return {
       valid: false,
       spaceportTier: 0,
@@ -146,11 +148,13 @@ function resolveDepotInfo(
       blockedReason: 'Requires Landing Pad or Spaceport',
     };
   }
+  const tier = bodyElev ? 4 : comp!.spaceportTier;
+  const spec = SPACEPORT_TIER_SPECS[tier];
   return {
     valid: true,
-    spaceportTier: comp.spaceportTier,
-    cargoThroughputPerMo: comp.cargoThroughputPerMo,
-    launchOverheadMult: comp.launchOverheadMult,
+    spaceportTier: tier,
+    cargoThroughputPerMo: Math.max(comp?.cargoThroughputPerMo ?? 0, spec.cargoThroughputPerMo),
+    launchOverheadMult: bodyElev ? spec.launchOverheadMult : comp!.launchOverheadMult,
     gravityG: body.gravityG ?? 1,
     isOrbital: false,
     bodyName: body.name,
@@ -177,11 +181,12 @@ function computeLegFuelCost(
   // Steep gravity-well ascent burn when lifting bulk cargo off terrestrial planets
   // (Tsiolkovsky chemical penalty: lifting Ice out of 1.0g Earth costs more propellant than payload!)
   const overhead = Number.isFinite(launchOverheadMult) ? launchOverheadMult : 1.0;
+  const hasElevator = overhead <= 0.25 && launchGravityG > 0.01;
   const wellMult =
     launchGravityG <= 0.01
       ? 0.25
       : (1 + Math.pow(launchGravityG, 1.45) * (isChemical ? 7.5 : 1.6)) *
-        Math.max(0.5, overhead);
+        (hasElevator ? overhead : Math.max(0.5, overhead));
   const hopScale = isIntraplanetary ? 0.55 : 1.0;
   const out: Partial<ResourceMap> = {};
   for (const [kRaw, v] of Object.entries(baseBurnPerMo)) {
@@ -190,7 +195,7 @@ function computeLegFuelCost(
       let amt = v * months * wellMult * hopScale;
       if (isChemical && k !== 'energy' && launchGravityG >= 0.4 && !isIntraplanetary) {
         // Explicit ascent propellant floor reflecting high chemical mass ratio (~10:1) to escape a terrestrial gravity well
-        amt += 22.0 * Math.pow(launchGravityG, 1.4) * Math.max(0.75, overhead);
+        amt += 22.0 * Math.pow(launchGravityG, 1.4) * (hasElevator ? overhead : Math.max(0.75, overhead));
       }
       out[k] = round2(amt);
     }

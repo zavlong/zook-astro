@@ -20,6 +20,7 @@ import {
   computeEffectiveTileHabitability,
   isTileUninhabitableForOpenAir,
 } from './domeMechanics';
+import { hasActiveSpaceElevator, SPACE_ELEVATOR_PASSENGER_THROUGHPUT_PER_MO } from './spaceElevator';
 import {
   doesTileRequireOxygenGrid,
   getOrBuildTileSurfaceGraph,
@@ -206,7 +207,10 @@ export function evaluateSpaceportAndUtilityHealth(
   let connectedSpaceportCount = 0;
   let spaceportThroughputCap = 0;
 
-  if (cell.district === 'spaceport') {
+  if (cell.district === 'space_elevator') {
+    connectedSpaceportCount += 1;
+    spaceportThroughputCap += Math.round(SPACE_ELEVATOR_PASSENGER_THROUGHPUT_PER_MO * techMult);
+  } else if (cell.district === 'spaceport') {
     connectedSpaceportCount += 1;
     const isT3 =
       Boolean(owner?.unlockedTechs.includes('modular_spaceports')) ||
@@ -219,6 +223,10 @@ export function evaluateSpaceportAndUtilityHealth(
   } else if (cell.district === 'landing_pad') {
     connectedSpaceportCount += 1;
     spaceportThroughputCap += Math.round(LANDING_PAD_BASE_THROUGHPUT * techMult);
+  }
+  if (owner && hasActiveSpaceElevator(body, owner.id) && cell.district !== 'space_elevator') {
+    connectedSpaceportCount += 1;
+    spaceportThroughputCap += Math.round(SPACE_ELEVATOR_PASSENGER_THROUGHPUT_PER_MO * techMult);
   }
   for (const p of allPins) {
     if ((p.kind !== 'spaceport' && p.kind !== 'landing_pad') || p.isDraft) continue;

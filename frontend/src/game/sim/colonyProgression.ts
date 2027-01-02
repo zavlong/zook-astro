@@ -107,6 +107,7 @@ const BASE_PIN_JOBS: Partial<Record<SurfacePinKind, number>> = {
   downtown_seed: 1_500,
   landing_pad: 2_200,
   spaceport: 14_000,
+  space_elevator: 20_000,
   seaport: 16_000,
   planetary_capital: 38_000,
   university: 32_000,

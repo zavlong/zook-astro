@@ -112,6 +112,18 @@ export const SURFACE_PIN_CATALOG: Record<SurfacePinKind, SurfacePinSpec> = {
     baseUpkeep: 3.5,
     accentHex: '#f5b84c',
   },
+  space_elevator: {
+    id: 'space_elevator',
+    label: 'Space Elevator',
+    shortLabel: 'Elev',
+    category: 'hub',
+    defaultRadiusRad: 0.032,
+    defaultRadiusM: 480,
+    baseMW: -36,
+    basePopCap: 150_000,
+    baseUpkeep: 6.0,
+    accentHex: '#22d3ee',
+  },
   mining_rig: {
     id: 'mining_rig',
     label: 'Extraction Zone',
@@ -772,6 +784,8 @@ export function districtToSurfacePinKind(district: DistrictType): SurfacePinKind
       return 'landing_pad';
     case 'spaceport':
       return 'spaceport';
+    case 'space_elevator':
+      return 'space_elevator';
     case 'electrolysis_refinery':
     case 'organics_cracker':
       return 'polymer_plant';
@@ -1392,22 +1406,24 @@ export function surfacePinsToCityPoints(
           buildState,
           name: name ?? 'Landing Pad',
         });
-      } else if (p.kind === 'spaceport') {
+      } else if (p.kind === 'spaceport' || p.kind === 'space_elevator') {
+        const isElev = p.kind === 'space_elevator';
         out.push({
           dir: p.localDir,
           lat: p.lat,
           lon: p.lon,
-          coreRadius: 220 / R,
-          suburbRadius: 720 / R,
-          radiusRad: 720 / R,
+          coreRadius: (isElev ? 300 : 220) / R,
+          suburbRadius: (isElev ? 860 : 720) / R,
+          radiusRad: (isElev ? 860 : 720) / R,
           seed,
           isFloating: isFloatingTile,
           isDomed: false,
           hasSpaceport: true,
+          landmarkType: isElev ? 9 : undefined,
           spaceportPos: p.localDir,
-          spaceportRadius: 360 / R,
+          spaceportRadius: (isElev ? 480 : 360) / R,
           buildState,
-          name,
+          name: name ?? (isElev ? 'Space Elevator' : undefined),
         });
       } else if (p.kind === 'downtown_seed') {
         const coveringDome = findCoveringDome(p.localDir);

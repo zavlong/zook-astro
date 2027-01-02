@@ -28,6 +28,7 @@ import {
   habitabilityToHex,
   resourceModeTileHex,
 } from '../sim/tileTerrainData';
+import { getTileSphereLeader } from '../sim/sphereOfInfluence';
 import type { GameState, WorldBody } from '../sim/types';
 import { findVoronoiCellAtLatLon } from '../sim/voronoiGen';
 import {
@@ -198,6 +199,34 @@ export function GameSurfaceGlobe3D({
           stateCode = isSelected ? 3 : isHovered ? 4 : 1;
           colorHex = habitabilityToHex(hab);
         }
+      } else if (surfaceTileMode === 'sphere') {
+        const sphereLeaderId = c.isUnalignedSovereign ? getTileSphereLeader(c) : null;
+        const sphereOwner = sphereLeaderId ? factionById[sphereLeaderId] : null;
+        const isEquatorial = !c.isOcean && Math.abs(c.lat) <= 12;
+        stateCode = isSelected
+          ? 3
+          : isHovered
+            ? 4
+            : owner
+              ? 1
+              : sphereOwner
+                ? 2
+                : isEquatorial
+                  ? 1
+                  : 0;
+        colorHex = owner
+          ? owner.colorHex
+          : sphereOwner
+            ? sphereOwner.colorHex
+            : isSelected
+              ? '#f5b84c'
+              : isHovered
+                ? '#e2e8f0'
+                : isEquatorial
+                  ? '#22d3ee'
+                  : c.isOcean
+                    ? '#1e3a5f'
+                    : '#475569';
       } else if (surfaceTileMode === 'resources') {
         const resInfo = resourceModeTileHex(c, body, surfaceResourceFilter);
         stateCode = isSelected ? 3 : isHovered ? 4 : resInfo.active ? 1 : 0;

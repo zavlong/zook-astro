@@ -31,6 +31,7 @@ import {
   habitabilityToHex,
   resourceModeTileHex,
 } from '../sim/tileTerrainData';
+import { getTileSphereLeader } from '../sim/sphereOfInfluence';
 import type { DistrictType, FactionState, GameOrder, WorldBody } from '../sim/types';
 import type { SurfaceResourceFilter, SurfaceTileMapMode } from './MapModeDock';
 
@@ -676,6 +677,34 @@ export function VoronoiMap2DOverlay({
             state = isSelected ? 3.0 : isHovered ? 4.0 : 1.0;
             colorHex = habitabilityToHex(hab);
           }
+        } else if (surfaceTileMode === 'sphere') {
+          const sphereLeaderId = c.isUnalignedSovereign ? getTileSphereLeader(c) : null;
+          const sphereOwner = sphereLeaderId ? factionById[sphereLeaderId] : null;
+          const isEquatorial = !c.isOcean && Math.abs(c.lat) <= 12;
+          state = isSelected
+            ? 3.0
+            : isHovered
+              ? 4.0
+              : owner
+                ? 1.0
+                : sphereOwner
+                  ? 2.0
+                  : isEquatorial
+                    ? 1.0
+                    : 0.0;
+          colorHex = owner
+            ? owner.colorHex
+            : sphereOwner
+              ? sphereOwner.colorHex
+              : isSelected
+                ? '#f5b84c'
+                : isHovered
+                  ? '#e2e8f0'
+                  : isEquatorial
+                    ? '#22d3ee'
+                    : c.isOcean
+                      ? '#1e3a5f'
+                      : '#475569';
         } else if (surfaceTileMode === 'resources') {
           const resInfo = resourceModeTileHex(c, body, surfaceResourceFilter);
           state = isSelected ? 3.0 : isHovered ? 4.0 : resInfo.active ? 1.0 : 0.0;

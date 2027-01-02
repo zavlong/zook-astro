@@ -33,11 +33,13 @@ import type {
 export const EARTH_SPACE_INFRA_DISTRICTS: ReadonlySet<DistrictType> = new Set([
   'landing_pad',
   'spaceport',
+  'space_elevator',
 ]);
 
 export const EARTH_SPACE_INFRA_PINS: ReadonlySet<SurfacePinKind> = new Set([
   'landing_pad',
   'spaceport',
+  'space_elevator',
 ]);
 
 export const EARTH_UPGRADE_MULTIPLIER: Record<1 | 2 | 3, number> = {
@@ -47,7 +49,7 @@ export const EARTH_UPGRADE_MULTIPLIER: Record<1 | 2 | 3, number> = {
 };
 
 export const EARTH_CAP_REASON =
-  'Earth terrestrial cap reached — only Space Infrastructure (Landing Pad / Spaceport) may be newly built; upgrade existing facilities via tech.';
+  'Earth terrestrial cap reached — only Space Infrastructure (Landing Pad / Spaceport / Equatorial Space Elevator) may be newly built; upgrade existing facilities via tech.';
 
 export function isEarthSpaceInfraDistrict(district: DistrictType): boolean {
   return EARTH_SPACE_INFRA_DISTRICTS.has(district);
@@ -124,6 +126,7 @@ const UPGRADE_TECH_BY_DISTRICT: Partial<Record<DistrictType, { t2: TechId; t3: T
   seaport: { t2: 'modular_spaceports', t3: 'autonomous_logistics' },
   landing_pad: { t2: 'modular_spaceports', t3: 'zero_g_drydocks' },
   spaceport: { t2: 'modular_spaceports', t3: 'zero_g_drydocks' },
+  space_elevator: { t2: 'autonomous_logistics', t3: 'machine_intelligence' },
   planetary_capital: { t2: 'orbital_optics', t3: 'machine_intelligence' },
 };
 

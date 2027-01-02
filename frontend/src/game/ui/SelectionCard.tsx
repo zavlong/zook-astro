@@ -94,6 +94,7 @@ import {
   ResourceIcon,
   StationRoleIcon,
 } from './ResourceIcons';
+import { EarthSphereCard, SpaceElevatorCard } from './EarthSphereElevatorCards';
 import { RESOURCE_META } from '../sim/catalog';
 
 export type ContextSelection =
@@ -113,6 +114,10 @@ export interface SelectionCardProps {
   onDestroyDistrict?: (bodyId: string, cellId: string) => void;
   onReplaceDistrict?: (bodyId: string, cellId: string, nextDistrict: DistrictType) => void;
   onUpgradeEarthDistrict?: (bodyId: string, cellId: string) => void;
+  onInvestEarthSphere?: (bodyId: string, cellId: string) => void;
+  onUndermineEarthSphere?: (bodyId: string, cellId: string) => void;
+  onAnnexEarthTile?: (bodyId: string, cellId: string) => void;
+  onBuildSpaceElevator?: (bodyId: string, cellId: string) => void;
   onRenameTile?: (bodyId: string, cellId: string, newName: string) => void;
   onBuildMacroRoadLink?: (bodyId: string, cellIdA: string, cellIdB: string) => void;
   onBuildDome?: (bodyId: string, cellId: string) => void;
@@ -138,6 +143,10 @@ export function SelectionCard({
   onDestroyDistrict,
   onReplaceDistrict,
   onUpgradeEarthDistrict,
+  onInvestEarthSphere,
+  onUndermineEarthSphere,
+  onAnnexEarthTile,
+  onBuildSpaceElevator,
   onRenameTile,
   onBuildMacroRoadLink,
   onBuildDome,
@@ -852,20 +861,26 @@ export function SelectionCard({
                 </div>
               )}
 
-              {/* Read-only Sovereign Earth Nation Banner (Phase 1 -> Sphere of Influence in Phase 2) */}
+              {/* Phase 2: Victoria 2–Style Sphere of Influence & Military Annexation */}
               {isUnalignedEarthSovereign && (
-                <div
-                  data-earth-sovereign-banner
-                  className="rounded-sm border border-rim bg-fill-1/90 px-2.5 py-2 flex flex-col gap-1 font-mono text-[9px]"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-ink font-semibold uppercase">Sovereign Earth Nation</span>
-                    <Badge tone="neutral" variant="soft">Read-Only</Badge>
-                  </div>
-                  <span className="text-[8.5px] text-ink-3 leading-snug">
-                    Already developed &amp; populated. Expand your empire off-world or exert a Sphere of Influence via diplomacy (coming in Phase 2).
-                  </span>
-                </div>
+                <EarthSphereCard
+                  state={state}
+                  body={body}
+                  cell={cell}
+                  onInvest={onInvestEarthSphere}
+                  onUndermine={onUndermineEarthSphere}
+                  onAnnex={onAnnexEarthTile}
+                />
+              )}
+
+              {/* Phase 3: Equatorial Space Elevator (|lat| <= 12°, owned OR Earth Sphere Leader) */}
+              {!cell.isOcean && Math.abs(cell.lat) <= 12 && (
+                <SpaceElevatorCard
+                  state={state}
+                  body={body}
+                  cell={cell}
+                  onBuildElevator={onBuildSpaceElevator}
+                />
               )}
 
               {/* Tech-Gated In-Place Earth Facility Upgrade (ignores terrestrial cap!) */}
@@ -1258,10 +1273,14 @@ export function SelectionCard({
                       className="rounded-sm border border-line bg-fill-1/80 px-2 py-1.5 font-mono text-[8.5px] text-ink-3 leading-snug"
                     >
                       <span className="text-ink-2 font-semibold uppercase">Earth Terrestrial Cap:</span>{' '}
-                      Only Space Infrastructure (Landing Pad / Spaceport) may be newly built. Upgrade existing facilities via tech.
+                      Only Space Infrastructure (Landing Pad / Spaceport / Equatorial Space Elevator) may be newly built. Upgrade existing facilities via tech.
                     </div>
                   )}
-                  {DISTRICT_LIST.filter((d) => !body.isHomeworld || isEarthSpaceInfraDistrict(d.id)).map((def) => {
+                  {DISTRICT_LIST.filter(
+                    (d) =>
+                      (!body.isHomeworld || isEarthSpaceInfraDistrict(d.id)) &&
+                      (d.id !== 'space_elevator' || Math.abs(cell.lat) <= 12)
+                  ).map((def) => {
                     const needsDome = hostileOpenAir && isDistrictNonIndustrial(def.id) && !availDome;
                     const blockReason = isDistrictBlocked(def) ?? (needsDome ? 'Build a Pressurized Dome first' : null);
                     const techOk = !blockReason;

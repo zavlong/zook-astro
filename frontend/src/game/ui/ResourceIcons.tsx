@@ -11,6 +11,7 @@ import {
   Anchor,
   Atom,
   Boxes,
+  Building2,
   ChevronDown,
   ChevronRight,
   CircleDollarSign,
@@ -801,6 +802,8 @@ export function DistrictIcon({
       return <Rocket style={s} className={cx('shrink-0 text-signal', className)} aria-hidden />;
     case 'spaceport':
       return <Rocket style={s} className={cx('shrink-0', className)} aria-hidden />;
+    case 'space_elevator':
+      return <Building2 style={s} className={cx('shrink-0 text-signal', className)} aria-hidden />;
     case 'extraction':
     case 'deep_mining':
       return <Pickaxe style={s} className={cx('shrink-0', className)} aria-hidden />;

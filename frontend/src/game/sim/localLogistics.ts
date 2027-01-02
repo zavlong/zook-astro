@@ -14,6 +14,7 @@
 import { DAYS_PER_MONTH } from '../../sim/propulsion';
 import { getResourceCargoMassT, RESOURCE_KEYS } from './catalog';
 import { getOrBuildTileSurfaceGraph } from './simCitySpatial';
+import { getTileSphereLeader } from './sphereOfInfluence';
 import type {
   FactionState,
   GameResourceKey,
@@ -79,7 +80,7 @@ export const MACRO_ROAD_LINK_COST: Partial<ResourceMap> = {
 };
 
 export interface SpaceportTierInfo {
-  tier: 0 | 1 | 2 | 3;
+  tier: 0 | 1 | 2 | 3 | 4;
   label: string;
   shortLabel: string;
   cargoThroughputPerMo: number;
@@ -89,7 +90,7 @@ export interface SpaceportTierInfo {
   canLaunchHeavyShips: boolean;
 }
 
-export const SPACEPORT_TIER_SPECS: Record<0 | 1 | 2 | 3, SpaceportTierInfo> = {
+export const SPACEPORT_TIER_SPECS: Record<0 | 1 | 2 | 3 | 4, SpaceportTierInfo> = {
   0: {
     tier: 0,
     label: 'No Pad / Port',
@@ -130,7 +131,33 @@ export const SPACEPORT_TIER_SPECS: Record<0 | 1 | 2 | 3, SpaceportTierInfo> = {
     canLaunchLightShips: true,
     canLaunchHeavyShips: true,
   },
+  4: {
+    tier: 4,
+    label: 'Equatorial Space Elevator',
+    shortLabel: 'ELEVATOR',
+    cargoThroughputPerMo: 800,
+    passengerThroughputPerMo: 150_000,
+    launchOverheadMult: 0.20,
+    canLaunchLightShips: true,
+    canLaunchHeavyShips: true,
+  },
 };
+
+function bodyHasActiveElevator(body: WorldBody, factionId: string | undefined): boolean {
+  if (!factionId) return false;
+  return body.voronoiCells.some(
+    (c) =>
+      (c.ownerFactionId === factionId &&
+        (c.district === 'space_elevator' ||
+          c.spaceElevatorFactionId === factionId ||
+          c.surfacePins?.some(
+            (p) => p.kind === 'space_elevator' && !p.isDraft && (p.constructionDaysRemaining ?? 0) <= 0
+          ))) ||
+      (c.isUnalignedSovereign &&
+        c.spaceElevatorFactionId === factionId &&
+        getTileSphereLeader(c) === factionId)
+  );
+}
 
 export function getTileSpaceportTier(
   cell: VoronoiCell,
@@ -148,8 +175,13 @@ export function getTileSpaceportTier(
         ))
   );
 
-  let tier: 0 | 1 | 2 | 3 = 0;
-  if (cell.district === 'spaceport') {
+  let tier: 0 | 1 | 2 | 3 | 4 = 0;
+  if (
+    cell.district === 'space_elevator' ||
+    (faction && cell.spaceElevatorFactionId === faction.id && (cell.ownerFactionId === faction.id || (cell.isUnalignedSovereign && getTileSphereLeader(cell) === faction.id)))
+  ) {
+    tier = 4;
+  } else if (cell.district === 'spaceport') {
     tier = hasTier3Upgrade ? 3 : 2;
   } else if (cell.district === 'landing_pad') {
     tier = 1;
@@ -161,19 +193,24 @@ export function getTileSpaceportTier(
     const graph = getOrBuildTileSurfaceGraph(cell, body, [], estR);
     for (const p of pins) {
       if (p.isDraft || (p.constructionDaysRemaining ?? 0) > 0) continue;
-      if (p.kind !== 'spaceport' && p.kind !== 'landing_pad') continue;
+      if (p.kind !== 'spaceport' && p.kind !== 'landing_pad' && p.kind !== 'space_elevator') continue;
       const st = graph.connectivity.byPinId[p.id];
       if (st && !st.roadConnected && pins.length > 1) {
         // Still allow isolated standalone starter pad if it's the only transport anchor on the tile
         const hasOtherAnchor = pins.some(
-          (o) => o.id !== p.id && !o.isDraft && (o.kind === 'spaceport' || o.kind === 'landing_pad')
+          (o) =>
+            o.id !== p.id &&
+            !o.isDraft &&
+            (o.kind === 'spaceport' || o.kind === 'landing_pad' || o.kind === 'space_elevator')
         );
         if (hasOtherAnchor) continue;
       }
-      if (p.kind === 'spaceport') {
-        tier = Math.max(tier, hasTier3Upgrade ? 3 : 2) as 0 | 1 | 2 | 3;
+      if (p.kind === 'space_elevator') {
+        tier = 4;
+      } else if (p.kind === 'spaceport') {
+        tier = Math.max(tier, hasTier3Upgrade ? 3 : 2) as 0 | 1 | 2 | 3 | 4;
       } else if (p.kind === 'landing_pad') {
-        tier = Math.max(tier, 1) as 0 | 1 | 2 | 3;
+        tier = Math.max(tier, 1) as 0 | 1 | 2 | 3 | 4;
       }
     }
   }
@@ -187,7 +224,7 @@ export interface GroundNetworkComponent {
   factionId: string;
   cellIds: string[];
   primaryCellId: string;
-  spaceportTier: 0 | 1 | 2 | 3;
+  spaceportTier: 0 | 1 | 2 | 3 | 4;
   cargoThroughputPerMo: number;
   passengerThroughputPerMo: number;
   launchOverheadMult: number;
@@ -287,7 +324,8 @@ function makeNetworkCacheKey(
   )
     ? 1
     : 0;
-  return `${body.id}|${factionId}|v${body.logisticsGraphVersion ?? 0}|o${ownedCells.length}|r${roadCount}|l${linkCount}|p${portSig}|t${hasT3Tech}${hasOrbHub}`;
+  const elevSig = bodyHasActiveElevator(body, factionId) ? 1 : 0;
+  return `${body.id}|${factionId}|v${body.logisticsGraphVersion ?? 0}|o${ownedCells.length}|r${roadCount}|l${linkCount}|p${portSig}|t${hasT3Tech}${hasOrbHub}${elevSig}`;
 }
 
 /**
@@ -351,8 +389,9 @@ export function getOrBuildPlanetLogisticsNetwork(
     const components: GroundNetworkComponent[] = [];
     const cellToComp = new Map<string, GroundNetworkComponent>();
 
+    const hasBodyElevator = bodyHasActiveElevator(body, factionId);
     for (const cells of groups.values()) {
-      let bestTier: 0 | 1 | 2 | 3 = 0;
+      let bestTier: 0 | 1 | 2 | 3 | 4 = 0;
       let primary = cells[0];
       let bestScore = -1;
       const totalStock = createZeroStockpile();
@@ -373,6 +412,12 @@ export function getOrBuildPlanetLogisticsNetwork(
             totalStock[k] = round2(totalStock[k] + (st[k] ?? 0));
           }
         }
+      }
+
+      // A faction-controlled Equatorial Space Elevator (owned OR Sphere-led on Earth) upgrades
+      // its port network to Tier 4 (~80% launch cost reduction, 800 cargo/mo, 150K pax/mo).
+      if (hasBodyElevator && bestTier >= 1) {
+        bestTier = 4;
       }
 
       const tierSpec = SPACEPORT_TIER_SPECS[bestTier];
@@ -833,7 +878,7 @@ export interface DepotStockpileRow {
   bodyName: string;
   label: string;
   amount: number;
-  spaceportTier: 0 | 1 | 2 | 3;
+  spaceportTier: 0 | 1 | 2 | 3 | 4;
   isOrbital: boolean;
   isIsolated: boolean;
 }
@@ -889,7 +934,7 @@ export interface TradeDepotOption {
   ref: TradeDepotRef;
   bodyName: string;
   label: string;
-  spaceportTier: 0 | 1 | 2 | 3;
+  spaceportTier: 0 | 1 | 2 | 3 | 4;
   canTrade: boolean;
   isOrbital: boolean;
   cellCount: number;
@@ -1152,7 +1197,17 @@ export function syncVirtualOrbitalShuttleTransfers(
             incomingResTargets.get(`${primaryCell.id}:${rk}`) ??
             memberCells.reduce((m, c) => Math.max(m, incomingResTargets.get(`${c.id}:${rk}`) ?? 0), 0);
           const surfaceAmt = comp.totalStockpile[rk] ?? 0;
-          const wantDrop = targetAmt > 0 ? Math.max(0, targetAmt - surfaceAmt) : orbAvail > 25 ? orbAvail - 25 : 0;
+          const isStrategicImport =
+            body.isHomeworld &&
+            (rk === 'lanthanides' || rk === 'actinides' || rk === 'nobleGases');
+          const wantDrop =
+            targetAmt > 0
+              ? Math.max(0, targetAmt - surfaceAmt)
+              : isStrategicImport && surfaceAmt < 60
+                ? Math.min(orbAvail, 60 - surfaceAmt)
+                : orbAvail > 25
+                  ? orbAvail - 25
+                  : 0;
           if (wantDrop <= 0.1) continue;
 
           let qty = round2(Math.min(orbAvail, wantDrop, remDropCap));

@@ -14,6 +14,7 @@ import {
 } from './designerCatalog';
 import { emptyResourceMap, recalculateOrbitalControlShares, runMonthlyEconomy } from './economyTick';
 import { seedEarthSovereignTiles } from './homeworldRules';
+import { seedInitialEarthSpheres } from './sphereOfInfluence';
 import { seedInitialLocalStockpiles } from './localLogistics';
 import { getBaseShipSpeedAU } from './fleetTransit';
 import type {
@@ -154,6 +155,7 @@ export function createInitialGameState(options: CreateGameOptions = {}): GameSta
 
     // Saturate all remaining non-ocean Earth tiles as built-up sovereign nations (Sphere targets)
     seedEarthSovereignTiles(home, seed);
+    seedInitialEarthSpheres(home);
 
     // Seed USA's starting nuclear station (Diablo Nuclear Station) on Los Angeles
     // so Earth's local starting energy/actinide balance is realistic & self-contained.

@@ -27,6 +27,8 @@ import {
   computeLiveRemainingEta,
   isFleetInTransit,
 } from '../sim/fleetTransit';
+import { evaluateEarthStarvationStatus, hasActiveSpaceElevator } from '../sim/spaceElevator';
+import { getTileSphereLeader } from '../sim/sphereOfInfluence';
 import type { GameState, WorldBody } from '../sim/types';
 import type { CenterView } from './GameTopBar';
 
@@ -376,6 +378,11 @@ export function StellarisOutliner({
               const { body, ownedTiles, orbitalCount, aerostatCount, buildingCount } = homeworldEntry;
               const isSel = body.id === selectedBodyId;
               const stationCnt = orbitalCount + aerostatCount;
+              const sphereLedCount = body.voronoiCells.filter(
+                (c) => c.isUnalignedSovereign && getTileSphereLeader(c) === player.id
+              ).length;
+              const elevActive = hasActiveSpaceElevator(body, player.id);
+              const starvation = evaluateEarthStarvationStatus(state, player.id);
               return (
                 <div
                   className={cx(
@@ -393,15 +400,32 @@ export function StellarisOutliner({
                       <span className={cx('font-medium truncate', isSel ? 'text-accent' : 'text-ink')}>
                         {body.name}
                       </span>
+                      {elevActive && (
+                        <span className="px-1 rounded-[2px] bg-[#22d3ee]/20 text-[#22d3ee] font-mono text-[7px] uppercase shrink-0">
+                          ELEV
+                        </span>
+                      )}
                       {buildingCount > 0 && (
                         <span className="size-1.5 rounded-full bg-warn shrink-0" title={`${buildingCount} building`} />
                       )}
                     </div>
                     <div className="font-mono text-[8.5px] text-ink-3 pl-3 truncate">
                       {ownedTiles} {ownedTiles === 1 ? 'city' : 'cities'}
+                      {sphereLedCount > 0 && ` · ${sphereLedCount} sph`}
                       {stationCnt > 0 && ` · ${stationCnt} stn`}
                       {` · Res ${avgHomeReservePct}%`}
                     </div>
+                    {starvation.summary && (
+                      <div
+                        data-earth-starvation-badge
+                        className={cx(
+                          'font-mono text-[8px] pl-3 truncate',
+                          starvation.warningLevel === 'starving' ? 'text-danger' : 'text-warn'
+                        )}
+                      >
+                        {starvation.summary}
+                      </div>
+                    )}
                   </button>
                   <button
                     type="button"

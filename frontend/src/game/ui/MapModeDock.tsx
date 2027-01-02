@@ -46,7 +46,7 @@ import type { DepositResourceKey } from '../sim/types';
 import type { CenterView } from './GameTopBar';
 import { ResourceIcon } from './ResourceIcons';
 
-export type SurfaceTileMapMode = 'political' | 'resources' | 'habitability';
+export type SurfaceTileMapMode = 'political' | 'sphere' | 'resources' | 'habitability';
 export type SurfaceResourceFilter = DepositResourceKey | 'dominant';
 
 export interface MapModeDockProps {
@@ -210,6 +210,26 @@ export function MapModeDock(props: MapModeDockProps) {
         </div>
       )}
 
+      {props.surfaceTileMode === 'sphere' && (
+        <div
+          aria-label="Spheres of influence legend"
+          className="flex items-center gap-2 px-2.5 py-1 rounded-md border border-rim/90 bg-[rgb(6_10_18/0.86)] backdrop-blur-md shadow-zk-2 font-mono text-[8.5px] text-ink-2"
+        >
+          <span className="inline-flex items-center gap-1">
+            <span className="size-2 rounded-[2px] bg-signal/80" />
+            <span>Direct</span>
+          </span>
+          <span className="inline-flex items-center gap-1">
+            <span className="size-2 rounded-[2px] bg-accent/80" />
+            <span>Sphere (≤50%)</span>
+          </span>
+          <span className="inline-flex items-center gap-1">
+            <span className="size-2 rounded-[2px] bg-[#22d3ee]" />
+            <span>Equatorial |lat|≤12°</span>
+          </span>
+        </div>
+      )}
+
       {props.surfaceTileMode === 'habitability' && (
         <div
           aria-label="Habitability legend"
@@ -276,6 +296,16 @@ export function MapModeDock(props: MapModeDockProps) {
           onClick={() => props.onChangeSurfaceTileMode('political')}
         >
           <Flag className="size-3.5" />
+        </DockBtn>
+        <DockBtn
+          active={props.surfaceTileMode === 'sphere'}
+          title="Spheres of Influence & Equatorial Belt"
+          tone="accent"
+          onClick={() => props.onChangeSurfaceTileMode('sphere')}
+        >
+          <span data-map-mode-sphere className="inline-flex items-center justify-center">
+            <Compass className="size-3.5" />
+          </span>
         </DockBtn>
         <DockBtn
           active={props.surfaceTileMode === 'resources'}

@@ -128,6 +128,7 @@ export function computeOrderUpfrontCost(
     case 'move_fleet':
     case 'research_tech':
     case 'diplomacy_action':
+    case 'sphere_invest':
       return null;
   }
 }
@@ -182,6 +183,7 @@ export function queueOrderWithUpfrontCost(
     const unlocked = state.factions[factionIdx].unlockedTechs;
     if (!body || !cell || !def) return state;
     if (body.isHomeworld && !isEarthSpaceInfraDistrict(order.district)) return state;
+    if (order.district === 'space_elevator' && (cell.isOcean || Math.abs(cell.lat) > 12)) return state;
     if (def.requiresTech && !unlocked.includes(def.requiresTech)) return state;
     if ((cell.isOcean || cell.isIce) && !unlocked.includes('extreme_habitats')) return state;
     if (def.requiresCoastalOrOcean && !cell.isCoastal && !cell.isOcean) return state;

@@ -59,6 +59,7 @@ export type DistrictType =
   | 'planetary_capital'
   | 'landing_pad'
   | 'spaceport'
+  | 'space_elevator'
   | 'deep_mining'
   | 'electrolysis_refinery'
   | 'organics_cracker'
@@ -148,6 +149,7 @@ export type SurfacePinKind =
   | 'dome_core'
   | 'landing_pad'
   | 'spaceport'
+  | 'space_elevator'
   | 'mining_rig'
   | 'downtown_seed'
   | 'residential_brush'
@@ -401,6 +403,12 @@ export interface VoronoiCell {
   isUnalignedSovereign?: boolean;
   /** In-place tech-gated facility upgrade level (1 = baseline, 2 = +35%, 3 = +75%); upgrades ignore Earth's terrestrial cap. */
   districtUpgradeLevel?: 1 | 2 | 3;
+  /** Victoria 2–style diplomatic influence [0..100] per major power on unaligned Earth sovereign tiles. */
+  influenceByFaction?: Record<string, number>;
+  /** Faction controlling an active Equatorial Space Elevator tether anchored on this tile (owned or Sphere-led). */
+  spaceElevatorFactionId?: string | null;
+  /** Active Equatorial Space Elevator construction timer anchored on this tile. */
+  spaceElevatorConstruction?: ActiveConstruction<'space_elevator'> | null;
 }
 
 export interface AerostatSlot {
@@ -880,6 +888,13 @@ export type GameOrder =
       factionId: string;
       bodyId: string;
       paidCost?: Partial<ResourceMap>;
+    }
+  | {
+      id: string;
+      kind: 'sphere_invest';
+      factionId: string;
+      bodyId: string;
+      cellId: string;
     };
 
 export type GameOrderDraft = GameOrder extends infer O

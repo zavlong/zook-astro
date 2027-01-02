@@ -73,6 +73,12 @@ import {
   upgradeCivicCoreWithEscrow,
   type SurfacePinCustomizationPatch,
 } from './sim/simCityEngine';
+import {
+  annexEarthSovereignTile,
+  investInEarthSphere,
+  undermineEarthSphereRival,
+} from './sim/sphereOfInfluence';
+import { buildSpaceElevatorOnTile } from './sim/spaceElevator';
 import type {
   DistrictType,
   GameOrder,
@@ -372,6 +378,61 @@ export function GameApp() {
       });
     },
     []
+  );
+
+  const applyEarthActionState = useCallback((next: GameState) => {
+    const runner = simRunnerRef.current;
+    if (runner && !wegoSweepRef.current) {
+      syncRunnerState(runner, next, {
+        simTimeMonths: runner.frame.simTimeMonths,
+        preserveContinuous: true,
+      });
+    }
+    return next;
+  }, []);
+
+  const handleInvestEarthSphere = useCallback(
+    (bodyId: string, cellId: string) => {
+      setState((prev) => {
+        const player = prev.factions.find((f) => f.isPlayer)!;
+        const res = investInEarthSphere(prev, player.id, bodyId, cellId);
+        return res.ok ? applyEarthActionState(res.state) : prev;
+      });
+    },
+    [applyEarthActionState]
+  );
+
+  const handleUndermineEarthSphere = useCallback(
+    (bodyId: string, cellId: string) => {
+      setState((prev) => {
+        const player = prev.factions.find((f) => f.isPlayer)!;
+        const res = undermineEarthSphereRival(prev, player.id, bodyId, cellId);
+        return res.ok ? applyEarthActionState(res.state) : prev;
+      });
+    },
+    [applyEarthActionState]
+  );
+
+  const handleAnnexEarthTile = useCallback(
+    (bodyId: string, cellId: string) => {
+      setState((prev) => {
+        const player = prev.factions.find((f) => f.isPlayer)!;
+        const res = annexEarthSovereignTile(prev, player.id, bodyId, cellId);
+        return res.ok ? applyEarthActionState(res.state) : prev;
+      });
+    },
+    [applyEarthActionState]
+  );
+
+  const handleBuildSpaceElevator = useCallback(
+    (bodyId: string, cellId: string) => {
+      setState((prev) => {
+        const player = prev.factions.find((f) => f.isPlayer)!;
+        const res = buildSpaceElevatorOnTile(prev, player.id, bodyId, cellId);
+        return res.ok ? applyEarthActionState(res.state) : prev;
+      });
+    },
+    [applyEarthActionState]
   );
 
   const handleRightClickBody = useCallback(
@@ -1604,6 +1665,10 @@ export function GameApp() {
             onDestroyDistrict={handleDestroyDistrict}
             onReplaceDistrict={handleReplaceDistrict}
             onUpgradeEarthDistrict={handleUpgradeEarthDistrict}
+            onInvestEarthSphere={handleInvestEarthSphere}
+            onUndermineEarthSphere={handleUndermineEarthSphere}
+            onAnnexEarthTile={handleAnnexEarthTile}
+            onBuildSpaceElevator={handleBuildSpaceElevator}
             onRenameTile={handleRenameTile}
             onBuildMacroRoadLink={handleBuildMacroRoadLink}
             onBuildDome={handleBuildDomeFromMacro}

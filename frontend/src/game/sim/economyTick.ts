@@ -36,6 +36,7 @@ import {
 } from './localLogistics';
 import { computeTileAreaDistrictRollup, POWER_PLANT_BUILDING_SPECS } from './simCityEngine';
 import { getDistrictUpgradeMultiplier } from './homeworldRules';
+import { getFactionSphereBenefitFrac } from './sphereOfInfluence';
 import { buildPregeneratedCityPins } from './surfacePins';
 import type {
   FactionState,
@@ -170,20 +171,20 @@ export function updateHomeworldDepletion(state: GameState, events: TickEvent[]):
   const floorAct = 0.1 + (anyClosedLoop ? 0.06 : 0);
   const floorNob = 0.09 + (anyClosedLoop ? 0.06 : 0);
 
-  // Act I (2000-2035): Lanthanides fall from ~1.00 -> ~0.15
-  // Act II (2035-2075): Recycling-only floor; actinide & heavy noble pinches bite
-  const tAct1 = clamp((year - 2000) / 35, 0, 1);
-  const tAct2 = clamp((year - 2035) / 40, 0, 1);
-  const extraPressure = clamp(d.cumulativeStrategicExtracted / 4500, 0, 0.25);
+  // Act I (2000-2028): Lanthanides fall from ~1.00 -> ~0.12 (driving off-world imports cleanly)
+  // Act II (2028-2070): Recycling-only floor; actinide & heavy noble pinches bite
+  const tAct1 = clamp((year - 2000) / 28, 0, 1);
+  const tAct2 = clamp((year - 2028) / 42, 0, 1);
+  const extraPressure = clamp(d.cumulativeStrategicExtracted / 3200, 0, 0.30);
 
   const targetLan =
-    year <= 2035
-      ? 1.0 - tAct1 * 0.85 - extraPressure * 0.35
-      : 0.15 - tAct2 * 0.07 - extraPressure * 0.12;
+    year <= 2028
+      ? 1.0 - tAct1 * 0.88 - extraPressure * 0.35
+      : 0.12 - tAct2 * 0.04 - extraPressure * 0.12;
   const targetAct =
-    year <= 2035
-      ? 1.0 - tAct1 * 0.38 - extraPressure * 0.22
-      : 0.62 - tAct2 * 0.52 - extraPressure * 0.12;
+    year <= 2028
+      ? 1.0 - tAct1 * 0.62 - extraPressure * 0.25
+      : 0.38 - tAct2 * 0.28 - extraPressure * 0.12;
   const targetNob =
     year <= 2030
       ? 0.9 - clamp((year - 2000) / 30, 0, 1) * 0.3
@@ -371,12 +372,50 @@ export function runMonthlyEconomy(state: GameState): void {
 
       // 1. Grounded Voronoi cells — strictly draw/deposit within their connected local road network!
       for (const cell of body.voronoiCells) {
+        // Sphere of Influence dividends on unaligned sovereign Earth tiles (Leader <= 50%, Runner-Up <= 25%)
+        if (body.isHomeworld && cell.isUnalignedSovereign && !cell.ownerFactionId && cell.district) {
+          const share = getFactionSphereBenefitFrac(cell, faction.id);
+          if (share > 0 && homePrimary?.cell.localStockpile) {
+            const sDef = DISTRICTS[cell.district];
+            const sFlow = emptyResourceMap();
+            for (const [kRaw, v] of Object.entries(sDef.outputs)) {
+              const k = kRaw as GameResourceKey;
+              if (typeof v === 'number' && v > 0) {
+                sFlow[k] += v * share * getStrategicDepletionMult(state, body, k);
+              }
+            }
+            depositToPool(homePrimary.cell.localStockpile, sFlow);
+            addResearch(sDef.research, share * researchMult);
+          }
+          // Space Elevator tethered on a Sphere-led sovereign Earth tile
+          if (cell.spaceElevatorFactionId === faction.id && homePrimary?.cell.localStockpile) {
+            const eDef = DISTRICTS.space_elevator;
+            applySecondaryConversion(homePrimary.cell.localStockpile, flow, eDef.inputs, eDef.outputs, 1.0, body, state);
+            for (const k of RESOURCE_KEYS) {
+              const inp = eDef.inputs[k] ?? 0;
+              const outp = eDef.outputs[k] ?? 0;
+              if (inp > 0 || outp > 0) {
+                homePrimary.cell.localStockpile[k] = round2(
+                  Math.max(0, (homePrimary.cell.localStockpile[k] ?? 0) + outp - inp)
+                );
+              }
+            }
+            addResearch(eDef.research, researchMult);
+          }
+          continue;
+        }
         if (cell.ownerFactionId !== faction.id) continue;
         if (!cell.localStockpile) cell.localStockpile = createZeroStockpile();
         const comp = bodyNet.cellToComp.get(cell.id);
         const localPool = comp ? comp.totalStockpile : cell.localStockpile;
         const cFlow = emptyResourceMap();
         cellFlowTotals.set(cell.id, cFlow);
+
+        if (cell.spaceElevatorFactionId === faction.id && cell.district !== 'space_elevator') {
+          const eDef = DISTRICTS.space_elevator;
+          applySecondaryConversion(localPool, cFlow, eDef.inputs, eDef.outputs, 1.0, body, state);
+          addResearch(eDef.research, body.isHomeworld ? researchMult : 1.0);
+        }
 
         const hasPins = Boolean(cell.surfacePins && cell.surfacePins.length > 0);
         if (!cell.district && !hasPins) {
@@ -914,9 +953,30 @@ export function computeResourceFlowBreakdown(
     const bodyNet = getOrBuildPlanetLogisticsNetwork(body, faction.id, state);
 
     for (const cell of body.voronoiCells) {
+      if (body.isHomeworld && cell.isUnalignedSovereign && !cell.ownerFactionId && cell.district) {
+        const share = getFactionSphereBenefitFrac(cell, faction.id);
+        if (share > 0) {
+          const sDef = DISTRICTS[cell.district];
+          for (const [kRaw, v] of Object.entries(sDef.outputs)) {
+            const k = kRaw as GameResourceKey;
+            if (typeof v === 'number' && v > 0) {
+              pushIncome(k, 'sphere_dividend', 'Sphere of Influence', v * share * getStrategicDepletionMult(state, body, k), true);
+            }
+          }
+        }
+        if (cell.spaceElevatorFactionId === faction.id) {
+          const eDef = DISTRICTS.space_elevator;
+          recordConversion('district:space_elevator', eDef.label, eDef.inputs, eDef.outputs, body, homeBody?.voronoiCells.find((c) => c.ownerFactionId === faction.id)?.localStockpile ?? createZeroStockpile());
+        }
+        continue;
+      }
       if (cell.ownerFactionId !== faction.id) continue;
       const comp = bodyNet.cellToComp.get(cell.id);
       const localPool = comp ? comp.totalStockpile : (cell.localStockpile ?? createZeroStockpile());
+      if (cell.spaceElevatorFactionId === faction.id && cell.district !== 'space_elevator') {
+        const eDef = DISTRICTS.space_elevator;
+        recordConversion('district:space_elevator', eDef.label, eDef.inputs, eDef.outputs, body, localPool);
+      }
 
       if (!body.isHomeworld && cell.population && cell.population > 0) {
         const popUpkeep = computeColonyPopUpkeep(cell, body, cell.population);
@@ -1232,7 +1292,20 @@ export function computeResearchFlowBreakdown(
   for (const body of state.bodies) {
     if (scopeBodyId && body.id !== scopeBodyId) continue;
     for (const cell of body.voronoiCells) {
+      if (body.isHomeworld && cell.isUnalignedSovereign && !cell.ownerFactionId && cell.district) {
+        const share = getFactionSphereBenefitFrac(cell, faction.id);
+        if (share > 0) {
+          addResearch('sphere_dividend', 'Sphere of Influence', DISTRICTS[cell.district].research, share * researchMult);
+        }
+        if (cell.spaceElevatorFactionId === faction.id) {
+          addResearch('district:space_elevator', DISTRICTS.space_elevator.label, DISTRICTS.space_elevator.research, researchMult);
+        }
+        continue;
+      }
       if (cell.ownerFactionId !== faction.id) continue;
+      if (cell.spaceElevatorFactionId === faction.id && cell.district !== 'space_elevator') {
+        addResearch('district:space_elevator', DISTRICTS.space_elevator.label, DISTRICTS.space_elevator.research, body.isHomeworld ? researchMult : 1.0);
+      }
       if (cell.district) {
         const def = DISTRICTS[cell.district];
         addResearch(
