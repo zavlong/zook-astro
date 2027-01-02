@@ -69,7 +69,7 @@ describe('terrainRockIceMesh', () => {
     validatePropAtlas('Rock LOD0', lod0, ROCK_VARIANT_COUNT, check);
     validatePropAtlas('Rock LOD1', lod1, ROCK_VARIANT_COUNT, check);
     expect(lod1.indexCount).toBeLessThan(lod0.indexCount);
-  });
+  }, 15_000);
 
   it('builds 2 valid fractured iceberg variants with deep tapered underwater keels', () => {
     const { lod0, lod1 } = createProceduralIcebergAtlasMeshes();

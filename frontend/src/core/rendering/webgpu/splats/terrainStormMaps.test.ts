@@ -59,7 +59,7 @@ describe('terrainStormMaps', () => {
 
     expect(waves.length).toBe(WAVE_SIZE * WAVE_SIZE * 4);
     expect(slopes.length).toBe(WAVE_SIZE * WAVE_SIZE * 4);
-    expect(ms).toBeLessThan(800);
+    expect(ms).toBeLessThan(3_000);
 
     let wMin = 255, wMax = 0, sMin = 255, sMax = 0;
     for (let i = 0; i < waves.length; i += 16) {

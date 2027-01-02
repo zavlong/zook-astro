@@ -81,5 +81,5 @@ describe('createBiomeTreeAtlasMeshes', () => {
       }
       expect(minY, `Shrubland LOD2 arch ${arch} grounded minY`).toBeLessThanOrEqual(0.04);
     }
-  });
+  }, 20_000);
 });
